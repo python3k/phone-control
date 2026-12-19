@@ -461,7 +461,7 @@ public class VoiceService extends Service {
     }
 
     private String carRouteBlockedBy() {
-        return EngineRouteRule.carBlockedBy(audioRouteAuto, engineIsWhisper());
+        return EngineRouteRule.carBlockedBy(audioRouteAuto);
     }
 
     private void beginWhisperListening() {
@@ -938,7 +938,7 @@ public class VoiceService extends Service {
             return;
         }
         boolean wanted = (audioRouteAuto || echoExperiment) && !paused && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
-        boolean carAllowed = EngineRouteRule.mayUseCar(audioRouteAuto, engineIsWhisper());
+        boolean carAllowed = EngineRouteRule.mayUseCar(audioRouteAuto);
         AudioDeviceInfo handsFree = wanted && carAllowed ? findCommunicationDevice(true) : null;
         AudioDeviceInfo target = handsFree != null ? handsFree : (wanted && echoExperiment ? findCommunicationDevice(false) : null);
         if (target == null) {
@@ -987,6 +987,11 @@ public class VoiceService extends Service {
             lastRmsMoveAtMs = now;
             digitalSilenceSinceMs = 0;
             broadcast(event("microphone_silent").put("seconds", SILENT_MICROPHONE_MS / 1000).put("dead_car_input", deadCarInput));
+            if (deadCarInput) {
+                giveBackAudioRoute();
+                refreshAudioRoute();
+                broadcast(event("route").put("state", "renegotiated").put("reason", "dead_car_input"));
+            }
             stopListeningNow();
             requestListening();
         }
@@ -999,7 +1004,7 @@ public class VoiceService extends Service {
         boolean modeHeld = audioManager.getMode() == AudioManager.MODE_IN_COMMUNICATION;
         String link = deviceIsCar ? carLinkCheck.linkState(device.getAddress()) : "not_the_car";
         boolean inputLive = digitalSilenceSinceMs == 0 || now - digitalSilenceSinceMs < DEAD_CAR_INPUT_MS;
-        boolean healthy = deviceIsCar && modeHeld && !link.equals("voice_channel_closed") && !link.equals("hands_free_disconnected");
+        boolean healthy = EngineRouteRule.carLinkHealthy(deviceIsCar, modeHeld, link, inputLive);
         broadcast(event("car_check")
             .put("link", link)
             .put("device", device == null ? "none" : describe(device))
@@ -1011,7 +1016,7 @@ public class VoiceService extends Service {
         if (!healthy) {
             giveBackAudioRoute();
             refreshAudioRoute();
-            broadcast(event("route").put("state", "renegotiated").put("reason", link));
+            broadcast(event("route").put("state", "renegotiated").put("reason", inputLive ? link : "dead_car_input"));
         }
     }
 
