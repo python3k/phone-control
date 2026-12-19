@@ -30,7 +30,8 @@ final class ControlPanel {
     private static final int DOT_DP = 8;
     private static final int DOT_BOTTOM_MARGIN_DP = 3;
     private static final int DOT_TOP_MARGIN_DP = 3;
-    private static final int TRANSCRIBING_BROWN = 0xFF8D5524; // provisional: settle the shade on the phone
+    private static final int TRANSCRIBING_ORANGE = 0xFFFF9800;
+    private static final int TRANSCRIPTION_DOT_DP = 10;
     private static final int TRANSCRIBED_GREY = 0xFF9E9E9E;
     private static final int MARGIN_DP = 12;
     private static final int NEAR_DP = BUBBLE_DP / 2 + GAP_DP + OPTION_DP / 2;
@@ -199,7 +200,7 @@ final class ControlPanel {
         dotLayout.bottomMargin = dp(DOT_BOTTOM_MARGIN_DP);
         bubble.addView(listeningDot, dotLayout);
         transcriptionDot = new View(context);
-        FrameLayout.LayoutParams transcriptionLayout = new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        FrameLayout.LayoutParams transcriptionLayout = new FrameLayout.LayoutParams(dp(TRANSCRIPTION_DOT_DP), dp(TRANSCRIPTION_DOT_DP), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         transcriptionLayout.topMargin = dp(DOT_TOP_MARGIN_DP);
         bubble.addView(transcriptionDot, transcriptionLayout);
         ackPulse.setDuration(ACK_PULSE_MS);
@@ -326,7 +327,7 @@ final class ControlPanel {
     }
 
     private void applyTranscriptionDot() {
-        GradientDrawable dot = circle(transcribing ? TRANSCRIBING_BROWN : TRANSCRIBED_GREY);
+        GradientDrawable dot = circle(transcribing ? TRANSCRIBING_ORANGE : TRANSCRIBED_GREY);
         dot.setStroke(dp(1), 0xFFFFFFFF);
         transcriptionDot.setBackground(dot);
     }
