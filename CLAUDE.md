@@ -10,5 +10,8 @@ For anyone working here, on the laptop or on the phone.
 - Commit only as python3k.
 - The laptop builds, and installs if asked, on a `BUILD_REQUEST` (skill `build-and-install`). Never push to master
   directly from unbuilt work (except changes to `.md` files only).
+- A new feature never overlaps with or takes over an existing icon, button, screen or feature. Before designing it
+  (mockups included), check in the code what its entry point already does (file and line); if it would collide, change
+  the design or ask the user.
 - Code style: no comments except a one-line provisional marker or a hidden constraint; names say what things do;
   small focused classes; no em dashes.
