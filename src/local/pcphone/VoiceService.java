@@ -63,7 +63,7 @@ public class VoiceService extends Service {
     private static final int NOTIFICATION_ID = 1;
     private static final long RESTART_DELAY_MS = 250;
     private static final long BUSY_RESTART_DELAY_MS = 1000;
-    private static final long DEFAULT_WAIT_MS = 1000;
+    static final long DEFAULT_WAIT_MS = 1000;
     private static final long MIN_WAIT_MS = 500;
     private static final long MAX_WAIT_MS = 15000;
     private static final long QUEUED_SPEECH_LIMIT_MS = 20000;
@@ -79,18 +79,19 @@ public class VoiceService extends Service {
     private static final long CAR_CHECK_MS = 60000;
     private static final int UNREAD_LIMIT = 20;
     private static final long UNREAD_MAX_AGE_MS = 600000;
-    private static final String SETTINGS = "settings";
-    private static final String WAIT_KEY = "wait_ms";
+    static final String SETTINGS = "settings";
+    static final String WAIT_KEY = "wait_ms";
     private static final String CAMERA_INTERVAL_KEY = "camera_interval_s";
-    private static final String AUDIO_ROUTE_AUTO_KEY = "audio_route_auto";
-    private static final String CONNECTED_ONLY_KEY = "connected_only";
-    private static final String BARGE_IN_KEY = "barge_in";
-    private static final String CALL_GUARD_KEY = "call_guard";
-    private static final String ENGINE_KEY = "engine";
-    private static final String MODEL_KEY = "whisper_model";
-    private static final String LANGUAGES_KEY = "whisper_languages";
-    private static final String ENGINE_SYSTEM = "system";
-    private static final String ENGINE_WHISPER = "whisper";
+    static final String AUDIO_ROUTE_AUTO_KEY = "audio_route_auto";
+    static final String CONNECTED_ONLY_KEY = "connected_only";
+    static final String BARGE_IN_KEY = "barge_in";
+    static final String CALL_GUARD_KEY = "call_guard";
+    static final String ENGINE_KEY = "engine";
+    static final String MODEL_KEY = "whisper_model";
+    static final String LANGUAGES_KEY = "whisper_languages";
+    static final String ECHO_CANCELLER_KEY = "echo_canceller";
+    static final String ENGINE_SYSTEM = "system";
+    static final String ENGINE_WHISPER = "whisper";
     private static final long REJECTED_CONNECTION_DELAY_MS = 1000;
     static final String ACTION_TOGGLE_PAUSE = "local.pcphone.TOGGLE_PAUSE";
     private static final long PROCESS_KILL_DELAY_MS = 500;
@@ -101,8 +102,9 @@ public class VoiceService extends Service {
     static final String ACTION_SKIP_SPEECH = "local.pcphone.SKIP_SPEECH";
     static final String ACTION_TOGGLE_CAPTIONS = "local.pcphone.TOGGLE_CAPTIONS";
     static final String ACTION_TOGGLE_TRANSLATION = "local.pcphone.TOGGLE_TRANSLATION";
-    static final String ACTION_TOGGLE_MODEL = "local.pcphone.TOGGLE_MODEL";
     static final String ACTION_DIAGNOSE_TAP = "local.pcphone.DIAGNOSE_TAP";
+    static final String ACTION_CONFIG = "local.pcphone.CONFIG";
+    static final String EXTRA_CONFIG_LINE = "line";
     private static final String TARGET_LANGUAGE = "en";
     static final String ACTION_CAPTION_TEXT = "local.pcphone.CAPTION_TEXT";
     static final String EXTRA_TEXT = "text";
@@ -118,7 +120,6 @@ public class VoiceService extends Service {
     static volatile boolean whisperEngineNow;
     static volatile boolean captionsNow;
     static volatile boolean translationNow;
-    static volatile boolean tinyModelNow;
     static volatile boolean diagnoseFixArmedNow;
     static final String ACTION_TOGGLE_SPEECH_PAUSE = "local.pcphone.TOGGLE_SPEECH_PAUSE";
     static final String ACTION_MODE_CHANGED = "local.pcphone.MODE_CHANGED";
@@ -231,6 +232,7 @@ public class VoiceService extends Service {
             String savedLanguages = LanguageAllowList.normalize(settings.getString(LANGUAGES_KEY, LanguageAllowList.AUTO));
             whisperListening.useLanguages(savedLanguages == null ? LanguageAllowList.AUTO : savedLanguages);
             callGuard = settings.getBoolean(CALL_GUARD_KEY, true);
+            echoCancellerWanted = settings.getBoolean(ECHO_CANCELLER_KEY, false);
             audioManager = getSystemService(AudioManager.class);
             carLinkCheck = new CarLinkCheck(this);
             callWatcher = new CallWatcher(this, () -> ownCommunicationMode, whisperListening::audioSessionId, this::callStateChanged);
@@ -245,6 +247,9 @@ public class VoiceService extends Service {
             startServer();
             requestListening();
             publishPanelVisibility(true);
+        }
+        if (ACTION_CONFIG.equals(action) && intent.hasExtra(EXTRA_CONFIG_LINE)) {
+            handleCommand(intent.getStringExtra(EXTRA_CONFIG_LINE));
         }
         handleAction(action);
         return START_STICKY;
@@ -267,8 +272,6 @@ public class VoiceService extends Service {
             toggleCaptions();
         } else if (ACTION_TOGGLE_TRANSLATION.equals(action)) {
             toggleTranslation();
-        } else if (ACTION_TOGGLE_MODEL.equals(action)) {
-            cycleListeningModel();
         } else if (ACTION_DIAGNOSE_TAP.equals(action)) {
             requestDiagnose();
         }
@@ -525,17 +528,6 @@ public class VoiceService extends Service {
             .put("gated_frames", gatedFrames)
             .put("phrases", phrases)
             .put("vad_max", vadMax));
-    }
-
-    private void cycleListeningModel() {
-        if (!engineIsWhisper()) {
-            setWhisperModel("tiny");
-            setEngine(ENGINE_WHISPER);
-        } else if ("tiny".equals(whisperListening.model())) {
-            setWhisperModel("base");
-        } else {
-            setEngine(ENGINE_SYSTEM);
-        }
     }
 
     private void setWhisperModel(String value) {
@@ -1173,6 +1165,7 @@ public class VoiceService extends Service {
             return;
         }
         echoCancellerWanted = value.equals("on");
+        getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putBoolean(ECHO_CANCELLER_KEY, echoCancellerWanted).apply();
         broadcast(event("echo_canceller").put("wanted", echoCancellerWanted));
         if (listening && engineIsWhisper()) {
             whisperListening.start();
@@ -1567,7 +1560,6 @@ public class VoiceService extends Service {
         boolean unchanged = speaking == speakingNow && speechPaused == speechPausedNow
             && userMuted == mutedNow && connected == claudeConnectedNow && connectedOnly == connectedOnlyNow
             && engineIsWhisper() == whisperEngineNow && paneOn() == captionsNow && translationOn == translationNow
-            && "tiny".equals(whisperListening.model()) == tinyModelNow
             && diagnoseTaps.fixArmed(SystemClock.elapsedRealtime()) == diagnoseFixArmedNow;
         if (unchanged) {
             return;
@@ -1578,7 +1570,6 @@ public class VoiceService extends Service {
         whisperEngineNow = engineIsWhisper();
         captionsNow = paneOn();
         translationNow = translationOn;
-        tinyModelNow = "tiny".equals(whisperListening.model());
         diagnoseFixArmedNow = diagnoseTaps.fixArmed(SystemClock.elapsedRealtime());
         speakingNow = speaking;
         speechPausedNow = speechPaused;

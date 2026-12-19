@@ -64,7 +64,7 @@ final class ControlPanel {
     private final Runnable onOpenTermux;
     private final Runnable onToggleCaptions;
     private final Runnable onToggleTranslation;
-    private final Runnable onToggleModel;
+    private final Runnable onOpenSettings;
     private final Runnable onCameraInterval;
     private final Runnable onQuit;
     private final Runnable onScreenshot;
@@ -89,8 +89,7 @@ final class ControlPanel {
     private final GlyphView captionsIcon;
     private final FrameLayout translation;
     private final GlyphView translationIcon;
-    private final FrameLayout model;
-    private final GlyphView modelIcon;
+    private final FrameLayout settings;
     private final FrameLayout mute;
     private final FrameLayout connectedOnlySwitch;
     private final FrameLayout speechPause;
@@ -117,7 +116,6 @@ final class ControlPanel {
     private boolean cameraIntervalOn;
     private boolean captionsOn;
     private boolean translationOn;
-    private boolean tinyModel;
     private boolean diagnoseFixArmed;
     private boolean eyeLongPressFired;
     private boolean dragging;
@@ -131,7 +129,7 @@ final class ControlPanel {
     private float lastRawY;
 
     ControlPanel(Context context, WindowManager windowManager, Runnable onMuteSwitch, Runnable onSpeechPause,
-                 Runnable onSpeechStop, Runnable onConnectedOnlySwitch, Runnable onCameraEye, Runnable onCameraEyeLongPress, Runnable onCameraInterval, Runnable onSnapshot, Runnable onOpenTermux, Runnable onToggleCaptions, Runnable onToggleTranslation, Runnable onToggleModel, Runnable onScreenshot, Runnable onDiagnose, Runnable onQuit) {
+                 Runnable onSpeechStop, Runnable onConnectedOnlySwitch, Runnable onCameraEye, Runnable onCameraEyeLongPress, Runnable onCameraInterval, Runnable onSnapshot, Runnable onOpenTermux, Runnable onToggleCaptions, Runnable onToggleTranslation, Runnable onOpenSettings, Runnable onScreenshot, Runnable onDiagnose, Runnable onQuit) {
         this.context = context;
         this.windowManager = windowManager;
         this.onMuteSwitch = onMuteSwitch;
@@ -144,7 +142,7 @@ final class ControlPanel {
         this.onOpenTermux = onOpenTermux;
         this.onToggleCaptions = onToggleCaptions;
         this.onToggleTranslation = onToggleTranslation;
-        this.onToggleModel = onToggleModel;
+        this.onOpenSettings = onOpenSettings;
         this.onCameraInterval = onCameraInterval;
         this.onQuit = onQuit;
         this.onScreenshot = onScreenshot;
@@ -176,8 +174,9 @@ final class ControlPanel {
         captions = option(captionsIcon);
         translationIcon = new GlyphView(context);
         translation = option(translationIcon);
-        modelIcon = new GlyphView(context);
-        model = option(modelIcon);
+        GlyphView settingsIcon = new GlyphView(context);
+        settingsIcon.setGlyph(GlyphView.Glyph.COG);
+        settings = option(settingsIcon);
         GlyphView screenshotIcon = new GlyphView(context);
         screenshotIcon.setGlyph(GlyphView.Glyph.SCREENSHOT);
         screenshot = option(screenshotIcon);
@@ -218,7 +217,7 @@ final class ControlPanel {
         termux.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onOpenTermux));
         captions.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onToggleCaptions));
         translation.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onToggleTranslation));
-        model.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onToggleModel));
+        settings.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onOpenSettings));
         screenshot.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onScreenshot));
         diagnose.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onDiagnose));
         quit.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onQuit));
@@ -232,7 +231,7 @@ final class ControlPanel {
         root.addView(termux);
         root.addView(captions);
         root.addView(translation);
-        root.addView(model);
+        root.addView(settings);
         root.addView(screenshot);
         root.addView(diagnose);
         root.addView(quit);
@@ -301,10 +300,9 @@ final class ControlPanel {
         }
     }
 
-    void setPaneState(boolean captionsShown, boolean translating, boolean tiny) {
+    void setPaneState(boolean captionsShown, boolean translating) {
         captionsOn = captionsShown && !translating;
         translationOn = translating;
-        tinyModel = tiny;
         applyLook();
     }
 
@@ -334,11 +332,6 @@ final class ControlPanel {
         snapshot.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
         captionsIcon.setGlyph(captionsOn ? GlyphView.Glyph.CAPTIONS : GlyphView.Glyph.CAPTIONS_OFF);
         translationIcon.setGlyph(translationOn ? GlyphView.Glyph.TRANSLATE : GlyphView.Glyph.TRANSLATE_OFF);
-        if (!whisperEngine) {
-            modelIcon.setGlyph(GlyphView.Glyph.MODEL_SYSTEM);
-        } else {
-            modelIcon.setGlyph(tinyModel ? GlyphView.Glyph.MODEL_TINY : GlyphView.Glyph.MODEL_BASE);
-        }
         captions.setAlpha(whisperEngine ? 1f : DISABLED_ALPHA);
         translation.setAlpha(whisperEngine ? 1f : DISABLED_ALPHA);
         connectedOnlyIcon.setGlyph(connectedOnly ? GlyphView.Glyph.SHIELD_ON : GlyphView.Glyph.SHIELD_OFF);
@@ -374,7 +367,7 @@ final class ControlPanel {
         termux.setVisibility(visibility);
         captions.setVisibility(visibility);
         translation.setVisibility(visibility);
-        model.setVisibility(visibility);
+        settings.setVisibility(visibility);
         screenshot.setVisibility(visibility);
         diagnose.setVisibility(visibility);
         quit.setVisibility(visibility);
@@ -390,7 +383,7 @@ final class ControlPanel {
         place(termux, 0, 2 * NEAR_DP, OPTION_DP);
         place(captions, NEAR_DP, 2 * NEAR_DP, OPTION_DP);
         place(translation, -NEAR_DP, 2 * NEAR_DP, OPTION_DP);
-        place(model, 0, 3 * NEAR_DP, OPTION_DP);
+        place(settings, 0, 3 * NEAR_DP, OPTION_DP);
         place(screenshot, -NEAR_DP, 3 * NEAR_DP, OPTION_DP);
         place(diagnose, NEAR_DP, 3 * NEAR_DP, OPTION_DP);
         shownX = showingPanel() ? expandedBubbleX() : anchorX;

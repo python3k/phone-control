@@ -51,6 +51,13 @@
             android:launchMode="singleTop"
             android:label="PC Phone camera" />
 
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="PC Phone settings"
+            android:taskAffinity="local.pcphone.settings"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
         <service
             android:name=".CameraService"
             android:exported="false"

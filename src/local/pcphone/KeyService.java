@@ -75,7 +75,7 @@ public class KeyService extends AccessibilityService {
             this::openTermux,
             () -> sendToVoiceService(VoiceService.ACTION_TOGGLE_CAPTIONS),
             () -> sendToVoiceService(VoiceService.ACTION_TOGGLE_TRANSLATION),
-            () -> sendToVoiceService(VoiceService.ACTION_TOGGLE_MODEL),
+            this::openSettings,
             this::takeScreenshotWithoutOverlays,
             () -> sendToVoiceService(VoiceService.ACTION_DIAGNOSE_TAP),
             () -> sendToVoiceService(VoiceService.ACTION_STOP));
@@ -102,6 +102,12 @@ public class KeyService extends AccessibilityService {
         if (service != null) {
             service.disableSelf();
         }
+    }
+
+    private void openSettings() {
+        Intent open = new Intent(this, SettingsActivity.class);
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        startActivity(open);
     }
 
     private void openTermux() {
@@ -192,7 +198,7 @@ public class KeyService extends AccessibilityService {
         panel.setCameraState(CameraService.modeOn(), frames != null && frames.intervalOn());
         cameraEye.syncStrip();
         cameraPreview.showWhileCameraIsOn();
-        panel.setPaneState(VoiceService.captionsNow, VoiceService.translationNow, VoiceService.tinyModelNow);
+        panel.setPaneState(VoiceService.captionsNow, VoiceService.translationNow);
         panel.setDiagnoseState(VoiceService.diagnoseFixArmedNow);
         captionPane.setVisible(VoiceService.captionsNow);
         panel.setState(speaking, speechPaused, VoiceService.mutedNow, VoiceService.ackSerial, VoiceService.claudeConnectedNow, VoiceService.connectedOnlyNow, VoiceService.whisperEngineNow);

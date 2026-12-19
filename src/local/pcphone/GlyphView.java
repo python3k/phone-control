@@ -11,7 +11,7 @@ import android.view.animation.LinearInterpolator;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, WAVES, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, STOP, PAUSE, PLAY, POWER, SHIELD_ON, SHIELD_OFF, TERMINAL, CAPTIONS, CAPTIONS_OFF, TRANSLATE, TRANSLATE_OFF, MODEL_TINY, MODEL_BASE, MODEL_SYSTEM, SCREENSHOT, WRENCH }
+    enum Glyph { SPARK, WAVES, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, STOP, PAUSE, PLAY, POWER, SHIELD_ON, SHIELD_OFF, TERMINAL, CAPTIONS, CAPTIONS_OFF, TRANSLATE, TRANSLATE_OFF, SCREENSHOT, WRENCH, COG }
 
     private static final float GRID = 24f;
     private static final float[] WAVE_HEIGHTS = {0.30f, 0.60f, 0.90f, 0.55f, 0.28f};
@@ -118,12 +118,8 @@ final class GlyphView extends View {
             drawScreenshot(canvas);
         } else if (glyph == Glyph.WRENCH) {
             drawWrench(canvas);
-        } else if (glyph == Glyph.MODEL_TINY) {
-            drawLetter(canvas, "T");
-        } else if (glyph == Glyph.MODEL_BASE) {
-            drawLetter(canvas, "B");
-        } else if (glyph == Glyph.MODEL_SYSTEM) {
-            drawLetter(canvas, "S");
+        } else if (glyph == Glyph.COG) {
+            drawCog(canvas);
         } else if (glyph == Glyph.TRANSLATE) {
             drawTranslate(canvas, true);
         } else if (glyph == Glyph.TRANSLATE_OFF) {
@@ -245,11 +241,17 @@ final class GlyphView extends View {
         canvas.drawArc(rect, -5f, 280f, false, stroke);
     }
 
-    private void drawLetter(Canvas canvas, String letter) {
-        fill.setColor(0xFFFFFFFF);
-        fill.setTextAlign(Paint.Align.CENTER);
-        fill.setTextSize(17f);
-        canvas.drawText(letter, 12f, 18f, fill);
+    private void drawCog(Canvas canvas) {
+        stroke.setStrokeWidth(2.2f);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        canvas.drawCircle(12f, 12f, 5.6f, stroke);
+        canvas.drawCircle(12f, 12f, 2f, stroke);
+        for (int tooth = 0; tooth < 8; tooth++) {
+            double angle = Math.PI * tooth / 4;
+            float cos = (float) Math.cos(angle);
+            float sin = (float) Math.sin(angle);
+            canvas.drawLine(12f + 6.4f * cos, 12f + 6.4f * sin, 12f + 9f * cos, 12f + 9f * sin, stroke);
+        }
     }
 
     private void drawTranslate(Canvas canvas, boolean on) {

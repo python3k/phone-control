@@ -1,0 +1,217 @@
+package local.pcphone;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.view.View;
+import android.widget.CheckBox;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+public class SettingsActivity extends Activity {
+
+    private static final int BACKGROUND = Color.parseColor("#14141F");
+    private static final int TEXT = Color.WHITE;
+    private static final int HINT = Color.parseColor("#8A8AA8");
+    private static final String[] WAIT_CHOICES = {"0.5", "1", "1.5", "2", "3", "5", "8", "15"};
+
+    private LinearLayout rows;
+    private String languages = LanguageAllowList.AUTO;
+    private boolean updatingChecks;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BACKGROUND);
+        rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        int padding = dp(20);
+        rows.setPadding(padding, padding, padding, padding);
+        scroll.addView(rows);
+        setContentView(scroll);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        showRows();
+    }
+
+    private SharedPreferences settings() {
+        return getSharedPreferences(VoiceService.SETTINGS, MODE_PRIVATE);
+    }
+
+    private void showRows() {
+        SharedPreferences stored = settings();
+        String engine = stored.getString(VoiceService.ENGINE_KEY, VoiceService.ENGINE_WHISPER);
+        String model = stored.getString(VoiceService.MODEL_KEY, WhisperListening.DEFAULT_MODEL);
+        String savedLanguages = LanguageAllowList.normalize(stored.getString(VoiceService.LANGUAGES_KEY, LanguageAllowList.AUTO));
+        languages = savedLanguages == null ? LanguageAllowList.AUTO : savedLanguages;
+        long waitMs = stored.getLong(VoiceService.WAIT_KEY, VoiceService.DEFAULT_WAIT_MS);
+        rows.removeAllViews();
+        rows.addView(text("PC Phone settings", 24, TEXT));
+        rows.addView(text("The same settings as pcphone config, so the screen and the AI stay in step.", 13, HINT));
+        rows.addView(choiceRow("Listening engine", engine, new String[] {"whisper", "system"}, "config engine "));
+        rows.addView(choiceRow("Whisper model", model, new String[] {"base", "tiny"}, "config model "));
+        rows.addView(row("Whisper languages", describeLanguages(languages), view -> showLanguageList(false)));
+        rows.addView(choiceRow("Wait before sending (seconds)", seconds(waitMs), WAIT_CHOICES, "config wait "));
+        rows.addView(switchRow("Use the car or headset audio", stored.getBoolean(VoiceService.AUDIO_ROUTE_AUTO_KEY, true), "config audio ", "auto", "phone"));
+        rows.addView(switchRow("Listen only while the AI is attached", stored.getBoolean(VoiceService.CONNECTED_ONLY_KEY, true), "config connected-only ", "on", "off"));
+        rows.addView(switchRow("Talk over the AI to interrupt it (barge-in)", stored.getBoolean(VoiceService.BARGE_IN_KEY, false), "config barge-in ", "on", "off"));
+        rows.addView(switchRow("Pause listening during calls", stored.getBoolean(VoiceService.CALL_GUARD_KEY, true), "config call-guard ", "on", "off"));
+        rows.addView(switchRow("Echo canceller (phone microphone)", stored.getBoolean(VoiceService.ECHO_CANCELLER_KEY, false), "config echo-canceller ", "on", "off"));
+    }
+
+    private View choiceRow(String title, String current, String[] choices, String command) {
+        return row(title, current, view -> new AlertDialog.Builder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(choices, indexOf(choices, current), (dialog, which) -> {
+                send(command + choices[which]);
+                dialog.dismiss();
+                rows.postDelayed(this::showRows, 300);
+            })
+            .show());
+    }
+
+    private View switchRow(String title, boolean on, String command, String onValue, String offValue) {
+        Switch toggle = new Switch(this);
+        toggle.setText(title);
+        toggle.setTextSize(17);
+        toggle.setTextColor(TEXT);
+        toggle.setPadding(0, dp(14), 0, dp(14));
+        toggle.setChecked(on);
+        toggle.setOnCheckedChangeListener((button, checked) -> send(command + (checked ? onValue : offValue)));
+        return toggle;
+    }
+
+    private View row(String title, String value, View.OnClickListener onClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(0, dp(14), 0, dp(14));
+        row.addView(text(title, 17, TEXT));
+        row.addView(text(value, 14, HINT));
+        row.setOnClickListener(onClick);
+        return row;
+    }
+
+    private void showLanguageList(boolean all) {
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(20), dp(8), dp(20), dp(8));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle("Whisper languages")
+            .setView(scroll)
+            .setPositiveButton("Done", (shown, which) -> showRows())
+            .create();
+        CheckBox auto = new CheckBox(this);
+        auto.setText("Auto (all languages)");
+        list.addView(auto);
+        List<CheckBox> boxes = new ArrayList<>();
+        for (String code : LanguageSelection.shown(languages, all)) {
+            CheckBox box = new CheckBox(this);
+            box.setText(languageName(code));
+            box.setTag(code);
+            box.setOnCheckedChangeListener((button, checked) -> {
+                if (!updatingChecks) {
+                    changeLanguages(LanguageSelection.toggle(languages, code), auto, boxes);
+                }
+            });
+            boxes.add(box);
+            list.addView(box);
+        }
+        auto.setOnCheckedChangeListener((button, checked) -> {
+            if (!updatingChecks) {
+                changeLanguages(LanguageAllowList.AUTO, auto, boxes);
+            }
+        });
+        if (!all) {
+            TextView more = text("More languages...", 16, Color.parseColor("#7FB0FF"));
+            more.setOnClickListener(view -> {
+                dialog.dismiss();
+                showLanguageList(true);
+            });
+            list.addView(more);
+        }
+        showChecks(auto, boxes);
+        dialog.show();
+    }
+
+    private void changeLanguages(String value, CheckBox auto, List<CheckBox> boxes) {
+        languages = value;
+        send("config languages " + value);
+        showChecks(auto, boxes);
+    }
+
+    private void showChecks(CheckBox auto, List<CheckBox> boxes) {
+        updatingChecks = true;
+        Set<String> ticked = LanguageSelection.ticked(languages);
+        auto.setChecked(ticked.isEmpty());
+        for (CheckBox box : boxes) {
+            box.setChecked(ticked.contains((String) box.getTag()));
+        }
+        updatingChecks = false;
+    }
+
+    private void send(String line) {
+        Intent config = new Intent(this, VoiceService.class)
+            .setAction(VoiceService.ACTION_CONFIG)
+            .putExtra(VoiceService.EXTRA_CONFIG_LINE, line);
+        startForegroundService(config);
+    }
+
+    private String describeLanguages(String value) {
+        if (LanguageAllowList.AUTO.equals(value)) {
+            return "Auto (all languages)";
+        }
+        StringBuilder names = new StringBuilder();
+        for (String code : LanguageSelection.ticked(value)) {
+            names.append(names.length() == 0 ? "" : ", ").append(languageName(code));
+        }
+        return names.toString();
+    }
+
+    private static String languageName(String code) {
+        String name = new Locale(code).getDisplayLanguage(Locale.ENGLISH);
+        return name.isEmpty() || name.equals(code) ? code : name + " (" + code + ")";
+    }
+
+    private static String seconds(long millis) {
+        double value = millis / 1000.0;
+        return value == Math.rint(value) ? String.valueOf((long) value) : String.valueOf(value);
+    }
+
+    private static int indexOf(String[] choices, String current) {
+        for (int index = 0; index < choices.length; index++) {
+            if (choices[index].equals(current)) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    private TextView text(String value, int sizeSp, int color) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(sizeSp);
+        view.setTextColor(color);
+        view.setPadding(0, dp(4), 0, dp(4));
+        return view;
+    }
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density);
+    }
+}
