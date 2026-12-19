@@ -47,3 +47,14 @@ their devices, car and habits; then real names, private email addresses, phone n
 serials, tokens, keys or passwords, paths that contain a user name, and anything else the user would not post
 publicly. Commit messages count too. Report what you found instead of pushing; never fix it by rewriting the laptop's
 commits yourself.
+
+## Keep both sides on GitHub's master
+
+The user's rule: the phone, the laptop and GitHub keep the same master, and whoever is ahead asks the other to catch up.
+- **After every push of yours** to a repo the laptop works on, send
+  `SYNC_REQUEST repo=<repo> branch=<branch> head=<id> bundle=<path|none>`. `none` when the laptop already has the
+  commits (from build bundles); otherwise make a bundle of what it lacks in the workspace. Wait for
+  `SYNC_DONE head=<id>`, then delete the bundle.
+- **When the laptop is ahead** it sends the same `SYNC_REQUEST` (with a bundle over adb, or fetch from GitHub when the
+  commits are there). Move your branch to that head (fast-forward), and reply `SYNC_DONE head=<id>`.
+- Never move a branch over work that exists only on your side: stop and ask the user.

@@ -36,6 +36,12 @@ Put detail in the terminal and keep the spoken part short. Never speak the token
 - If a phrase is garbled or very short, say what you heard and ask to repeat.
 - Phrases such as "thank you" or "you" with nothing else are often noise. Do not act on them, and do not send `received` for them.
 
+## The wrench button (bottom right of the panel)
+
+A tap on the wrench arrives in the listen loop as a phrase. It is the user's request, made by tapping instead of speaking; send `received` for it as for any phrase.
+- `[wrench] diagnose`: run the `diagnose` skill.
+- `[wrench] diagnose and fix`: run the `diagnose-and-fix` skill (the second tap within 10 minutes; the wrench shows an orange ring while that is possible). It fixes in the code, with the user's yes before every change; a typed `0` twice stays the quick fix on the phone without code (`diagnose`, section 5).
+
 ## The camera (the eye, the infinity button and the camera button)
 
 - Three buttons on the floating panel, in a row below the bubble: the infinity button (left), the eye (middle) and the camera button (right). The back camera only; the front camera is never used.
