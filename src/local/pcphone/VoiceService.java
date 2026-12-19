@@ -976,7 +976,7 @@ public class VoiceService extends Service {
     }
 
     private void keepCallModeWhileMuted() {
-        boolean wanted = userMuted && communicationRouteTaken && routeIsCar && !speaking;
+        boolean wanted = communicationRouteTaken && routeIsCar;
         if (wanted == silentCallStream.playing()) {
             return;
         }
