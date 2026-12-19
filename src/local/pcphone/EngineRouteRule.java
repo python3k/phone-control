@@ -13,6 +13,10 @@ final class EngineRouteRule {
         return audioRouteAuto && !whisperEngine;
     }
 
+    static boolean voiceOnPhoneSpeaker(boolean whisperEngine, boolean communicationRouteTaken) {
+        return whisperEngine && !communicationRouteTaken;
+    }
+
     static String carBlockedBy(boolean audioRouteAuto, boolean whisperEngine) {
         if (!audioRouteAuto) {
             return BLOCKED_BY_AUDIO_SETTING;
