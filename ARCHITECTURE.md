@@ -1,0 +1,58 @@
+# Architecture
+
+PC Phone is one Android app (`local.pcphone`, one APK). It holds several components, declared in
+`AndroidManifest.xml`. The assistant reaches the app through the `pcphone` command, a separate Node script that
+runs in Termux.
+
+```
+assistant (Claude Code in Termux)
+   |  runs
+   v
+pcphone (client/pcphone.js) ---- TCP 127.0.0.1:47321, token ----> VoiceService
+                                                                   |
+                         PC Phone app, one process                 |
+   +---------------------------------------------------------------+
+   | VoiceService   microphone, Whisper or the phone's recognition, speaking, car route
+   | KeyService     accessibility service: the floating panel, reading and operating the screen
+   | CameraService  camera view and pictures
+   | MainActivity, CameraModeActivity   screens
+   +-----------------------------------------------------------------
+```
+
+## Components
+
+| Component | Android type | What it does |
+|---|---|---|
+| `VoiceService` | foreground service (`microphone`) | Listens (built-in Whisper or the phone's speech recognition), speaks, picks the audio route (phone or a Bluetooth hands-free device such as a car), and serves the `pcphone` commands on a local socket |
+| `KeyService` | accessibility service | Draws the floating panel (bubble and buttons) and reads and operates the screen (`read`, `tap`, `swipe`, `type`, ...) |
+| `CameraService` | foreground service (`camera`) | The camera view and the pictures for the assistant |
+| `MainActivity` | activity (launcher) | The start screen |
+| `CameraModeActivity` | activity | The camera mode |
+
+The floating panel is not a separate app: it is the accessibility service drawing over other apps.
+
+## One process
+
+No component sets `android:process`, so all of them run in one process. Consequences:
+
+- Stopping the app (the Stop button in its notification, or `pcphone quit`) ends the voice, the panel and screen
+  control together.
+- Installing a new version restarts everything at once, including an open car or headset route.
+
+## The `pcphone` client
+
+`client/pcphone.js` is the only part outside the app. Each command opens a TCP connection to `VoiceService` on
+`127.0.0.1:47321` (loopback only) and authenticates with a token from `~/.pcphone-token`.
+
+- One-shot commands (`say`, `status`, `config`, `tap`, ...) send one line and wait for the answer.
+- `pcphone listen` and `pcphone events` keep the connection open. The app pushes each recognised phrase or event at
+  once; there is no polling. After a dropped connection the client reconnects after 2 seconds.
+
+## From speech to the assistant (Whisper engine)
+
+1. The microphone (or the hands-free device's microphone) is read in frames.
+2. A speech detector cuts the sound into fragments at pauses of about 0.8 s, 30 s at most.
+3. Fragments with too little speech are dropped; the rest go to Whisper on a worker thread.
+4. Accepted text is collected; it is sent as one phrase after the wait time (`wait_s`, 1 s by default) once the
+   speaker has stopped. New speech before then postpones the send.
+5. `pcphone listen` prints the phrase; the assistant reads it between its own steps.

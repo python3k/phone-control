@@ -27,6 +27,8 @@ reviewed by a human.
 | `phone-config/` | instructions and skills for the assistant on the phone, and how to start everything again after a restart |
 | `test/` | checks for the app's rules (listening, call handling, captions, stall detection) |
 
+How the app's components fit together, and how speech reaches the assistant: [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## Requirements
 
 **To build (on a Windows computer):**
