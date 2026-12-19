@@ -29,6 +29,9 @@ final class ControlPanel {
     private static final int GAP_DP = 8;
     private static final int DOT_DP = 8;
     private static final int DOT_BOTTOM_MARGIN_DP = 3;
+    private static final int DOT_TOP_MARGIN_DP = 3;
+    private static final int TRANSCRIBING_BROWN = 0xFF8D5524; // provisional: settle the shade on the phone
+    private static final int TRANSCRIBED_GREY = 0xFF9E9E9E;
     private static final int MARGIN_DP = 12;
     private static final int NEAR_DP = BUBBLE_DP / 2 + GAP_DP + OPTION_DP / 2;
     private static final int LEFT_SPAN_DP = NEAR_DP + OPTION_DP / 2 - BUBBLE_DP / 2;
@@ -96,6 +99,7 @@ final class ControlPanel {
     private final FrameLayout speechStop;
     private final FrameLayout quit;
     private final View listeningDot;
+    private final View transcriptionDot;
     private final ValueAnimator ackPulse = ValueAnimator.ofFloat(0f, 1f);
     private final ArgbEvaluator colours = new ArgbEvaluator();
     private WindowManager.LayoutParams params;
@@ -117,6 +121,7 @@ final class ControlPanel {
     private boolean captionsOn;
     private boolean translationOn;
     private boolean diagnoseFixArmed;
+    private boolean transcribing;
     private boolean eyeLongPressFired;
     private boolean dragging;
     private int anchorX;
@@ -152,7 +157,7 @@ final class ControlPanel {
         bubble = new FrameLayout(context);
         bubble.setBackground(circle(RED));
         bubbleIcon = new GlyphView(context);
-        bubbleIcon.setGlyph(GlyphView.Glyph.WAVES);
+        bubbleIcon.setGlyph(GlyphView.Glyph.ROBOT);
         bubble.addView(bubbleIcon, new FrameLayout.LayoutParams(dp(ICON_DP), dp(ICON_DP), Gravity.CENTER));
         muteIcon = new GlyphView(context);
         mute = option(muteIcon);
@@ -193,6 +198,10 @@ final class ControlPanel {
         FrameLayout.LayoutParams dotLayout = new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         dotLayout.bottomMargin = dp(DOT_BOTTOM_MARGIN_DP);
         bubble.addView(listeningDot, dotLayout);
+        transcriptionDot = new View(context);
+        FrameLayout.LayoutParams transcriptionLayout = new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        transcriptionLayout.topMargin = dp(DOT_TOP_MARGIN_DP);
+        bubble.addView(transcriptionDot, transcriptionLayout);
         ackPulse.setDuration(ACK_PULSE_MS);
         ackPulse.addUpdateListener(animation -> {
             float progress = (float) animation.getAnimatedValue();
@@ -308,6 +317,20 @@ final class ControlPanel {
         applyLook();
     }
 
+    void setTranscriptionState(boolean busy) {
+        if (busy == transcribing && transcriptionDot.getBackground() != null) {
+            return;
+        }
+        transcribing = busy;
+        applyTranscriptionDot();
+    }
+
+    private void applyTranscriptionDot() {
+        GradientDrawable dot = circle(transcribing ? TRANSCRIBING_BROWN : TRANSCRIBED_GREY);
+        dot.setStroke(dp(1), 0xFFFFFFFF);
+        transcriptionDot.setBackground(dot);
+    }
+
     void setDiagnoseState(boolean fixArmed) {
         diagnoseFixArmed = fixArmed;
         applyLook();
@@ -325,7 +348,9 @@ final class ControlPanel {
             bubbleShape.setStroke(dp(ENGINE_RING_DP), ENGINE_RING);
         }
         bubble.setBackground(bubbleShape);
-        bubbleIcon.setAnimated(speaking && !speechPaused);
+        boolean narrating = speaking && !speechPaused;
+        bubbleIcon.setGlyph(narrating ? GlyphView.Glyph.WAVES : GlyphView.Glyph.ROBOT);
+        bubbleIcon.setAnimated(narrating);
         speechPauseIcon.setGlyph(speechPaused ? GlyphView.Glyph.PLAY : GlyphView.Glyph.PAUSE);
         muteIcon.setGlyph(muted ? GlyphView.Glyph.MICROPHONE_OFF : GlyphView.Glyph.MICROPHONE);
         eyeIcon.setGlyph(cameraOn ? GlyphView.Glyph.EYE : GlyphView.Glyph.EYE_OFF);

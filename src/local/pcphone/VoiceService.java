@@ -122,6 +122,7 @@ public class VoiceService extends Service {
     static volatile boolean captionsNow;
     static volatile boolean translationNow;
     static volatile boolean diagnoseFixArmedNow;
+    static volatile boolean transcribingNow;
     static final String ACTION_TOGGLE_SPEECH_PAUSE = "local.pcphone.TOGGLE_SPEECH_PAUSE";
     static final String ACTION_MODE_CHANGED = "local.pcphone.MODE_CHANGED";
 
@@ -165,6 +166,8 @@ public class VoiceService extends Service {
     private int translateSerial;
     private boolean paused;
     private boolean userSpeaking;
+    private final TranscriptionLight transcriptionLight = new TranscriptionLight();
+    private boolean systemRecognizerAwaitingResult;
     private boolean sessionOverlappedSpeech;
     private int subscriberCount;
     private long lastSubscriberAtMs;
@@ -590,6 +593,29 @@ public class VoiceService extends Service {
         }
         userSpeaking = true;
         publishPanelState();
+    }
+
+    void transcriptionDispatched() {
+        transcriptionLight.dispatched();
+        publishPanelState();
+    }
+
+    void transcriptionFinished() {
+        transcriptionLight.finished();
+        publishPanelState();
+    }
+
+    void transcriptionsAbandoned() {
+        transcriptionLight.reset();
+        systemRecognizerAwaitingResult = false;
+        publishPanelState();
+    }
+
+    private void systemRecognizerFinished() {
+        if (systemRecognizerAwaitingResult) {
+            systemRecognizerAwaitingResult = false;
+            transcriptionFinished();
+        }
     }
 
     void whisperSegmentEnded(boolean stillSpeaking) {
@@ -1563,7 +1589,8 @@ public class VoiceService extends Service {
         boolean unchanged = speaking == speakingNow && speechPaused == speechPausedNow
             && userMuted == mutedNow && connected == claudeConnectedNow && connectedOnly == connectedOnlyNow
             && engineIsWhisper() == whisperEngineNow && paneOn() == captionsNow && translationOn == translationNow
-            && diagnoseTaps.fixArmed(SystemClock.elapsedRealtime()) == diagnoseFixArmedNow;
+            && diagnoseTaps.fixArmed(SystemClock.elapsedRealtime()) == diagnoseFixArmedNow
+            && transcriptionLight.busy() == transcribingNow;
         if (unchanged) {
             return;
         }
@@ -1574,6 +1601,7 @@ public class VoiceService extends Service {
         captionsNow = paneOn();
         translationNow = translationOn;
         diagnoseFixArmedNow = diagnoseTaps.fixArmed(SystemClock.elapsedRealtime());
+        transcribingNow = transcriptionLight.busy();
         speakingNow = speaking;
         speechPausedNow = speechPaused;
         Intent changed = new Intent(ACTION_MODE_CHANGED).setPackage(getPackageName());
@@ -1628,6 +1656,8 @@ public class VoiceService extends Service {
         builder.put("capture_input_hands_free", whisperListening.routedInputHandsFree());
         builder.put("capture_route_retries", captureRouteRetries);
         builder.put("transcriptions_in_flight", whisperListening.transcriptionsInFlight());
+        builder.put("transcribing", transcriptionLight.busy());
+        builder.put("transcriptions_dispatched_in_flight", transcriptionLight.inFlight());
         publishPanelState();
         String line = builder.toString();
         writeToClients(() -> {
@@ -1677,6 +1707,7 @@ public class VoiceService extends Service {
 
         @Override
         public void onResults(Bundle results) {
+            systemRecognizerFinished();
             listening = false;
             userSpeaking = false;
             boolean overlapped = speaking || sessionOverlappedSpeech;
@@ -1706,6 +1737,7 @@ public class VoiceService extends Service {
 
         @Override
         public void onError(int error) {
+            systemRecognizerFinished();
             listening = false;
             userSpeaking = false;
             sessionOverlappedSpeech = false;
@@ -1746,6 +1778,10 @@ public class VoiceService extends Service {
 
         @Override
         public void onEndOfSpeech() {
+            if (!systemRecognizerAwaitingResult) {
+                systemRecognizerAwaitingResult = true;
+                transcriptionDispatched();
+            }
         }
 
         @Override
