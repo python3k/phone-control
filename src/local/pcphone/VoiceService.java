@@ -951,11 +951,8 @@ public class VoiceService extends Service {
             return;
         }
         AudioDeviceInfo current = audioManager.getCommunicationDevice();
-        boolean inPlace = communicationRouteTaken
-            && audioManager.getMode() == AudioManager.MODE_IN_COMMUNICATION
-            && current != null
-            && current.getId() == target.getId();
-        if (inPlace) {
+        String retakeReason = retakeReason(current, target);
+        if (retakeReason == null) {
             return;
         }
         ownCommunicationMode = true;
@@ -972,8 +969,22 @@ public class VoiceService extends Service {
         captureRouteRetries = 0;
         lastCaptureRestartAtMs = 0;
         speakThrough(AudioAttributes.USAGE_VOICE_COMMUNICATION);
-        broadcast(event("route").put("state", "taken").put("device", describe(target)).put("car", routeIsCar));
+        broadcast(event("route").put("state", "taken").put("device", describe(target)).put("car", routeIsCar).put("retake_reason", retakeReason));
         broadcast(event("state"));
+    }
+
+    private String retakeReason(AudioDeviceInfo current, AudioDeviceInfo target) {
+        if (!communicationRouteTaken) {
+            return "not_taken";
+        }
+        if (audioManager.getMode() != AudioManager.MODE_IN_COMMUNICATION) {
+            return "mode_lost";
+        }
+        if (current == null) {
+            return "device_none";
+        }
+        boolean sameDevice = current.getType() == target.getType() && current.getAddress().equals(target.getAddress());
+        return sameDevice ? null : "device_changed";
     }
 
     private void checkRouteAndMicrophone() {
