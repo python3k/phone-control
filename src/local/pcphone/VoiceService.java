@@ -447,6 +447,10 @@ public class VoiceService extends Service {
         return ENGINE_WHISPER.equals(engine);
     }
 
+    private String carRouteBlockedBy() {
+        return EngineRouteRule.carBlockedBy(audioRouteAuto, engineIsWhisper());
+    }
+
     private void beginWhisperListening() {
         listening = true;
         sessionOverlappedSpeech = false;
@@ -537,6 +541,7 @@ public class VoiceService extends Service {
         sendPendingPhrase();
         stopListeningNow();
         engine = value;
+        refreshAudioRoute();
         if (!engineIsWhisper() && paneOn()) {
             captionsOn = false;
             translationOn = false;
@@ -920,7 +925,8 @@ public class VoiceService extends Service {
             return;
         }
         boolean wanted = (audioRouteAuto || echoExperiment) && !paused && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
-        AudioDeviceInfo handsFree = wanted && audioRouteAuto ? findCommunicationDevice(true) : null;
+        boolean carAllowed = EngineRouteRule.mayUseCar(audioRouteAuto, engineIsWhisper());
+        AudioDeviceInfo handsFree = wanted && carAllowed ? findCommunicationDevice(true) : null;
         AudioDeviceInfo target = handsFree != null ? handsFree : (wanted && echoExperiment ? findCommunicationDevice(false) : null);
         if (target == null) {
             giveBackAudioRoute();
@@ -1110,6 +1116,8 @@ public class VoiceService extends Service {
         }
         broadcast(event("audio")
             .put("setting", audioRouteAuto ? "auto" : "phone")
+            .put("car_route", communicationRouteTaken && routeIsCar)
+            .put("car_route_blocked_by", carRouteBlockedBy())
             .put("audio_mode", audioManager.getMode())
             .put("communication_device", currentCommunication)
             .put("communication_devices", communication)
@@ -1461,6 +1469,7 @@ public class VoiceService extends Service {
         builder.put("wait_s", waitMs / 1000.0);
         builder.put("audio_route", audioRouteAuto ? "auto" : "phone");
         builder.put("car_route", communicationRouteTaken && routeIsCar);
+        builder.put("car_route_blocked_by", carRouteBlockedBy());
         builder.put("echo_experiment", echoExperiment);
         builder.put("echo_partials", echoPartials);
         builder.put("microphone_silent", microphoneSilent);
