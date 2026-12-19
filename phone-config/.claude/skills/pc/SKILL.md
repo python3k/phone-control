@@ -34,6 +34,7 @@ Put detail in the terminal and keep the spoken part short. Never speak the token
 - `pcphone status` shows whether the app is listening, speaking, paused or muted.
 - `pcphone pause` and `pcphone resume` close and open the microphone for you. `pcphone stop-speaking` cuts the voice off.
 - If a phrase is garbled or very short, say what you heard and ask to repeat.
+- **Take continuations together.** The app joins pieces only until a phrase is sent; after that, joining is yours, whatever the wait time. A new phrase that arrives before you have answered the previous one belongs to it: treat them as one request and answer once, to the whole. A short follow-up within a few seconds of your answer that clearly continues the user's sentence is a continuation, not a new question. Words the engine never heard cannot be recovered this way.
 - Phrases such as "thank you" or "you" with nothing else are often noise. Do not act on them, and do not send `received` for them.
 
 ## The wrench button (bottom right of the panel)
