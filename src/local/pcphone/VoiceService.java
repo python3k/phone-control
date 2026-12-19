@@ -116,6 +116,7 @@ public class VoiceService extends Service {
     static volatile boolean claudeConnectedNow;
     static volatile boolean connectedOnlyNow = true;
     static volatile boolean bargeInNow;
+    static volatile boolean running;
     static volatile boolean echoCancellerWanted = false;
     static volatile boolean whisperEngineNow;
     static volatile boolean captionsNow;
@@ -218,6 +219,7 @@ public class VoiceService extends Service {
             return START_NOT_STICKY;
         }
         startInForeground();
+        running = true;
         if (recognizer == null) {
             SharedPreferences settings = getSharedPreferences(SETTINGS, MODE_PRIVATE);
             waitMs = settings.getLong(WAIT_KEY, DEFAULT_WAIT_MS);
@@ -284,6 +286,7 @@ public class VoiceService extends Service {
 
     @Override
     public void onDestroy() {
+        running = false;
         captionsNow = false;
         translationNow = false;
         if (audioManager != null) {

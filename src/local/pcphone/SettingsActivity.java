@@ -62,6 +62,10 @@ public class SettingsActivity extends Activity {
         rows.removeAllViews();
         rows.addView(text("PC Phone settings", 24, TEXT));
         rows.addView(text("The same settings as pcphone config, so the screen and the AI stay in step.", 13, HINT));
+        if (!VoiceService.running) {
+            rows.addView(text("PC Phone is stopped. Start it to change settings; this page never starts the microphone by itself.", 15, Color.parseColor("#FF8A80")));
+            return;
+        }
         rows.addView(choiceRow("Listening engine", engine, new String[] {"whisper", "system"}, "config engine "));
         rows.addView(choiceRow("Whisper model", model, new String[] {"base", "tiny"}, "config model "));
         rows.addView(row("Whisper languages", describeLanguages(languages), view -> showLanguageList(false)));
