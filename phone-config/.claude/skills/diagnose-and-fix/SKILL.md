@@ -19,8 +19,8 @@ pushing is the `build-and-install` skill. Follow them; do not repeat their steps
 4. **Fix:** on the yes, branch from master with a name after the fix. Make the smallest change that removes the cause.
    Add a check in `test/local/pcphone` that fails without the fix and passes with it, when the cause sits in code that
    can be checked without the phone; otherwise say so.
-5. **Hand over:** run all checks, commit as python3k (public repo: no personal information), then follow the
-   `build-and-install` skill. `install=yes` only when the user asked for it; the first install is the VC Phone to
-   PC Phone switch.
-6. **Confirm:** after the install, ask the user whether the symptom is gone. If not, go back to step 1 with what was
-   learned.
+5. **Carry it through:** run all checks, commit as python3k (public repo: no personal information), then follow the
+   `build-and-install` skill to the end: you developed the fix, so the build, push, install (with the user's yes) and
+   the `build_version` check are yours. The first install was the VC Phone to PC Phone switch.
+6. **Confirm:** after the install, ask the user whether the symptom is gone. The fix is done only then. If not, go back
+   to step 1 with what was learned.

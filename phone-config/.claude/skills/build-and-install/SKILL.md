@@ -16,11 +16,16 @@ user's answer sections.
    says yes first, unless they gave standing permission for this repo.
 3. Note the short commit id of the branch head (`git rev-parse --short HEAD`).
 
-## Who may ask for an install
+## Who carries it through
 
-Whoever started the development: the user, or you when the user asked you to develop. A build without install is
-always fine once the branch is pushed. When the phone could not compile a changed class (any class that needs Android),
-ask with `install=no` first, so compile errors come back before anything is installed.
+The developer is responsible for productionization: whoever developed the feature (you, when the user asked you to
+develop it) owns it to the end, and nobody else has to remind or finish it:
+1. checks, commit, build request with `install=no` (so compile errors come back before anything is installed), push
+   after `built=yes`, and the sync with the laptop (`github-sync`);
+2. the install: ask the user on the phone for their yes, then send `install=yes` at a moment that suits (not in the
+   middle of a conversation or a drive; the app restarts). The user's "wait" always comes first;
+3. after `installed=yes`: check `build_version` (see After the result) and ask the user whether the feature works on
+   the phone. Only then is it done.
 
 ## The request
 
@@ -37,7 +42,7 @@ BUILD_REQUEST branch=<branch> commit=<short id> install=<yes|no> initiated_by=<u
    or send the right id.
 2. Builds and reads the build's own success line.
 3. With `install=yes`: warns you before the app restarts, installs over adb, restarts the app and checks it. Your voice
-   session ends for a moment: restart your voice loop and monitors (the `vc` skill) after the result arrives.
+   session ends for a moment: restart your voice loop and monitors (the `pc` skill) after the result arrives.
 4. Answers:
 
 ```
@@ -49,7 +54,7 @@ BUILD_RESULT commit=<id> built=<yes|no> installed=<yes|no|skipped>
 
 - `built=no`: fix the errors, run the checks again, commit, push and send a new request with the new commit id.
 - `installed=yes`: check that `build_version` in the app's status equals the commit you asked for. If it does not,
-  tell the laptop and the user. Then tell the user what changed.
+  tell the laptop and the user. Then tell the user what changed, and ask whether it works on the phone.
 - Do not reply to a `BUILD_RESULT` that needs nothing more.
 
 ## The first PC Phone install
