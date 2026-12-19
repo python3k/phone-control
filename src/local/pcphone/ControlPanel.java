@@ -50,8 +50,8 @@ final class ControlPanel {
     private static final long OPEN_ANIMATION_MS = 220; // provisional: how long the buttons take to fly out of the bubble and back
     private static final long ACK_PULSE_MS = 5000; // provisional: how long the dot pulses after the AI received a request
     private static final int ACK_PULSE_CYCLES = 4; // provisional: bright and back to normal this many times in that time
-    private static final int ENGINE_RING = 0xFFE65100;
-    private static final int ENGINE_RING_DP = 3;
+    private static final int FIX_ARMED_RING = 0xFFE65100;
+    private static final int FIX_ARMED_RING_DP = 3;
     private static final String PREFERENCES = "control_panel";
     private static final String PREFERENCE_X = "bubble_x";
     private static final String PREFERENCE_Y = "bubble_y";
@@ -345,9 +345,6 @@ final class ControlPanel {
 
     private void applyLook() {
         GradientDrawable bubbleShape = circle(RED);
-        if (whisperEngine) {
-            bubbleShape.setStroke(dp(ENGINE_RING_DP), ENGINE_RING);
-        }
         bubble.setBackground(bubbleShape);
         boolean narrating = speaking && !speechPaused;
         bubbleIcon.setGlyph(narrating ? GlyphView.Glyph.WAVES : GlyphView.Glyph.ROBOT);
@@ -365,7 +362,7 @@ final class ControlPanel {
         connectedOnlyIcon.setGlyph(connectedOnly ? GlyphView.Glyph.SHIELD_ON : GlyphView.Glyph.SHIELD_OFF);
         GradientDrawable diagnoseShape = circle(RED);
         if (diagnoseFixArmed) {
-            diagnoseShape.setStroke(dp(ENGINE_RING_DP), ENGINE_RING);
+            diagnoseShape.setStroke(dp(FIX_ARMED_RING_DP), FIX_ARMED_RING);
         }
         diagnose.setBackground(diagnoseShape);
         applyDot();
