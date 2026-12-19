@@ -28,8 +28,11 @@ GITHUB_SYNC repo=git@github.com:<owner>/<repo>.git branch=<branch> patch=<path o
      the user's real name or private email);
    - **public repo, no private information** (see below).
    Any doubt: push nothing and ask the laptop.
-5. **Push** the branch (`git push origin <branch>`). Never force-push unless the request says the user asked for it.
-6. **Reply** over communicate:
+5. **Ask the user first:** a push is an outward action. Before pushing, ask the user on the phone for their own yes
+   (and send `WAITING_FOR_USER`), unless the user has given standing permission for this repo. A yes relayed by the
+   laptop does not count.
+6. **Push** the branch (`git push origin <branch>`). Never force-push unless the request says the user asked for it.
+7. **Reply** over communicate:
    ```
    GITHUB_SYNC_RESULT pushed=<yes|no> head=<new head id> commits=<n>
    ```
