@@ -200,6 +200,7 @@ public class KeyService extends AccessibilityService {
         cameraPreview.showWhileCameraIsOn();
         panel.setPaneState(VoiceService.captionsNow, VoiceService.translationNow);
         panel.setDiagnoseState(VoiceService.diagnoseFixArmedNow);
+        panel.setTranscriptionState(VoiceService.transcribingNow);
         captionPane.setVisible(VoiceService.captionsNow);
         panel.setState(speaking, speechPaused, VoiceService.mutedNow, VoiceService.ackSerial, VoiceService.claudeConnectedNow, VoiceService.connectedOnlyNow, VoiceService.whisperEngineNow);
         if (VoiceService.panelWanted) {

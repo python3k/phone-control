@@ -125,6 +125,7 @@ final class WhisperListening {
         engine = null;
         transcriptionsInFlight.set(0);
         busySinceMs = 0;
+        mainHandler.post(host::transcriptionsAbandoned);
     }
 
     void start() {
@@ -373,6 +374,7 @@ final class WhisperListening {
             return;
         }
         transcriptionsInFlight.incrementAndGet();
+        mainHandler.post(host::transcriptionDispatched);
         ExecutorService executor = workerExecutor();
         executor.execute(() -> transcribe(phrase.audio, audioSeconds, phrase.speechMs()));
     }
@@ -405,6 +407,7 @@ final class WhisperListening {
             String reason = TranscriptGuard.rejectionReason(text);
             mainHandler.post(() -> {
                 transcriptionsInFlight.decrementAndGet();
+                host.transcriptionFinished();
                 host.whisperPhraseDone(text, language, reason, audioSeconds, transcribeSeconds, speechMs);
             });
         } catch (IOException | RuntimeException | UnsatisfiedLinkError | OutOfMemoryError e) {
@@ -412,6 +415,7 @@ final class WhisperListening {
             String message = String.valueOf(e.getMessage());
             mainHandler.post(() -> {
                 transcriptionsInFlight.decrementAndGet();
+                host.transcriptionFinished();
                 host.whisperError("whisper transcribe", message);
                 host.whisperPhraseDone("", "", "engine_failed", audioSeconds, 0, speechMs);
             });
