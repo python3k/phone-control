@@ -21,7 +21,8 @@ user's answer sections.
 The developer is responsible for productionization: whoever developed the feature (you, when the user asked you to
 develop it) owns it to the end, and nobody else has to remind or finish it:
 1. checks, commit, build request with `install=no` (so compile errors come back before anything is installed), push
-   after `built=yes`, and the sync with the laptop (`github-sync`);
+   after `built=yes` (for a change to `.md` files only: skip the build request and push straight away), and the sync
+   with the laptop (`github-sync`);
 2. the install: ask the user on the phone for their yes, then send `install=yes` at a moment that suits (not in the
    middle of a conversation or a drive; the app restarts). The user's "wait" always comes first;
 3. after `installed=yes`: check `build_version` (see After the result) and ask the user whether the feature works on

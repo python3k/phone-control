@@ -4,11 +4,11 @@ For anyone working here, on the laptop or on the phone.
 
 - Read the code before claiming how the app behaves, and cite file and line. Check first that the code matches the
   running build: `build_version` in `pcphone status` against `git rev-parse --short HEAD`.
-- Build and tests must pass before every push. The checks are the `*Check.java` files in `test/local/pcphone`; the
+- Build and tests must pass before every push, except for a change that touches only `.md` files (instructions, skills, docs), which may be pushed without a build. The checks are the `*Check.java` files in `test/local/pcphone`; the
   laptop builds the APK with `build.sh`.
 - The repository is public: no personal information of the user anywhere, in files, commit messages or author fields.
 - Commit only as python3k.
 - The laptop builds, and installs if asked, on a `BUILD_REQUEST` (skill `build-and-install`). Never push to master
-  directly from unbuilt work.
+  directly from unbuilt work (except changes to `.md` files only).
 - Code style: no comments except a one-line provisional marker or a hidden constraint; names say what things do;
   small focused classes; no em dashes.
