@@ -4,7 +4,7 @@ import java.util.Locale;
 
 final class TranscriptGuard {
 
-    static final int MIN_SPEECH_MS = 150; // provisional: shortest speech worth transcribing (one short word), settle from the speech_ms in whisper_phrase events
+    static final int MIN_SPEECH_MS = 400; // shortest speech worth transcribing: car log 19 Dec, 11 of 14 fragments under 400 ms came back empty or as a marker, and each costs about 4.5 s of Whisper
     static final int MAX_REPEATED_TOKENS = 4;
 
     private TranscriptGuard() {

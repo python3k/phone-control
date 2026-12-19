@@ -204,7 +204,8 @@ public final class SegmenterCheck {
 
     private static void guardRejectsTooLittleSpeech() {
         expect("100 ms of speech", false, TranscriptGuard.hasEnoughSpeech(100));
-        expect("150 ms of speech", true, TranscriptGuard.hasEnoughSpeech(150));
+        expect("300 ms of speech", false, TranscriptGuard.hasEnoughSpeech(300));
+        expect("400 ms of speech", true, TranscriptGuard.hasEnoughSpeech(400));
     }
 
     private static void guardRejectsEmptyAndMarkerAndPunctuationOnly() {
