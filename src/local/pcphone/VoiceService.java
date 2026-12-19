@@ -167,6 +167,7 @@ public class VoiceService extends Service {
     private long lastSubscriberAtMs;
     private final List<UnreadPhrase> unreadPhrases = new ArrayList<>();
     private final DiagnoseTaps diagnoseTaps = new DiagnoseTaps();
+    private final SilentCallStream silentCallStream = new SilentCallStream();
     private long nextPhraseId = 1;
     private final Runnable refreshClaudeTask = this::enforceClaudeConnection;
     private final Runnable watchdogTask = this::watchWhisper;
@@ -823,6 +824,7 @@ public class VoiceService extends Service {
             requestListening();
         }
         updateNotification();
+        keepCallModeWhileMuted();
         broadcast(event("mute").put("by", "user").put("muted", userMuted));
     }
 
@@ -973,6 +975,19 @@ public class VoiceService extends Service {
         broadcast(event("state"));
     }
 
+    private void keepCallModeWhileMuted() {
+        boolean wanted = userMuted && communicationRouteTaken && routeIsCar && !speaking;
+        if (wanted == silentCallStream.playing()) {
+            return;
+        }
+        try {
+            silentCallStream.play(wanted);
+            broadcast(event("silent_call_stream").put("on", wanted));
+        } catch (RuntimeException e) {
+            broadcast(event("error").put("where", "silent call stream").put("message", String.valueOf(e.getMessage())));
+        }
+    }
+
     private String retakeReason(AudioDeviceInfo current, AudioDeviceInfo target) {
         if (!communicationRouteTaken) {
             return "not_taken";
@@ -989,6 +1004,7 @@ public class VoiceService extends Service {
 
     private void checkRouteAndMicrophone() {
         refreshAudioRoute();
+        keepCallModeWhileMuted();
         ensureCaptureFollowsRoute();
         long now = SystemClock.elapsedRealtime();
         if (communicationRouteTaken && routeIsCar && now - lastCarCheckAtMs >= CAR_CHECK_MS) {
@@ -1083,6 +1099,7 @@ public class VoiceService extends Service {
             return;
         }
         communicationRouteTaken = false;
+        silentCallStream.play(false);
         audioManager.clearCommunicationDevice();
         ownCommunicationMode = false;
         audioManager.setMode(AudioManager.MODE_NORMAL);
