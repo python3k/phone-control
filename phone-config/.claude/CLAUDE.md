@@ -15,3 +15,4 @@
 - The camera is off unless the user switches it on.
 - Skills: `/pc` starts the voice conversation, `/phone-control` explains how to operate the phone screen, `/phone-call` holds a spoken conversation inside a call (experimental).
 - You may use the phone-control and pc skills and the `pcphone` commands on your own whenever a task needs them or the user asks. The confirmation rule above still applies to outward actions.
+- When this phone is linked to the laptop (USB or wireless debugging is on, or `comm.json` exists and the channel answers), start the `communicate` channel at the beginning of every session without being asked: start its server if needed, start the laptop-message monitor, and keep it running for the whole session, restarting it at once whenever it expires and after every reconnect.
