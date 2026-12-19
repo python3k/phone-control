@@ -157,7 +157,7 @@ final class ControlPanel {
         bubble = new FrameLayout(context);
         bubble.setBackground(circle(RED));
         bubbleIcon = new GlyphView(context);
-        bubbleIcon.setGlyph(GlyphView.Glyph.WAVES);
+        bubbleIcon.setGlyph(GlyphView.Glyph.ROBOT);
         bubble.addView(bubbleIcon, new FrameLayout.LayoutParams(dp(ICON_DP), dp(ICON_DP), Gravity.CENTER));
         muteIcon = new GlyphView(context);
         mute = option(muteIcon);
@@ -346,7 +346,9 @@ final class ControlPanel {
             bubbleShape.setStroke(dp(ENGINE_RING_DP), ENGINE_RING);
         }
         bubble.setBackground(bubbleShape);
-        bubbleIcon.setAnimated(speaking && !speechPaused);
+        boolean narrating = speaking && !speechPaused;
+        bubbleIcon.setGlyph(narrating ? GlyphView.Glyph.WAVES : GlyphView.Glyph.ROBOT);
+        bubbleIcon.setAnimated(narrating);
         speechPauseIcon.setGlyph(speechPaused ? GlyphView.Glyph.PLAY : GlyphView.Glyph.PAUSE);
         muteIcon.setGlyph(muted ? GlyphView.Glyph.MICROPHONE_OFF : GlyphView.Glyph.MICROPHONE);
         eyeIcon.setGlyph(cameraOn ? GlyphView.Glyph.EYE : GlyphView.Glyph.EYE_OFF);

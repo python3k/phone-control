@@ -11,7 +11,7 @@ import android.view.animation.LinearInterpolator;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, WAVES, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, STOP, PAUSE, PLAY, POWER, SHIELD_ON, SHIELD_OFF, TERMINAL, CAPTIONS, CAPTIONS_OFF, TRANSLATE, TRANSLATE_OFF, SCREENSHOT, WRENCH, COG }
+    enum Glyph { SPARK, WAVES, ROBOT, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, STOP, PAUSE, PLAY, POWER, SHIELD_ON, SHIELD_OFF, TERMINAL, CAPTIONS, CAPTIONS_OFF, TRANSLATE, TRANSLATE_OFF, SCREENSHOT, WRENCH, COG }
 
     private static final float GRID = 24f;
     private static final float[] WAVE_HEIGHTS = {0.30f, 0.60f, 0.90f, 0.55f, 0.28f};
@@ -23,6 +23,7 @@ final class GlyphView extends View {
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint cut = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint cutFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final ValueAnimator animator = ValueAnimator.ofFloat(0f, (float) (2 * Math.PI));
     private Glyph glyph = Glyph.SPARK;
@@ -39,6 +40,8 @@ final class GlyphView extends View {
         cut.setColor(BUTTON_RED);
         cut.setStyle(Paint.Style.STROKE);
         cut.setStrokeCap(Paint.Cap.ROUND);
+        cutFill.setColor(BUTTON_RED);
+        cutFill.setStyle(Paint.Style.FILL);
         animator.setDuration(WAVE_CYCLE_MS);
         animator.setInterpolator(new LinearInterpolator());
         animator.setRepeatCount(ValueAnimator.INFINITE);
@@ -98,6 +101,8 @@ final class GlyphView extends View {
             drawSpark(canvas);
         } else if (glyph == Glyph.WAVES) {
             drawWaves(canvas);
+        } else if (glyph == Glyph.ROBOT) {
+            drawRobot(canvas);
         } else if (glyph == Glyph.MICROPHONE) {
             drawMicrophone(canvas);
         } else if (glyph == Glyph.MICROPHONE_OFF) {
@@ -166,6 +171,22 @@ final class GlyphView extends View {
             rect.set(x, 12f - height / 2f, x + barWidth, 12f + height / 2f);
             canvas.drawRoundRect(rect, barWidth / 2f, barWidth / 2f, fill);
         }
+    }
+
+    private void drawRobot(Canvas canvas) {
+        stroke.setStrokeWidth(1.6f);
+        canvas.drawLine(12f, 3.2f, 12f, 6.5f, stroke);
+        canvas.drawCircle(12f, 2.6f, 1.5f, fill);
+        rect.set(2.4f, 10.5f, 4.6f, 15f);
+        canvas.drawRoundRect(rect, 0.8f, 0.8f, fill);
+        rect.set(19.4f, 10.5f, 21.6f, 15f);
+        canvas.drawRoundRect(rect, 0.8f, 0.8f, fill);
+        rect.set(4.8f, 6.5f, 19.2f, 20f);
+        canvas.drawRoundRect(rect, 3.2f, 3.2f, fill);
+        canvas.drawCircle(9f, 11.8f, 1.9f, cutFill);
+        canvas.drawCircle(15f, 11.8f, 1.9f, cutFill);
+        rect.set(8.5f, 15.4f, 15.5f, 17.2f);
+        canvas.drawRoundRect(rect, 0.9f, 0.9f, cutFill);
     }
 
     private void drawMicrophone(Canvas canvas) {
