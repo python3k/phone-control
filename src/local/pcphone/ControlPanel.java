@@ -30,7 +30,8 @@ final class ControlPanel {
     private static final int DOT_DP = 8;
     private static final int DOT_BOTTOM_MARGIN_DP = 3;
     private static final int DOT_TOP_MARGIN_DP = 3;
-    private static final int TRANSCRIBING_BROWN = 0xFF8D5524; // provisional: settle the shade on the phone
+    private static final int TRANSCRIBING_ORANGE = 0xFFFF9800;
+    private static final int TRANSCRIPTION_DOT_DP = 10;
     private static final int TRANSCRIBED_GREY = 0xFF9E9E9E;
     private static final int MARGIN_DP = 12;
     private static final int NEAR_DP = BUBBLE_DP / 2 + GAP_DP + OPTION_DP / 2;
@@ -49,8 +50,8 @@ final class ControlPanel {
     private static final long OPEN_ANIMATION_MS = 220; // provisional: how long the buttons take to fly out of the bubble and back
     private static final long ACK_PULSE_MS = 5000; // provisional: how long the dot pulses after the AI received a request
     private static final int ACK_PULSE_CYCLES = 4; // provisional: bright and back to normal this many times in that time
-    private static final int ENGINE_RING = 0xFFE65100;
-    private static final int ENGINE_RING_DP = 3;
+    private static final int FIX_ARMED_RING = 0xFFE65100;
+    private static final int FIX_ARMED_RING_DP = 3;
     private static final String PREFERENCES = "control_panel";
     private static final String PREFERENCE_X = "bubble_x";
     private static final String PREFERENCE_Y = "bubble_y";
@@ -199,7 +200,7 @@ final class ControlPanel {
         dotLayout.bottomMargin = dp(DOT_BOTTOM_MARGIN_DP);
         bubble.addView(listeningDot, dotLayout);
         transcriptionDot = new View(context);
-        FrameLayout.LayoutParams transcriptionLayout = new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        FrameLayout.LayoutParams transcriptionLayout = new FrameLayout.LayoutParams(dp(TRANSCRIPTION_DOT_DP), dp(TRANSCRIPTION_DOT_DP), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         transcriptionLayout.topMargin = dp(DOT_TOP_MARGIN_DP);
         bubble.addView(transcriptionDot, transcriptionLayout);
         ackPulse.setDuration(ACK_PULSE_MS);
@@ -326,7 +327,7 @@ final class ControlPanel {
     }
 
     private void applyTranscriptionDot() {
-        GradientDrawable dot = circle(transcribing ? TRANSCRIBING_BROWN : TRANSCRIBED_GREY);
+        GradientDrawable dot = circle(transcribing ? TRANSCRIBING_ORANGE : TRANSCRIBED_GREY);
         dot.setStroke(dp(1), 0xFFFFFFFF);
         transcriptionDot.setBackground(dot);
     }
@@ -344,9 +345,6 @@ final class ControlPanel {
 
     private void applyLook() {
         GradientDrawable bubbleShape = circle(RED);
-        if (whisperEngine) {
-            bubbleShape.setStroke(dp(ENGINE_RING_DP), ENGINE_RING);
-        }
         bubble.setBackground(bubbleShape);
         boolean narrating = speaking && !speechPaused;
         bubbleIcon.setGlyph(narrating ? GlyphView.Glyph.WAVES : GlyphView.Glyph.ROBOT);
@@ -364,7 +362,7 @@ final class ControlPanel {
         connectedOnlyIcon.setGlyph(connectedOnly ? GlyphView.Glyph.SHIELD_ON : GlyphView.Glyph.SHIELD_OFF);
         GradientDrawable diagnoseShape = circle(RED);
         if (diagnoseFixArmed) {
-            diagnoseShape.setStroke(dp(ENGINE_RING_DP), ENGINE_RING);
+            diagnoseShape.setStroke(dp(FIX_ARMED_RING_DP), FIX_ARMED_RING);
         }
         diagnose.setBackground(diagnoseShape);
         applyDot();
