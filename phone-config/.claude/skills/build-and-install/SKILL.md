@@ -48,7 +48,8 @@ BUILD_RESULT commit=<id> built=<yes|no> installed=<yes|no|skipped>
 ## After the result
 
 - `built=no`: fix the errors, run the checks again, commit, push and send a new request with the new commit id.
-- `installed=yes`: check the app with `status` and tell the user what changed.
+- `installed=yes`: check that `build_version` in the app's status equals the commit you asked for. If it does not,
+  tell the laptop and the user. Then tell the user what changed.
 - Do not reply to a `BUILD_RESULT` that needs nothing more.
 
 ## The first PC Phone install
