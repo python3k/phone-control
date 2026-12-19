@@ -207,6 +207,7 @@ final class ControlPanel {
             }
         });
         bubble.setOnTouchListener((view, motion) -> onBubbleTouch(motion));
+        root.setOnTouchListener((view, motion) -> onTouchAroundPanel(motion));
         mute.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onMuteSwitch));
         connectedOnlySwitch.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onConnectedOnlySwitch));
         speechPause.setOnTouchListener((view, motion) -> onTapTouch(view, motion, speaking, onSpeechPause));
@@ -256,6 +257,7 @@ final class ControlPanel {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT);
@@ -508,6 +510,14 @@ final class ControlPanel {
         }
         lastRawX = motion.getRawX();
         lastRawY = motion.getRawY();
+    }
+
+    private boolean onTouchAroundPanel(MotionEvent motion) {
+        boolean outside = motion.getActionMasked() == MotionEvent.ACTION_OUTSIDE;
+        if (OutsideTapRule.collapsesPanel(outside, expanded)) {
+            toggleExpanded();
+        }
+        return false;
     }
 
     private void toggleExpanded() {
