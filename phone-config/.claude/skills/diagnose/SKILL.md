@@ -11,7 +11,7 @@ Read-only first: look, do not change settings, until a step says a fix may be tr
 
 ## 0. Code first
 
-The app's code is in the clone of phone-control (`/mnt/sdcard/Android/data/com.termux/files/workspace/phone-control`). Base every causal claim on it, citing `file:line` (`src/local/pcphone/...`), not on guesses from the outside.
+The app's code is in the clone of phone-control (`/sdcard/git/phone-control`). Base every causal claim on it, citing `file:line` (`src/local/pcphone/...`), not on guesses from the outside.
 - **Match the build first:** compare `build_version` from the app's status with `git -C <clone> rev-parse --short HEAD`. Equal: reason from that code. Different: read that commit (`git -C <clone> show <build_version>:<file>`) or say the conclusions are provisional. `-modified` or `unknown`: provisional.
 
 ## 1. App and connection
