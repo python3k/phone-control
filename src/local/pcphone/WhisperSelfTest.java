@@ -29,7 +29,10 @@ final class WhisperSelfTest {
         return line.trim().equals("whisper-selftest");
     }
 
-    void start() {
+    private volatile String languages = LanguageAllowList.AUTO;
+
+    void start(String normalizedLanguages) {
+        languages = normalizedLanguages;
         if (!running.compareAndSet(false, true)) {
             reply.accept(errorEvent("whisper-selftest", "a self test is already running"));
             return;
@@ -49,7 +52,7 @@ final class WhisperSelfTest {
                 float[] pcm = readSample();
                 stage = "transcribe";
                 long transcribeStart = System.nanoTime();
-                WhisperEngine.Transcript transcript = engine.transcribe(pcm);
+                WhisperEngine.Transcript transcript = engine.transcribe(pcm, LanguageAllowList.forEngine(languages));
                 String text = transcript.text();
                 double transcribeSeconds = secondsSince(transcribeStart);
                 double audioSeconds = pcm.length / (double) WavDecoder.SAMPLE_RATE;

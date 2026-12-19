@@ -24,6 +24,7 @@ final class WhisperListening {
     static final String DEFAULT_MODEL = "tiny";
     static final List<String> MODELS = Arrays.asList("base", "tiny");
     private volatile String model = DEFAULT_MODEL;
+    private volatile String languages = LanguageAllowList.AUTO;
     private String loadedModel;
     private static final String VAD_ASSET = "ggml-silero-v6.2.0.bin";
     private static final int RECORD_BUFFER_MS = 2000;
@@ -70,6 +71,14 @@ final class WhisperListening {
 
     String model() {
         return model;
+    }
+
+    void useLanguages(String normalized) {
+        languages = normalized;
+    }
+
+    String languages() {
+        return languages;
     }
 
     int transcriptionsInFlight() {
@@ -388,7 +397,7 @@ final class WhisperListening {
             }
             long start = System.nanoTime();
             busySinceMs = SystemClock.elapsedRealtime();
-            WhisperEngine.Transcript transcript = engine.transcribe(audio);
+            WhisperEngine.Transcript transcript = engine.transcribe(audio, LanguageAllowList.forEngine(languages));
             busySinceMs = 0;
             double transcribeSeconds = (System.nanoTime() - start) / 1_000_000_000.0;
             String text = transcript.text().trim();

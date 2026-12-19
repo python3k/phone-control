@@ -19,8 +19,8 @@ final class WhisperEngine implements AutoCloseable {
         return new WhisperEngine(loadedHandle);
     }
 
-    Transcript transcribe(float[] pcm16kMono) {
-        String languageAndText = nativeTranscribe(handle, pcm16kMono, THREAD_COUNT);
+    Transcript transcribe(float[] pcm16kMono, String allowedLanguages) {
+        String languageAndText = nativeTranscribe(handle, pcm16kMono, THREAD_COUNT, allowedLanguages);
         int tab = languageAndText.indexOf('\t');
         return new Transcript(languageAndText.substring(0, tab), languageAndText.substring(tab + 1));
     }
@@ -52,7 +52,7 @@ final class WhisperEngine implements AutoCloseable {
 
     private static native long nativeLoad(String modelPath);
 
-    private static native String nativeTranscribe(long handle, float[] pcm, int threads);
+    private static native String nativeTranscribe(long handle, float[] pcm, int threads, String allowedLanguages);
 
     private static native void nativeFree(long handle);
 }

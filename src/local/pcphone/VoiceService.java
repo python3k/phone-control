@@ -88,6 +88,7 @@ public class VoiceService extends Service {
     private static final String CALL_GUARD_KEY = "call_guard";
     private static final String ENGINE_KEY = "engine";
     private static final String MODEL_KEY = "whisper_model";
+    private static final String LANGUAGES_KEY = "whisper_languages";
     private static final String ENGINE_SYSTEM = "system";
     private static final String ENGINE_WHISPER = "whisper";
     private static final long REJECTED_CONNECTION_DELAY_MS = 1000;
@@ -227,6 +228,8 @@ public class VoiceService extends Service {
             bargeInNow = settings.getBoolean(BARGE_IN_KEY, false);
             engine = settings.getString(ENGINE_KEY, ENGINE_WHISPER);
             whisperListening.useModel(settings.getString(MODEL_KEY, WhisperListening.DEFAULT_MODEL));
+            String savedLanguages = LanguageAllowList.normalize(settings.getString(LANGUAGES_KEY, LanguageAllowList.AUTO));
+            whisperListening.useLanguages(savedLanguages == null ? LanguageAllowList.AUTO : savedLanguages);
             callGuard = settings.getBoolean(CALL_GUARD_KEY, true);
             audioManager = getSystemService(AudioManager.class);
             carLinkCheck = new CarLinkCheck(this);
@@ -543,6 +546,17 @@ public class VoiceService extends Service {
         getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putString(MODEL_KEY, value).apply();
         whisperListening.useModel(value);
         publishPanelState();
+        broadcast(event("state"));
+    }
+
+    private void setWhisperLanguages(String value) {
+        String normalized = LanguageAllowList.normalize(value);
+        if (normalized == null) {
+            broadcast(event("error").put("where", "config").put("message", "languages must be auto or two- or three-letter codes such as en,nl,fr"));
+            return;
+        }
+        getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putString(LANGUAGES_KEY, normalized).apply();
+        whisperListening.useLanguages(normalized);
         broadcast(event("state"));
     }
 
@@ -874,13 +888,15 @@ public class VoiceService extends Service {
             return;
         }
         if (WhisperSelfTest.isSelfTestCommand(trimmed)) {
-            whisperSelfTest.start();
+            whisperSelfTest.start(whisperListening.languages());
             return;
         }
         if (trimmed.startsWith("config audio ")) {
             setAudioRouteAuto(trimmed.substring("config audio ".length()).trim());
         } else if (trimmed.equals("audio")) {
             reportAudio();
+        } else if (trimmed.startsWith("config languages ")) {
+            setWhisperLanguages(trimmed.substring("config languages ".length()));
         } else if (trimmed.startsWith("config model ")) {
             setWhisperModel(trimmed.substring("config model ".length()).trim());
         } else if (trimmed.startsWith("config engine ")) {
@@ -1599,6 +1615,7 @@ public class VoiceService extends Service {
         builder.put("build_version", BuildVersion.of(this));
         builder.put("engine", engine);
         builder.put("whisper_model", whisperListening.model());
+        builder.put("whisper_languages", whisperListening.languages());
         builder.put("echo_canceller", whisperListening.echoCancellerState());
         builder.put("camera_mode", CameraService.modeOn());
         builder.put("camera_interval_s", cameraFrames.intervalSeconds());

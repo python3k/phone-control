@@ -1,6 +1,8 @@
 #include <jni.h>
 
+#include <sstream>
 #include <string>
+#include <vector>
 
 #include "whisper.h"
 
@@ -27,8 +29,30 @@ Java_local_pcphone_WhisperEngine_nativeLoad(JNIEnv* env, jclass, jstring modelPa
     return reinterpret_cast<jlong>(context);
 }
 
+static std::string mostLikelyAllowedLanguage(whisper_context* context, const float* samples, int sampleCount, int threads, const std::string& allowed) {
+    if (allowed.empty() || whisper_pcm_to_mel(context, samples, sampleCount, threads) != 0) {
+        return "auto";
+    }
+    std::vector<float> probabilities(whisper_lang_max_id() + 1, 0.0f);
+    if (whisper_lang_auto_detect(context, 0, threads, probabilities.data()) < 0) {
+        return "auto";
+    }
+    std::string best = "auto";
+    float bestProbability = -1.0f;
+    std::stringstream codes(allowed);
+    std::string code;
+    while (std::getline(codes, code, ',')) {
+        int id = whisper_lang_id(code.c_str());
+        if (id >= 0 && probabilities[id] > bestProbability) {
+            bestProbability = probabilities[id];
+            best = code;
+        }
+    }
+    return best;
+}
+
 extern "C" JNIEXPORT jstring JNICALL
-Java_local_pcphone_WhisperEngine_nativeTranscribe(JNIEnv* env, jclass, jlong handle, jfloatArray pcm, jint threads) {
+Java_local_pcphone_WhisperEngine_nativeTranscribe(JNIEnv* env, jclass, jlong handle, jfloatArray pcm, jint threads, jstring allowedLanguages) {
     whisper_context* context = reinterpret_cast<whisper_context*>(handle);
     if (context == nullptr) {
         throwIllegalState(env, "whisper engine is closed");
@@ -36,9 +60,13 @@ Java_local_pcphone_WhisperEngine_nativeTranscribe(JNIEnv* env, jclass, jlong han
     }
     jsize sampleCount = env->GetArrayLength(pcm);
     jfloat* samples = env->GetFloatArrayElements(pcm, nullptr);
+    const char* allowedChars = env->GetStringUTFChars(allowedLanguages, nullptr);
+    std::string allowed(allowedChars);
+    env->ReleaseStringUTFChars(allowedLanguages, allowedChars);
+    std::string language = mostLikelyAllowedLanguage(context, samples, sampleCount, threads, allowed);
     whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     params.n_threads = threads;
-    params.language = "auto";
+    params.language = language.c_str();
     params.translate = false;
     params.print_realtime = false;
     params.print_progress = false;
@@ -57,8 +85,8 @@ Java_local_pcphone_WhisperEngine_nativeTranscribe(JNIEnv* env, jclass, jlong han
     for (int index = 0; index < segmentCount; index++) {
         text += whisper_full_get_segment_text(context, index);
     }
-    std::string language = whisper_lang_str(whisper_full_lang_id(context));
-    std::string languageAndText = language + "\t" + text;
+    std::string detected = whisper_lang_str(whisper_full_lang_id(context));
+    std::string languageAndText = detected + "\t" + text;
     return env->NewStringUTF(languageAndText.c_str());
 }
 
