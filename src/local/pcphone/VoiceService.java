@@ -588,7 +588,7 @@ public class VoiceService extends Service {
 
     void whisperSpeechStarted() {
         mainHandler.removeCallbacks(sendPendingPhraseTask);
-        if (speaking && bargeInNow) {
+        if (speaking) {
             interruptSpeech("voice");
         }
         userSpeaking = true;
@@ -1443,7 +1443,6 @@ public class VoiceService extends Service {
     private void startSpeaking(String text) {
         speaking = true;
         speechPaused = false;
-        publishPanelState();
         echoPartials = 0;
         speechText = text;
         lastWordOffset = 0;
