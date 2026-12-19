@@ -1778,18 +1778,19 @@ public class VoiceService extends Service {
 
         @Override
         public void onEndOfSpeech() {
-            if (!systemRecognizerAwaitingResult) {
-                systemRecognizerAwaitingResult = true;
-                transcriptionDispatched();
-            }
         }
 
         @Override
         public void onPartialResults(Bundle partialResults) {
+            ArrayList<String> partial = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+            boolean recognisedText = partial != null && !partial.isEmpty() && !partial.get(0).trim().isEmpty();
+            if (recognisedText && !systemRecognizerAwaitingResult) {
+                systemRecognizerAwaitingResult = true;
+                transcriptionDispatched();
+            }
             if (!speaking) {
                 return;
             }
-            ArrayList<String> partial = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
             if (partial == null || partial.isEmpty()) {
                 return;
             }
