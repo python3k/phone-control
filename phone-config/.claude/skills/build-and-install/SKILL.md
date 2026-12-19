@@ -24,7 +24,7 @@ develop it) owns it to the end, and nobody else has to remind or finish it:
    after `built=yes` (for a change to `.md` files only: skip the build request and push straight away), and the sync
    with the laptop (`github-sync`);
 2. the install: ask the user on the phone for their yes, then send `install=yes` at a moment that suits (not in the
-   middle of a conversation or a drive; the app restarts). The user's "wait" always comes first;
+   middle of a conversation or a drive; the app restarts). The user's "wait" always comes first. Install over USB when the APK is larger than 10 MB. If USB is not connected, do not fall back to Wi-Fi: report `WAITING_FOR_USB`, and the phone asks the user to plug it in.;
 3. after `installed=yes`: check `build_version` (see After the result) and ask the user whether the feature works on
    the phone. Only then is it done.
 
