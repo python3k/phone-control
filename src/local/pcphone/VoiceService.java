@@ -113,7 +113,7 @@ public class VoiceService extends Service {
     static volatile boolean claudeConnectedNow;
     static volatile boolean connectedOnlyNow = true;
     static volatile boolean bargeInNow;
-    static volatile boolean echoCancellerWanted = true;
+    static volatile boolean echoCancellerWanted = false;
     static volatile boolean whisperEngineNow;
     static volatile boolean captionsNow;
     static volatile boolean translationNow;
