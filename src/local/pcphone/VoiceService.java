@@ -585,6 +585,9 @@ public class VoiceService extends Service {
 
     void whisperSegmentEnded(boolean stillSpeaking) {
         userSpeaking = stillSpeaking;
+        if (!stillSpeaking) {
+            schedulePendingPhrase();
+        }
         publishPanelState();
     }
 
@@ -605,8 +608,7 @@ public class VoiceService extends Service {
         } else if (wanted && rejectedBecause == null) {
             appendPendingPhrase(text);
         }
-        boolean nothingInFlight = whisperListening.transcriptionsInFlight() == 0;
-        if (nothingInFlight && !userSpeaking) {
+        if (!userSpeaking) {
             schedulePendingPhrase();
         }
         trySpeakQueued();
