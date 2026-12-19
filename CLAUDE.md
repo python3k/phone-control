@@ -11,7 +11,8 @@ For anyone working here, on the laptop or on the phone.
 - The laptop builds, and installs if asked, on a `BUILD_REQUEST` (skill `build-and-install`). Never push to master
   directly from unbuilt work (except changes to `.md` files only).
 - A new feature never overlaps with or takes over an existing icon, button, screen or feature. Before designing it
-  (mockups included), check in the code what its entry point already does (file and line); if it would collide, change
-  the design or ask the user.
+  (mockups included), check in the code what its entry point already does (file and line). If it would collide, do not
+  decide yourself: warn the user, explain the conflict plainly (what exists now, with file and line, and what the new
+  feature would take over), give the options, and let the user decide.
 - Code style: no comments except a one-line provisional marker or a hidden constraint; names say what things do;
   small focused classes; no em dashes.
