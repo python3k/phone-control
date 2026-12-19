@@ -15,6 +15,14 @@ ASSET_SOURCE=${ASSET_SOURCE:?set ASSET_SOURCE to the folder holding the model fi
 rm -rf "$OUT"
 mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/assets"
 cp "$ASSET_SOURCE/ggml-base.bin" "$ASSET_SOURCE/ggml-tiny.bin" "$ASSET_SOURCE/ggml-silero-v6.2.0.bin" "$ASSET_SOURCE/jfk.wav" "$OUT/assets/"
+BUILD_VERSION=unknown
+if git -C "$HERE" rev-parse --short HEAD >/dev/null 2>&1; then
+  BUILD_VERSION=$(git -C "$HERE" rev-parse --short HEAD)
+  if [ -n "$(git -C "$HERE" status --porcelain)" ]; then
+    BUILD_VERSION="$BUILD_VERSION-modified"
+  fi
+fi
+printf '%s\n' "$BUILD_VERSION" > "$OUT/assets/build_version.txt"
 "$HERE/native/build-native.sh" "$OUT/native"
 
 "$BUILD_TOOLS/aapt2.exe" compile --dir "$HERE/res" -o "$OUT/res.zip"

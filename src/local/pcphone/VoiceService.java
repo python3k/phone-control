@@ -1521,6 +1521,7 @@ public class VoiceService extends Service {
         builder.put("barge_in", bargeInNow);
         builder.put("call_guard", callGuard);
         builder.put("call_active", callActive());
+        builder.put("build_version", BuildVersion.of(this));
         builder.put("engine", engine);
         builder.put("whisper_model", whisperListening.model());
         builder.put("echo_canceller", whisperListening.echoCancellerState());
