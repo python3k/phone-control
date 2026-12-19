@@ -117,7 +117,7 @@ public class VoiceService extends Service {
     static volatile boolean connectedOnlyNow = true;
     static volatile boolean bargeInNow;
     static volatile boolean running;
-    static volatile boolean echoCancellerWanted = false;
+    static volatile boolean echoCancellerWanted = true;
     static volatile boolean whisperEngineNow;
     static volatile boolean captionsNow;
     static volatile boolean translationNow;
@@ -237,7 +237,7 @@ public class VoiceService extends Service {
             String savedLanguages = LanguageAllowList.normalize(settings.getString(LANGUAGES_KEY, LanguageAllowList.AUTO));
             whisperListening.useLanguages(savedLanguages == null ? LanguageAllowList.AUTO : savedLanguages);
             callGuard = settings.getBoolean(CALL_GUARD_KEY, true);
-            echoCancellerWanted = settings.getBoolean(ECHO_CANCELLER_KEY, false);
+            echoCancellerWanted = settings.getBoolean(ECHO_CANCELLER_KEY, true);
             audioManager = getSystemService(AudioManager.class);
             carLinkCheck = new CarLinkCheck(this);
             callWatcher = new CallWatcher(this, () -> ownCommunicationMode, whisperListening::audioSessionId, this::callStateChanged);

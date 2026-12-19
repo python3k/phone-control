@@ -192,11 +192,11 @@ final class WhisperListening {
             boolean carInput = preferred != null && VoiceService.isHandsFreeType(preferred.getType());
             recordingSession = audioRecord.getAudioSessionId();
             if (plainMicrophone) {
-                echoCanceller = switchOffEchoCanceller(recordingSession, "off_for_captions");
+                echoCancellerState = "off_for_captions";
             } else if (carInput) {
-                echoCanceller = switchOffEchoCanceller(recordingSession, "off_car_cancels_echo");
+                echoCancellerState = "off_car_cancels_echo";
             } else if (!VoiceService.echoCancellerWanted) {
-                echoCanceller = switchOffEchoCanceller(recordingSession, "off_by_setting");
+                echoCancellerState = "off_by_setting";
             } else {
                 echoCanceller = attachEchoCanceller(recordingSession);
             }
@@ -228,22 +228,6 @@ final class WhisperListening {
                 vad.close();
             }
         }
-    }
-
-    private AcousticEchoCanceler switchOffEchoCanceller(int audioSession, String reason) {
-        echoCancellerState = reason;
-        if (!AcousticEchoCanceler.isAvailable()) {
-            return null;
-        }
-        AcousticEchoCanceler canceller = AcousticEchoCanceler.create(audioSession);
-        if (canceller == null) {
-            return null;
-        }
-        if (canceller.getEnabled()) {
-            boolean switchedOff = canceller.setEnabled(false) == AcousticEchoCanceler.SUCCESS && !canceller.getEnabled();
-            echoCancellerState = reason + (switchedOff ? "_platform_switched_off" : "_platform_still_on");
-        }
-        return canceller;
     }
 
     private AcousticEchoCanceler attachEchoCanceller(int audioSession) {
