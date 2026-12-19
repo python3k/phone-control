@@ -56,6 +56,7 @@ BUILD_RESULT commit=<id> built=<yes|no> installed=<yes|no|skipped>
 - `built=no`: fix the errors, run the checks again, commit, push and send a new request with the new commit id.
 - `installed=yes`: check that `build_version` in the app's status equals the commit you asked for. If it does not,
   tell the laptop and the user. Then tell the user what changed, and ask whether it works on the phone.
+- After every restart or install of the app, check `muted_by_user`. If it is true, unmute through the screen: take a screenshot to see whether the floating panel is open; if it is closed, tap the bubble to open it; tap the crossed-out microphone button; if the panel was closed before, take a screenshot (the bubble moves when the panel opens) and tap the bubble to close it again; then check `muted_by_user: false` and the closed panel, and report by voice.
 - Do not reply to a `BUILD_RESULT` that needs nothing more.
 
 ## The first PC Phone install

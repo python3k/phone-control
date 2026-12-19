@@ -24,7 +24,7 @@ Put detail in the terminal and keep the spoken part short. Never speak the token
 ## Modes and controls
 
 - There is no push to talk any more. The app listens all the time, except while the user has muted it (see the next point) or while a phone call is going on.
-- **The user's mute is theirs alone.** The top button on the floating panel (a microphone, crossed out while muted) closes the microphone. `pcphone resume` does not open it again, and nothing you send can: only the user's tap does. `pcphone status` shows `muted_by_user`. While it is true, say nothing and wait: no phrase can arrive.
+- **The user's mute is theirs alone.** The top button on the floating panel (a microphone, crossed out while muted) closes the microphone. `pcphone resume` does not open it again. Only one exception: after an app restart or install you unmute it yourself through the screen (see the `build-and-install` skill, After the result); never unmute while the user has muted on purpose. `pcphone status` shows `muted_by_user`. While it is true, say nothing and wait: no phrase can arrive.
 - The app sends a phrase only after the user has been quiet for a wait time (1 second by default). `pcphone config wait 5` sets it (0.5 to 15 seconds); `pcphone config` and `pcphone status` show it as `wait_s`.
 - The app turns the microphone off by itself while an AI is not attached (`connected_only`, on by default) and during a phone call (`call-guard`). Both are privacy rules: leave them on unless the user asks otherwise.
 - Your `pcphone say` is held while the user is speaking, and starts when they have finished (at most 20 seconds later). Never talk over the user.
