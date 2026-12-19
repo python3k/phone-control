@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="key_service_description">Lets PC Phone show its floating voice control bubble and, when you ask Claude on this phone to, read the screen, take screenshots and tap or type for you. The shortcut switch below is the default Samsung shortcut for every accessibility service and does nothing for PC Phone.</string>
+</resources>

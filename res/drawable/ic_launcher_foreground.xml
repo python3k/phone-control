@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="25.2"
+        android:translateY="25.2"
+        android:scaleX="2.4"
+        android:scaleY="2.4">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M1.70,9.70 a1.30,1.30 0 0 1 1.30,-1.30 a1.30,1.30 0 0 1 1.30,1.30 v4.60 a1.30,1.30 0 0 1 -1.30,1.30 a1.30,1.30 0 0 1 -1.30,-1.30 z M6.20,6.10 a1.30,1.30 0 0 1 1.30,-1.30 a1.30,1.30 0 0 1 1.30,1.30 v11.80 a1.30,1.30 0 0 1 -1.30,1.30 a1.30,1.30 0 0 1 -1.30,-1.30 z M10.70,2.50 a1.30,1.30 0 0 1 1.30,-1.30 a1.30,1.30 0 0 1 1.30,1.30 v19.00 a1.30,1.30 0 0 1 -1.30,1.30 a1.30,1.30 0 0 1 -1.30,-1.30 z M15.20,6.70 a1.30,1.30 0 0 1 1.30,-1.30 a1.30,1.30 0 0 1 1.30,1.30 v10.60 a1.30,1.30 0 0 1 -1.30,1.30 a1.30,1.30 0 0 1 -1.30,-1.30 z M19.70,9.94 a1.30,1.30 0 0 1 1.30,-1.30 a1.30,1.30 0 0 1 1.30,1.30 v4.12 a1.30,1.30 0 0 1 -1.30,1.30 a1.30,1.30 0 0 1 -1.30,-1.30 z" />
+    </group>
+</vector>

@@ -1,0 +1,294 @@
+#!/usr/bin/env node
+const net = require('net');
+
+const PORT = 47321;
+const HOST = '127.0.0.1';
+const RECONNECT_DELAY_MS = 2000;
+
+const [command, ...rest] = process.argv.slice(2);
+
+const PHOTO_CHOICES = ['more', 'small', 'medium', 'large', 'full', 'discard'];
+const SCREEN_COMMANDS = ['tap', 'swipe', 'back', 'home', 'recents', 'notifications', 'click', 'type', 'read', 'shot', 'current', 'apps', 'open'];
+
+const usage = [
+  'pcphone listen [--once] [--timeout SECONDS]   print each phrase as a line of text',
+  'pcphone events [--timeout SECONDS]            print every event as JSON',
+  'pcphone say TEXT...                           speak TEXT on the phone, wait until done',
+  'pcphone stop-speaking                         stop the spoken answer',
+  'pcphone pause-speech | resume-speech          pause the spoken answer and continue it later',
+  'pcphone config [wait SECONDS | audio auto|phone | connected-only on|off | barge-in on|off | call-guard on|off | engine system|whisper | model base|tiny]   show the settings, choose the listening engine (whisper, the default built-in Whisper model, or system), set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone), or whether the microphone listens only while an AI is attached (on, the default)',
+  'pcphone audio                                 show which audio devices are connected and whether the car route is in use',
+  'pcphone pause | resume | status | quit',
+  'pcphone received                              the AI tells the app it got the request: the green dot pulses for 5 seconds',
+  'pcphone translate-watch [--timeout SECONDS]   translation mode: print one JSON line per phrase to translate (id, language, target, text)',
+  'pcphone translation ID TEXT                   translation mode: send the translated TEXT for phrase ID, shown in the pane',
+  'pcphone tap X Y | swipe X1 Y1 X2 Y2 [MS]     tap or swipe at screen pixels',
+  'pcphone back | home | recents | notifications',
+  'pcphone click TEXT | type TEXT                click the item named TEXT, type into the focused field',
+  'pcphone read                                  list the text items visible on screen as JSON',
+  'pcphone shot [FILE]                           save a screenshot as a PNG file',
+  'pcphone photo [more|small|medium|large|full|discard] [FILE]   camera mode: take a new photo and save it small, or show the same photo heavier (more), or drop it (discard)',
+  'pcphone camera-watch [--size small|medium|large|full] [--dir DIR] [--timeout SECONDS]   camera mode: print one JSON line per new camera picture (every few seconds, and when the user taps the snapshot button) and save it as a file; start it as a background monitor',
+  'pcphone current | apps | open NAME            front app, launchable apps, open an app by name or package',
+  'pcphone whisper-selftest                      transcribe the bundled sample with the built-in Whisper engine and show the speed'
+].join('\n');
+
+function optionValue(name) {
+  const index = rest.indexOf(name);
+  return index === -1 ? null : rest[index + 1];
+}
+
+function readToken() {
+  const file = process.env.PCPHONE_TOKEN_FILE || require('path').join(require('os').homedir(), '.pcphone-token');
+  try {
+    return require('fs').readFileSync(file, 'utf8').trim();
+  } catch (error) {
+    console.error('cannot read the access token file ' + file + ' (' + error.message + ')');
+    process.exit(4);
+  }
+}
+
+function connect(onEvent, onClose, onError) {
+  const socket = net.createConnection({ host: HOST, port: PORT });
+  let buffer = '';
+  socket.setEncoding('utf8');
+  socket.write('auth ' + readToken() + '\n');
+  socket.on('data', (chunk) => {
+    buffer += chunk;
+    let newline = buffer.indexOf('\n');
+    while (newline !== -1) {
+      const line = buffer.slice(0, newline);
+      buffer = buffer.slice(newline + 1);
+      const event = JSON.parse(line);
+      if (event.event === 'auth') {
+        if (!event.ok) {
+          console.error('the PC Phone app rejected the access token');
+          process.exit(4);
+        }
+      } else {
+        onEvent(event);
+      }
+      newline = buffer.indexOf('\n');
+    }
+  });
+  socket.on('error', onError || ((error) => {
+    console.error('cannot reach the PC Phone app on ' + HOST + ':' + PORT + ' (' + error.message + '). Open the app PC Phone first.');
+    process.exit(2);
+  }));
+  socket.on('close', onClose);
+  return socket;
+}
+
+function exitAfter(seconds) {
+  if (seconds) {
+    setTimeout(() => process.exit(0), Number(seconds) * 1000);
+  }
+}
+
+if (command === 'translate-watch') {
+  const attach = () => {
+    const socket = connect((event) => {
+      if (event.event === 'translate') {
+        console.log(JSON.stringify({ id: event.id, language: event.language, target: event.target, text: event.text }));
+      }
+    }, () => setTimeout(attach, RECONNECT_DELAY_MS), () => {});
+    socket.write('subscribe\n');
+  };
+  attach();
+  exitAfter(optionValue('--timeout'));
+} else if (command === 'translation') {
+  const id = rest[0];
+  const text = rest.slice(1).join(' ');
+  oneShot('translation ' + id + ' ' + text);
+} else if (command === 'listen' || command === 'events') {
+  const once = rest.includes('--once');
+  const attach = () => {
+    const socket = connect((event) => {
+      if (command === 'events') {
+        console.log(JSON.stringify(event));
+      } else if (event.event === 'phrase') {
+        console.log(event.queued ? `[queued, ${event.parts} phrase(s), oldest ${event.age_s}s ago] ${event.text}` : event.text);
+        socket.write('ack ' + event.id + '\n', () => {
+          if (once) {
+            process.exit(0);
+          }
+        });
+      }
+    }, () => setTimeout(attach, RECONNECT_DELAY_MS), () => {});
+    socket.write('subscribe\n');
+    if (command === 'listen') {
+      socket.write('take\n');
+    }
+  };
+  attach();
+  exitAfter(optionValue('--timeout'));
+} else if (command === 'say') {
+  const text = rest.join(' ');
+  const socket = connect((event) => {
+    if (event.event === 'spoke' || event.event === 'stopped' || event.event === 'spoke_failed') {
+      console.log(event.event);
+      process.exit(0);
+    }
+  }, () => process.exit(0));
+  socket.write('say ' + text + '\n');
+} else if (command === 'stop-speaking') {
+  oneShot('stop');
+} else if (command === 'pause-speech' || command === 'resume-speech' || command === 'pause' || command === 'resume' || command === 'received' || command === 'quit') {
+  oneShot(command);
+} else if (command === 'audio') {
+  const socket = connect((event) => {
+    if (event.event === 'audio') {
+      console.log(JSON.stringify(event));
+      process.exit(0);
+    }
+  }, () => process.exit(0));
+  socket.write('audio\n');
+} else if (command === 'config') {
+  let states = 0;
+  const socket = connect((event) => {
+    if (event.event === 'error') {
+      console.error(event.message);
+      process.exit(1);
+    } else if (event.event === 'state') {
+      states += 1;
+      if (states === 2) {
+        console.log(JSON.stringify(event));
+        process.exit(0);
+      }
+    }
+  }, () => process.exit(0));
+  socket.write(['config', ...rest].join(' ') + '\n');
+  setTimeout(() => process.exit(0), 2000);
+} else if (command === 'whisper-selftest') {
+  whisperSelftestCommand();
+} else if (command === 'camera-watch') {
+  cameraWatchCommand();
+} else if (command === 'photo') {
+  photoCommand();
+} else if (SCREEN_COMMANDS.includes(command)) {
+  screenCommand();
+} else if (command === 'status') {
+  connect((event) => {
+    console.log(JSON.stringify(event));
+    process.exit(0);
+  }, () => process.exit(0));
+} else {
+  console.error(usage);
+  process.exit(1);
+}
+
+function screenCommand() {
+  const shotFile = command === 'shot' ? (rest[0] || '/tmp/pcphone-shot.png') : null;
+  const line = command === 'shot' ? 'shot' : [command, ...rest].join(' ');
+  const socket = connect((event) => {
+    if (event.event !== 'screen') {
+      return;
+    }
+    if (shotFile && event.ok) {
+      require('fs').writeFileSync(shotFile, Buffer.from(event.png, 'base64'));
+      console.log(JSON.stringify({ ok: true, file: shotFile }));
+    } else {
+      console.log(JSON.stringify(event));
+    }
+    process.exit(event.ok ? 0 : 1);
+  }, () => process.exit(0));
+  socket.write(line + '\n');
+  setTimeout(() => {
+    console.error('no answer from the app');
+    process.exit(3);
+  }, 15000);
+}
+
+function whisperSelftestCommand() {
+  const socket = connect((event) => {
+    const failed = event.event === 'error' && String(event.where).startsWith('whisper-selftest');
+    if (event.event !== 'whisper_selftest' && !failed) {
+      return;
+    }
+    console.log(JSON.stringify(event));
+    process.exit(failed ? 1 : 0);
+  }, () => process.exit(0));
+  socket.write('whisper-selftest\n');
+  setTimeout(() => {
+    console.error('no answer from the app');
+    process.exit(3);
+  }, 180000);
+}
+
+function cameraWatchCommand() {
+  const fs = require('fs');
+  const path = require('path');
+  const level = optionValue('--size') || 'medium';
+  const dir = optionValue('--dir') || '/tmp/pcphone-camera';
+  const keepNewest = 5;
+  const saved = [];
+  fs.mkdirSync(dir, { recursive: true });
+  process.on('exit', () => {
+    for (const name of fs.readdirSync(dir)) {
+      if (name.startsWith('frame-')) {
+        fs.unlinkSync(path.join(dir, name));
+      }
+    }
+  });
+  process.on('SIGINT', () => process.exit(0));
+  process.on('SIGTERM', () => process.exit(0));
+  const fetchPicture = (frame) => {
+    const request = connect((event) => {
+      if (event.event !== 'photo' && event.event !== 'error') {
+        return;
+      }
+      request.destroy();
+      if (event.event === 'error' || !event.ok || !event.jpeg) {
+        console.log(JSON.stringify({ frame: frame.id, kind: frame.kind, error: event.message || event.error || 'no picture' }));
+        return;
+      }
+      const file = path.join(dir, 'frame-' + frame.id + '.jpg');
+      fs.writeFileSync(file, Buffer.from(event.jpeg, 'base64'));
+      saved.push(file);
+      while (saved.length > keepNewest) {
+        fs.unlink(saved.shift(), () => {});
+      }
+      console.log(JSON.stringify({ frame: frame.id, kind: frame.kind, file, width: event.width, height: event.height }));
+    }, () => {}, () => {});
+    request.write('photo ' + level + '\n');
+  };
+  const attach = () => {
+    const socket = connect((event) => {
+      if (event.event === 'camera_frame') {
+        fetchPicture(event);
+      }
+    }, () => setTimeout(attach, RECONNECT_DELAY_MS), () => {});
+    socket.write('subscribe\n');
+  };
+  attach();
+  exitAfter(optionValue('--timeout'));
+}
+
+function photoCommand() {
+  const choice = PHOTO_CHOICES.includes(rest[0]) ? rest[0] : '';
+  const fileArgument = choice === '' ? rest[0] : rest[1];
+  const file = fileArgument || '/tmp/pcphone-photo.jpg';
+  const socket = connect((event) => {
+    if (event.event !== 'photo') {
+      return;
+    }
+    if (event.ok && event.jpeg) {
+      require('fs').writeFileSync(file, Buffer.from(event.jpeg, 'base64'));
+      console.log(JSON.stringify({ ok: true, file, level: event.level, width: event.width, height: event.height, bytes: event.bytes, age_ms: event.age_ms }));
+    } else {
+      console.log(JSON.stringify(event));
+    }
+    process.exit(event.ok ? 0 : 1);
+  }, () => process.exit(0));
+  socket.write(('photo ' + choice).trim() + '\n');
+  setTimeout(() => {
+    console.error('no answer from the app');
+    process.exit(3);
+  }, 30000);
+}
+
+function oneShot(line) {
+  const socket = connect(() => {}, () => process.exit(0));
+  socket.write(line + '\n');
+  setTimeout(() => process.exit(0), 500);
+}

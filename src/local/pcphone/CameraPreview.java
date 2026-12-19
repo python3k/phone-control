@@ -1,0 +1,190 @@
+package local.pcphone;
+
+import android.view.View;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.animation.ValueAnimator;
+import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.WindowManager;
+import android.widget.ImageView;
+
+import java.util.function.IntSupplier;
+
+final class CameraPreview {
+
+    private static final int WIDTH_DP = 120;
+    private static final int HEIGHT_DP = 160;
+    private static final int SIDE_DP = 12;
+    private static final int BORDER_DP = 2;
+    private static final int RED = 0xFFC62828;
+    private static final int FLASH_MS = 350;
+    private static final int FLASH_PEAK_ALPHA = 230;
+    private static final int TEMPORARY_VIEW_MS = 650;
+
+    private final Context context;
+    private final WindowManager windowManager;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final float density;
+    private final IntSupplier panelLeftEdge;
+    private final IntSupplier panelCenterY;
+    private final IntSupplier panelTopEdge;
+    private final IntSupplier panelCenterX;
+    private ImageView view;
+    private WindowManager.LayoutParams layout;
+    private int rememberedX = Integer.MIN_VALUE;
+    private int rememberedY;
+    private float startRawX;
+    private float startRawY;
+    private int startLayoutX;
+    private int startLayoutY;
+
+    CameraPreview(Context context, WindowManager windowManager, IntSupplier panelLeftEdge, IntSupplier panelCenterY, IntSupplier panelTopEdge, IntSupplier panelCenterX) {
+        this.context = context;
+        this.windowManager = windowManager;
+        this.panelLeftEdge = panelLeftEdge;
+        this.panelCenterY = panelCenterY;
+        this.panelTopEdge = panelTopEdge;
+        this.panelCenterX = panelCenterX;
+        this.density = context.getResources().getDisplayMetrics().density;
+    }
+
+    void showWhileCameraIsOn() {
+        if (!CameraService.modeOn()) {
+            hide();
+            return;
+        }
+        if (view == null) {
+            addView();
+        }
+        CameraService.previewSink = this::showFrame;
+    }
+
+    void flashShutter() {
+        mainHandler.post(() -> {
+            boolean temporary = view == null;
+            if (temporary) {
+                addView();
+            }
+            ImageView flashed = view;
+            ColorDrawable white = new ColorDrawable(Color.WHITE);
+            flashed.setForeground(white);
+            ValueAnimator fade = ValueAnimator.ofInt(FLASH_PEAK_ALPHA, 0);
+            fade.setDuration(FLASH_MS);
+            fade.addUpdateListener(animation -> white.setAlpha((int) animation.getAnimatedValue()));
+            fade.start();
+            if (temporary) {
+                mainHandler.postDelayed(() -> {
+                    if (!CameraService.modeOn()) {
+                        hide();
+                    }
+                }, TEMPORARY_VIEW_MS);
+            }
+        });
+    }
+
+    void setHiddenForScreenshot(boolean hidden) {
+        if (view != null) {
+            view.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
+        }
+    }
+
+    void hide() {
+        CameraService.previewSink = null;
+        if (view == null) {
+            return;
+        }
+        rememberedX = layout.x;
+        rememberedY = layout.y;
+        windowManager.removeView(view);
+        view = null;
+    }
+
+    private void showFrame(Bitmap frame) {
+        mainHandler.post(() -> {
+            if (view != null) {
+                matchWindowToFrame(frame);
+                view.setImageBitmap(frame);
+            }
+        });
+    }
+
+    private void matchWindowToFrame(Bitmap frame) {
+        boolean landscape = frame.getWidth() > frame.getHeight();
+        int width = (int) ((landscape ? HEIGHT_DP : WIDTH_DP) * density);
+        int height = (int) ((landscape ? WIDTH_DP : HEIGHT_DP) * density);
+        if (layout.width != width || layout.height != height) {
+            layout.width = width;
+            layout.height = height;
+            placeAroundPanel(landscape);
+            windowManager.updateViewLayout(view, layout);
+        }
+    }
+
+    private void addView() {
+        ImageView image = new ImageView(context);
+        image.setBackgroundColor(RED);
+        image.setImageDrawable(new android.graphics.drawable.ColorDrawable(Color.BLACK));
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int border = (int) (BORDER_DP * density);
+        image.setPadding(border, border, border, border);
+        layout = new WindowManager.LayoutParams(
+            (int) (WIDTH_DP * density),
+            (int) (HEIGHT_DP * density),
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT);
+        layout.gravity = Gravity.TOP | Gravity.START;
+        if (rememberedX == Integer.MIN_VALUE) {
+            placeAroundPanel(false);
+        } else {
+            layout.x = rememberedX;
+            layout.y = rememberedY;
+        }
+        image.setOnTouchListener((touched, motion) -> onDrag(motion));
+        windowManager.addView(image, layout);
+        view = image;
+    }
+
+    private void placeAroundPanel(boolean landscape) {
+        Rect screen = windowManager.getMaximumWindowMetrics().getBounds();
+        int gap = (int) (SIDE_DP * density);
+        int x;
+        int y;
+        if (landscape) {
+            x = panelLeftEdge.getAsInt() - layout.width - gap;
+            y = panelCenterY.getAsInt() - layout.height / 2;
+        } else {
+            x = panelCenterX.getAsInt() - layout.width / 2;
+            y = panelTopEdge.getAsInt() - layout.height - gap;
+        }
+        layout.x = Math.max(0, Math.min(screen.width() - layout.width, x));
+        layout.y = Math.max(0, Math.min(screen.height() - layout.height, y));
+    }
+
+    private boolean onDrag(MotionEvent motion) {
+        int type = motion.getActionMasked();
+        if (type == MotionEvent.ACTION_DOWN) {
+            startRawX = motion.getRawX();
+            startRawY = motion.getRawY();
+            startLayoutX = layout.x;
+            startLayoutY = layout.y;
+        } else if (type == MotionEvent.ACTION_MOVE && view != null) {
+            Rect screen = windowManager.getMaximumWindowMetrics().getBounds();
+            int maximumX = screen.width() - layout.width;
+            int maximumY = screen.height() - layout.height;
+            layout.x = Math.max(0, Math.min(maximumX, startLayoutX + (int) (motion.getRawX() - startRawX)));
+            layout.y = Math.max(0, Math.min(maximumY, startLayoutY + (int) (motion.getRawY() - startRawY)));
+            windowManager.updateViewLayout(view, layout);
+        }
+        return true;
+    }
+}

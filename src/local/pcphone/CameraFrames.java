@@ -1,0 +1,190 @@
+package local.pcphone;
+
+import android.content.Context;
+import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.function.Consumer;
+
+final class CameraFrames {
+
+    static final String ACTION_FRAME_TAKEN = "local.pcphone.CAMERA_FRAME_TAKEN";
+    static volatile CameraFrames current;
+    static final int MIN_INTERVAL_S = 3;
+    static final int MAX_INTERVAL_S = 60;
+    // provisional: the default interval and the automatic switch-off are guesses until the user settles them
+    static final int DEFAULT_INTERVAL_S = 5;
+    private static final long AUTO_OFF_MS = 10 * 60_000L;
+    private static final long FIRST_FRAME_DELAY_MS = 3000;
+    private static final int MAX_FAILURES_IN_A_ROW = 5;
+    private static final long SNAPSHOT_RETRY_MS = 1500;
+    private static final int SNAPSHOT_RETRIES = 3;
+    private static final String KIND_INTERVAL = "interval";
+    private static final String KIND_SNAPSHOT = "snapshot";
+
+    private final Context context;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Consumer<JSONObject> announce;
+    private final Consumer<String> reportError;
+    private final Runnable tick = this::takeIntervalFrame;
+    private volatile int intervalSeconds = DEFAULT_INTERVAL_S;
+    private volatile int frameCount;
+    private volatile boolean intervalOn;
+    private volatile String lastFailure = "";
+    private int failuresInARow;
+    private long loopStartedAtMs;
+    private boolean looping;
+
+    CameraFrames(Context context, Consumer<JSONObject> announce, Consumer<String> reportError) {
+        this.context = context;
+        this.announce = announce;
+        this.reportError = reportError;
+        current = this;
+    }
+
+    int intervalSeconds() {
+        return intervalSeconds;
+    }
+
+    boolean intervalOn() {
+        return intervalOn;
+    }
+
+    void toggleInterval() {
+        handler.post(() -> {
+            if (!CameraService.modeOn()) {
+                reportError.accept("turn the camera view on first: tap the eye");
+                return;
+            }
+            intervalOn = !intervalOn;
+            syncLoopWithCamera();
+            context.sendBroadcast(new Intent(VoiceService.ACTION_MODE_CHANGED).setPackage(context.getPackageName()));
+        });
+    }
+
+    int frameCount() {
+        return frameCount;
+    }
+
+    String lastFailure() {
+        return lastFailure;
+    }
+
+    void setIntervalSeconds(int seconds) {
+        intervalSeconds = seconds;
+        cameraChanged();
+    }
+
+    void cameraChanged() {
+        handler.post(this::syncLoopWithCamera);
+    }
+
+    void takeSnapshot() {
+        handler.post(() -> attemptSnapshot(0));
+    }
+
+    void announceSnapshot(CapturedPhoto photo) {
+        handler.post(() -> announceFrame(photo, KIND_SNAPSHOT));
+    }
+
+    void snapshotFailed(String reason) {
+        handler.post(() -> {
+            lastFailure = reason;
+            reportError.accept("snapshot failed: " + reason);
+        });
+    }
+
+    private void syncLoopWithCamera() {
+        boolean cameraOn = CameraService.modeOn();
+        if (!cameraOn) {
+            intervalOn = false;
+        }
+        boolean wanted = cameraOn && intervalOn && intervalSeconds > 0;
+        if (wanted && !looping) {
+            looping = true;
+            failuresInARow = 0;
+            loopStartedAtMs = SystemClock.elapsedRealtime();
+            handler.postDelayed(tick, FIRST_FRAME_DELAY_MS);
+        } else if (!wanted && looping) {
+            looping = false;
+            handler.removeCallbacks(tick);
+        }
+    }
+
+    private void takeIntervalFrame() {
+        CameraService service = CameraService.current;
+        if (service == null || !looping) {
+            looping = false;
+            return;
+        }
+        if (SystemClock.elapsedRealtime() - loopStartedAtMs > AUTO_OFF_MS) {
+            looping = false;
+            context.stopService(new Intent(context, CameraService.class));
+            return;
+        }
+        service.takeNewPhoto(this::afterIntervalFrame, this::afterIntervalFailure);
+    }
+
+    private void afterIntervalFrame(CapturedPhoto photo) {
+        failuresInARow = 0;
+        announceFrame(photo, KIND_INTERVAL);
+        scheduleNextFrame();
+    }
+
+    private void afterIntervalFailure(String reason) {
+        lastFailure = reason;
+        failuresInARow++;
+        if (failuresInARow >= MAX_FAILURES_IN_A_ROW) {
+            looping = false;
+            reportError.accept("camera frames stopped after " + MAX_FAILURES_IN_A_ROW + " failures in a row: " + reason);
+            return;
+        }
+        scheduleNextFrame();
+    }
+
+    private void scheduleNextFrame() {
+        if (looping) {
+            handler.postDelayed(tick, intervalSeconds * 1000L);
+        }
+    }
+
+    private void attemptSnapshot(int attempt) {
+        CameraService service = CameraService.current;
+        if (service == null) {
+            reportError.accept("snapshot needs camera mode on: tap the eye first");
+            return;
+        }
+        service.takeNewPhoto(photo -> announceFrame(photo, KIND_SNAPSHOT), reason -> retrySnapshot(attempt, reason));
+    }
+
+    private void retrySnapshot(int attempt, String reason) {
+        if (attempt < SNAPSHOT_RETRIES) {
+            handler.postDelayed(() -> attemptSnapshot(attempt + 1), SNAPSHOT_RETRY_MS);
+        } else {
+            lastFailure = reason;
+            reportError.accept("snapshot failed: " + reason);
+        }
+    }
+
+    private void announceFrame(CapturedPhoto photo, String kind) {
+        frameCount++;
+        PhotoLevel.Dimensions size = photo.sizeAt(PhotoLevel.MEDIUM);
+        JSONObject json = new JSONObject();
+        try {
+            json.put("event", "camera_frame");
+            json.put("id", frameCount);
+            json.put("kind", kind);
+            json.put("width", size.width);
+            json.put("height", size.height);
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+        announce.accept(json);
+        context.sendBroadcast(new Intent(ACTION_FRAME_TAKEN).setPackage(context.getPackageName()));
+    }
+}

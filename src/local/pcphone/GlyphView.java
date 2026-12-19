@@ -1,0 +1,358 @@
+package local.pcphone;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.view.View;
+import android.view.animation.LinearInterpolator;
+
+final class GlyphView extends View {
+
+    enum Glyph { SPARK, WAVES, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, STOP, PAUSE, PLAY, POWER, SHIELD_ON, SHIELD_OFF, TERMINAL, CAPTIONS, CAPTIONS_OFF, TRANSLATE, TRANSLATE_OFF, MODEL_TINY, MODEL_BASE, MODEL_SYSTEM, SCREENSHOT }
+
+    private static final float GRID = 24f;
+    private static final float[] WAVE_HEIGHTS = {0.30f, 0.60f, 0.90f, 0.55f, 0.28f};
+    private static final float WAVE_MIN_SCALE = 0.45f;
+    private static final float WAVE_PHASE_STEP = 0.9f;
+    private static final long WAVE_CYCLE_MS = 900;
+    private static final int BUTTON_RED = 0xFFC62828;
+
+    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint cut = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF rect = new RectF();
+    private final ValueAnimator animator = ValueAnimator.ofFloat(0f, (float) (2 * Math.PI));
+    private Glyph glyph = Glyph.SPARK;
+    private boolean animated;
+    private float phase;
+
+    GlyphView(Context context) {
+        super(context);
+        fill.setColor(0xFFFFFFFF);
+        fill.setStyle(Paint.Style.FILL);
+        stroke.setColor(0xFFFFFFFF);
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        cut.setColor(BUTTON_RED);
+        cut.setStyle(Paint.Style.STROKE);
+        cut.setStrokeCap(Paint.Cap.ROUND);
+        animator.setDuration(WAVE_CYCLE_MS);
+        animator.setInterpolator(new LinearInterpolator());
+        animator.setRepeatCount(ValueAnimator.INFINITE);
+        animator.addUpdateListener(animation -> {
+            phase = (float) animation.getAnimatedValue();
+            invalidate();
+        });
+    }
+
+    void setGlyph(Glyph wanted) {
+        if (wanted == glyph) {
+            return;
+        }
+        glyph = wanted;
+        updateAnimator();
+        invalidate();
+    }
+
+    void setAnimated(boolean wanted) {
+        if (wanted == animated) {
+            return;
+        }
+        animated = wanted;
+        updateAnimator();
+        invalidate();
+    }
+
+    private void updateAnimator() {
+        boolean shouldRun = glyph == Glyph.WAVES && animated;
+        if (shouldRun && !animator.isRunning()) {
+            animator.start();
+        } else if (!shouldRun) {
+            animator.cancel();
+            phase = 0f;
+        }
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        updateAnimator();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        animator.cancel();
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        float unit = Math.min(getWidth(), getHeight()) / GRID;
+        canvas.save();
+        canvas.translate((getWidth() - GRID * unit) / 2f, (getHeight() - GRID * unit) / 2f);
+        canvas.scale(unit, unit);
+        if (glyph == Glyph.SPARK) {
+            drawSpark(canvas);
+        } else if (glyph == Glyph.WAVES) {
+            drawWaves(canvas);
+        } else if (glyph == Glyph.MICROPHONE) {
+            drawMicrophone(canvas);
+        } else if (glyph == Glyph.MICROPHONE_OFF) {
+            drawMicrophoneOff(canvas);
+        } else if (glyph == Glyph.EYE) {
+            drawEye(canvas, true);
+        } else if (glyph == Glyph.EYE_OFF) {
+            drawEye(canvas, false);
+        } else if (glyph == Glyph.INTERVAL) {
+            drawInterval(canvas, true);
+        } else if (glyph == Glyph.INTERVAL_OFF) {
+            drawInterval(canvas, false);
+        } else if (glyph == Glyph.SNAPSHOT) {
+            drawSnapshot(canvas);
+        } else if (glyph == Glyph.TERMINAL) {
+            drawTerminal(canvas);
+        } else if (glyph == Glyph.SCREENSHOT) {
+            drawScreenshot(canvas);
+        } else if (glyph == Glyph.MODEL_TINY) {
+            drawLetter(canvas, "T");
+        } else if (glyph == Glyph.MODEL_BASE) {
+            drawLetter(canvas, "B");
+        } else if (glyph == Glyph.MODEL_SYSTEM) {
+            drawLetter(canvas, "S");
+        } else if (glyph == Glyph.TRANSLATE) {
+            drawTranslate(canvas, true);
+        } else if (glyph == Glyph.TRANSLATE_OFF) {
+            drawTranslate(canvas, false);
+        } else if (glyph == Glyph.CAPTIONS) {
+            drawCaptions(canvas, true);
+        } else if (glyph == Glyph.CAPTIONS_OFF) {
+            drawCaptions(canvas, false);
+        } else if (glyph == Glyph.POWER) {
+            drawPower(canvas);
+        } else if (glyph == Glyph.STOP) {
+            drawStop(canvas);
+        } else if (glyph == Glyph.SHIELD_ON) {
+            drawShield(canvas, true);
+        } else if (glyph == Glyph.SHIELD_OFF) {
+            drawShield(canvas, false);
+        } else if (glyph == Glyph.PAUSE) {
+            drawPause(canvas);
+        } else {
+            drawPlay(canvas);
+        }
+        canvas.restore();
+    }
+
+    private void drawSpark(Canvas canvas) {
+        stroke.setStrokeWidth(2.4f);
+        for (int index = 0; index < 4; index++) {
+            canvas.save();
+            canvas.rotate(index * 45f, 12f, 12f);
+            canvas.drawLine(12f, 2.5f, 12f, 21.5f, stroke);
+            canvas.restore();
+        }
+    }
+
+    private void drawWaves(Canvas canvas) {
+        float barWidth = 2.6f;
+        float spacing = 4.5f;
+        float totalWidth = (WAVE_HEIGHTS.length - 1) * spacing + barWidth;
+        float left = (GRID - totalWidth) / 2f;
+        for (int index = 0; index < WAVE_HEIGHTS.length; index++) {
+            float scale = animator.isRunning() ? WAVE_MIN_SCALE + (1f - WAVE_MIN_SCALE) * (0.5f + 0.5f * (float) Math.sin(phase + index * WAVE_PHASE_STEP)) : 1f;
+            float height = GRID * WAVE_HEIGHTS[index] * scale;
+            float x = left + index * spacing;
+            rect.set(x, 12f - height / 2f, x + barWidth, 12f + height / 2f);
+            canvas.drawRoundRect(rect, barWidth / 2f, barWidth / 2f, fill);
+        }
+    }
+
+    private void drawMicrophone(Canvas canvas) {
+        rect.set(9f, 3f, 15f, 14f);
+        canvas.drawRoundRect(rect, 3f, 3f, fill);
+        stroke.setStrokeWidth(2f);
+        rect.set(5.5f, 4.5f, 18.5f, 17.5f);
+        canvas.drawArc(rect, 0f, 180f, false, stroke);
+        canvas.drawLine(12f, 17.5f, 12f, 21f, stroke);
+    }
+
+    private void drawMicrophoneOff(Canvas canvas) {
+        drawMicrophone(canvas);
+        cut.setStrokeWidth(5.2f);
+        canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, cut);
+        stroke.setStrokeWidth(2.4f);
+        canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, stroke);
+    }
+
+    private void drawEye(Canvas canvas, boolean open) {
+        Path outline = new Path();
+        outline.moveTo(2.5f, 12f);
+        outline.quadTo(12f, 2f, 21.5f, 12f);
+        outline.quadTo(12f, 22f, 2.5f, 12f);
+        outline.close();
+        stroke.setStrokeWidth(2f);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        canvas.drawPath(outline, stroke);
+        canvas.drawCircle(12f, 12f, 3.2f, fill);
+        if (!open) {
+            cut.setStrokeWidth(5.2f);
+            canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, cut);
+            stroke.setStrokeWidth(2.4f);
+            canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, stroke);
+        }
+    }
+
+    private void drawTerminal(Canvas canvas) {
+        stroke.setStrokeWidth(2f);
+        canvas.drawRoundRect(new RectF(3f, 4.5f, 21f, 19.5f), 2.5f, 2.5f, stroke);
+        Path prompt = new Path();
+        prompt.moveTo(7f, 9f);
+        prompt.lineTo(10.5f, 12f);
+        prompt.lineTo(7f, 15f);
+        stroke.setStrokeWidth(2.2f);
+        canvas.drawPath(prompt, stroke);
+        canvas.drawLine(12.5f, 15.5f, 17f, 15.5f, stroke);
+    }
+
+    private void drawScreenshot(Canvas canvas) {
+        stroke.setStrokeWidth(2.2f);
+        Path corners = new Path();
+        corners.moveTo(4f, 9f);
+        corners.lineTo(4f, 4f);
+        corners.lineTo(9f, 4f);
+        corners.moveTo(15f, 4f);
+        corners.lineTo(20f, 4f);
+        corners.lineTo(20f, 9f);
+        corners.moveTo(20f, 15f);
+        corners.lineTo(20f, 20f);
+        corners.lineTo(15f, 20f);
+        corners.moveTo(9f, 20f);
+        corners.lineTo(4f, 20f);
+        corners.lineTo(4f, 15f);
+        canvas.drawPath(corners, stroke);
+    }
+
+    private void drawLetter(Canvas canvas, String letter) {
+        fill.setColor(0xFFFFFFFF);
+        fill.setTextAlign(Paint.Align.CENTER);
+        fill.setTextSize(17f);
+        canvas.drawText(letter, 12f, 18f, fill);
+    }
+
+    private void drawTranslate(Canvas canvas, boolean on) {
+        fill.setColor(0xFFFFFFFF);
+        fill.setTextAlign(Paint.Align.CENTER);
+        fill.setTextSize(11f);
+        canvas.drawText("\u6587", 8f, 11.5f, fill);
+        fill.setTextSize(12f);
+        canvas.drawText("A", 16.5f, 20.5f, fill);
+        if (!on) {
+            cut.setStrokeWidth(5.2f);
+            canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, cut);
+            stroke.setStrokeWidth(2.4f);
+            canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, stroke);
+        }
+    }
+
+    private void drawCaptions(Canvas canvas, boolean on) {
+        stroke.setStrokeWidth(2f);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        rect.set(3f, 5f, 21f, 19f);
+        canvas.drawRoundRect(rect, 2.5f, 2.5f, stroke);
+        Path letters = new Path();
+        letters.arcTo(new RectF(6.6f, 9.6f, 11.4f, 14.4f), -40f, -280f, true);
+        letters.arcTo(new RectF(12.6f, 9.6f, 17.4f, 14.4f), -40f, -280f, true);
+        canvas.drawPath(letters, stroke);
+        if (!on) {
+            cut.setStrokeWidth(5.2f);
+            canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, cut);
+            stroke.setStrokeWidth(2.4f);
+            canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, stroke);
+        }
+    }
+
+    private void drawInterval(Canvas canvas, boolean running) {
+        Path loops = new Path();
+        loops.moveTo(12f, 12f);
+        loops.cubicTo(9.5f, 7f, 3f, 7f, 3f, 12f);
+        loops.cubicTo(3f, 17f, 9.5f, 17f, 12f, 12f);
+        loops.cubicTo(14.5f, 7f, 21f, 7f, 21f, 12f);
+        loops.cubicTo(21f, 17f, 14.5f, 17f, 12f, 12f);
+        stroke.setStrokeWidth(2.4f);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        canvas.drawPath(loops, stroke);
+        if (!running) {
+            cut.setStrokeWidth(5.2f);
+            canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, cut);
+            stroke.setStrokeWidth(2.4f);
+            canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, stroke);
+        }
+    }
+
+    private void drawSnapshot(Canvas canvas) {
+        stroke.setStrokeWidth(2f);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        rect.set(3f, 7f, 21f, 20f);
+        canvas.drawRoundRect(rect, 2.5f, 2.5f, stroke);
+        canvas.drawLine(8f, 7f, 9.5f, 4.5f, stroke);
+        canvas.drawLine(9.5f, 4.5f, 14.5f, 4.5f, stroke);
+        canvas.drawLine(14.5f, 4.5f, 16f, 7f, stroke);
+        canvas.drawCircle(12f, 13.5f, 3.6f, fill);
+    }
+
+    private void drawPower(Canvas canvas) {
+        stroke.setStrokeWidth(2.4f);
+        rect.set(5f, 5f, 19f, 19f);
+        canvas.drawArc(rect, -70f, 320f, false, stroke);
+        canvas.drawLine(12f, 3f, 12f, 11f, stroke);
+    }
+
+    private void drawShield(Canvas canvas, boolean protectedNow) {
+        Path outline = new Path();
+        outline.moveTo(12f, 3f);
+        outline.lineTo(19f, 5.8f);
+        outline.lineTo(19f, 11.2f);
+        outline.cubicTo(19f, 15.6f, 16.1f, 19.2f, 12f, 21f);
+        outline.cubicTo(7.9f, 19.2f, 5f, 15.6f, 5f, 11.2f);
+        outline.lineTo(5f, 5.8f);
+        outline.close();
+        stroke.setStrokeWidth(2f);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        canvas.drawPath(outline, stroke);
+        if (protectedNow) {
+            Path tick = new Path();
+            tick.moveTo(8.6f, 12f);
+            tick.lineTo(11.1f, 14.5f);
+            tick.lineTo(15.5f, 9.7f);
+            stroke.setStrokeWidth(2.2f);
+            canvas.drawPath(tick, stroke);
+        } else {
+            stroke.setStrokeWidth(2.6f);
+            canvas.drawLine(5f, 4f, 19f, 20f, stroke);
+        }
+    }
+
+    private void drawStop(Canvas canvas) {
+        rect.set(6f, 6f, 18f, 18f);
+        canvas.drawRoundRect(rect, 2f, 2f, fill);
+    }
+
+    private void drawPause(Canvas canvas) {
+        rect.set(6.5f, 5f, 10.5f, 19f);
+        canvas.drawRoundRect(rect, 1.5f, 1.5f, fill);
+        rect.set(13.5f, 5f, 17.5f, 19f);
+        canvas.drawRoundRect(rect, 1.5f, 1.5f, fill);
+    }
+
+    private void drawPlay(Canvas canvas) {
+        android.graphics.Path triangle = new android.graphics.Path();
+        triangle.moveTo(7f, 5f);
+        triangle.lineTo(7f, 19f);
+        triangle.lineTo(19f, 12f);
+        triangle.close();
+        canvas.drawPath(triangle, fill);
+    }
+}

@@ -1,0 +1,30 @@
+# build output (APK, native libraries, bundled Whisper model assets)
+build/
+build-native/
+*.apk
+*.aab
+*.so
+*.o
+
+# signing keys and local secrets
+*.keystore
+*.jks
+token
+comm*.json
+.env
+
+# models and large downloads
+*.bin
+*.gguf
+*.onnx
+
+# Python and tooling noise
+__pycache__/
+*.pyc
+.venv/
+.idea/
+.vscode/
+*.log
+
+# machine-specific build paths
+build.local.sh

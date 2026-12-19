@@ -1,0 +1,413 @@
+package local.pcphone;
+
+import android.content.Context;
+import android.media.AudioDeviceInfo;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Process;
+import android.os.SystemClock;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+
+final class WhisperListening {
+
+    static final String DEFAULT_MODEL = "tiny";
+    static final List<String> MODELS = Arrays.asList("base", "tiny");
+    private volatile String model = DEFAULT_MODEL;
+    private String loadedModel;
+    private static final String VAD_ASSET = "ggml-silero-v6.2.0.bin";
+    private static final int RECORD_BUFFER_MS = 2000;
+    private static final int LEVEL_EVERY_FRAMES = 3;
+    private static final long STOP_JOIN_MS = 2000;
+
+    private final Context context;
+    private final VoiceService host;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final AtomicInteger transcriptionsInFlight = new AtomicInteger();
+
+    private ExecutorService worker;
+    private WhisperEngine engine;
+    private Thread recorder;
+    private volatile boolean recording;
+    private volatile int recordingSession = CallWatcher.NO_SESSION;
+    private volatile boolean flushOnExit;
+    private volatile String echoCancellerState = "off";
+    private volatile String routedInput = "none";
+    private volatile boolean routedInputHandsFree;
+    private volatile boolean preferredInputRequested;
+    private volatile CaptureStats stats = new CaptureStats();
+    private volatile long busySinceMs;
+    private int session;
+    private double levelSquareSum;
+    private int levelFrames;
+
+    WhisperListening(Context context, VoiceService host) {
+        this.context = context;
+        this.host = host;
+    }
+
+    int audioSessionId() {
+        return recordingSession;
+    }
+
+    String echoCancellerState() {
+        return echoCancellerState;
+    }
+
+    void useModel(String name) {
+        model = MODELS.contains(name) ? name : DEFAULT_MODEL;
+    }
+
+    String model() {
+        return model;
+    }
+
+    int transcriptionsInFlight() {
+        return transcriptionsInFlight.get();
+    }
+
+    String routedInput() {
+        return routedInput;
+    }
+
+    boolean routedInputHandsFree() {
+        return routedInputHandsFree;
+    }
+
+    boolean preferredInputRequested() {
+        return preferredInputRequested;
+    }
+
+    long lastFrameAtMs() {
+        return stats.lastFrameAtMs;
+    }
+
+    long busySinceMs() {
+        return busySinceMs;
+    }
+
+    long frameCount() {
+        return stats.frames;
+    }
+
+    long gatedFrameCount() {
+        return stats.gatedFrames;
+    }
+
+    float vadMax() {
+        return stats.vadMax;
+    }
+
+    synchronized void abandonWorker() {
+        if (worker != null) {
+            worker.shutdownNow();
+            worker = null;
+        }
+        engine = null;
+        transcriptionsInFlight.set(0);
+        busySinceMs = 0;
+    }
+
+    void start() {
+        stopRecorder(false);
+        session++;
+        int startedSession = session;
+        recording = true;
+        flushOnExit = false;
+        CaptureStats mine = new CaptureStats();
+        stats = mine;
+        recorder = new Thread(() -> record(startedSession, mine), "pcphone-whisper-record");
+        recorder.start();
+    }
+
+    void stop() {
+        session++;
+        stopRecorder(false);
+    }
+
+    void finish() {
+        stopRecorder(true);
+    }
+
+    void unloadModel() {
+        if (worker != null) {
+            worker.execute(this::closeEngine);
+        }
+    }
+
+    void close() {
+        stop();
+        if (worker != null) {
+            worker.execute(this::closeEngine);
+            worker.shutdown();
+        }
+    }
+
+    private void stopRecorder(boolean flush) {
+        Thread thread = recorder;
+        if (thread == null) {
+            return;
+        }
+        flushOnExit = flush;
+        recording = false;
+        try {
+            thread.join(STOP_JOIN_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        recorder = null;
+    }
+
+    private void record(int startedSession, CaptureStats mine) {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
+        AudioRecord audioRecord = null;
+        AcousticEchoCanceler echoCanceller = null;
+        boolean plainMicrophone = VoiceService.captionsNow;
+        WhisperVad vad = null;
+        try {
+            File vadModel = BundledAsset.extractOnce(context, VAD_ASSET);
+            vad = WhisperVad.load(vadModel.getAbsolutePath());
+            audioRecord = openMicrophone(plainMicrophone);
+            recordingSession = audioRecord.getAudioSessionId();
+            if (plainMicrophone) {
+                echoCancellerState = "off_for_captions";
+            } else {
+                echoCanceller = attachEchoCanceller(recordingSession);
+            }
+            audioRecord.startRecording();
+            if (audioRecord.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                throw new IllegalStateException("microphone did not start recording");
+            }
+            AudioDeviceInfo routed = audioRecord.getRoutedDevice();
+            routedInputHandsFree = routed != null && VoiceService.isHandsFreeType(routed.getType());
+            routedInput = routed == null ? "none" : routed.getProductName() + " (type " + routed.getType() + ")";
+            mainHandler.post(host::whisperCaptureStarted);
+            readFrames(audioRecord, vad, startedSession, mine);
+        } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
+            String message = String.valueOf(e.getMessage());
+            postIfCurrent(startedSession, () -> host.whisperRecorderFailed(message));
+        } finally {
+            mainHandler.post(() -> host.whisperCaptureEnded(mine.frames, mine.gatedFrames, mine.phrases, mine.vadMax));
+            recordingSession = CallWatcher.NO_SESSION;
+            echoCancellerState = "off";
+            routedInput = "none";
+            routedInputHandsFree = false;
+            if (echoCanceller != null) {
+                echoCanceller.release();
+            }
+            if (audioRecord != null) {
+                audioRecord.release();
+            }
+            if (vad != null) {
+                vad.close();
+            }
+        }
+    }
+
+    private AcousticEchoCanceler attachEchoCanceller(int audioSession) {
+        if (!AcousticEchoCanceler.isAvailable()) {
+            echoCancellerState = "unavailable";
+            return null;
+        }
+        AcousticEchoCanceler canceller = AcousticEchoCanceler.create(audioSession);
+        if (canceller == null) {
+            echoCancellerState = "create_failed";
+            return null;
+        }
+        int result = canceller.setEnabled(true);
+        echoCancellerState = result == AcousticEchoCanceler.SUCCESS && canceller.getEnabled() ? "on" : "enable_failed";
+        return canceller;
+    }
+
+    private AudioRecord openMicrophone(boolean plainMicrophone) {
+        int source = plainMicrophone ? MediaRecorder.AudioSource.MIC : MediaRecorder.AudioSource.VOICE_COMMUNICATION;
+        int sampleRate = SpeechSegmenter.SAMPLE_RATE;
+        int channel = AudioFormat.CHANNEL_IN_MONO;
+        int encoding = AudioFormat.ENCODING_PCM_16BIT;
+        int minimumBytes = AudioRecord.getMinBufferSize(sampleRate, channel, encoding);
+        int wantedBytes = sampleRate * 2 * RECORD_BUFFER_MS / 1000;
+        AudioFormat format = new AudioFormat.Builder()
+            .setEncoding(encoding)
+            .setSampleRate(sampleRate)
+            .setChannelMask(channel)
+            .build();
+        AudioRecord audioRecord = new AudioRecord.Builder()
+            .setAudioSource(source)
+            .setAudioFormat(format)
+            .setBufferSizeInBytes(Math.max(minimumBytes, wantedBytes))
+            .build();
+        AudioDeviceInfo preferred = host.preferredCaptureDevice();
+        preferredInputRequested = preferred != null;
+        if (preferred != null) {
+            audioRecord.setPreferredDevice(preferred);
+        }
+        if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
+            audioRecord.release();
+            throw new IllegalStateException("microphone could not be opened");
+        }
+        return audioRecord;
+    }
+
+    private void readFrames(AudioRecord audioRecord, WhisperVad vad, int startedSession, CaptureStats mine) {
+        SpeechSegmenter segmenter = SpeechSegmenter.standard();
+        short[] pcm = new short[SpeechSegmenter.FRAME_SAMPLES];
+        float[] frame = new float[SpeechSegmenter.FRAME_SAMPLES];
+        levelSquareSum = 0;
+        levelFrames = 0;
+        while (recording) {
+            int filled = fill(audioRecord, pcm);
+            if (filled < 0) {
+                postIfCurrent(startedSession, () -> host.whisperRecorderFailed("microphone read failed with code " + filled));
+                return;
+            }
+            if (filled < pcm.length) {
+                continue;
+            }
+            mine.lastFrameAtMs = SystemClock.elapsedRealtime();
+            mine.frames++;
+            for (int index = 0; index < pcm.length; index++) {
+                frame[index] = pcm[index] / 32768f;
+            }
+            if (VoiceService.speakingNow && (!VoiceService.bargeInNow || VoiceService.captionsNow)) {
+                mine.gatedFrames++;
+                int leadKeptMs = VoiceService.captionsNow ? 0 : SpeechSegmenter.LEAD_KEPT_WHILE_SPEAKING_MS;
+                segmenter.restWhileSpeaking(frame, SpeechSegmenter.framesFor(leadKeptMs));
+                continue;
+            }
+            reportLevel(frame, startedSession);
+            float probability = vad.probability(frame);
+            mine.vadMax = Math.max(mine.vadMax, probability);
+            SpeechSegmenter.Decision decision = segmenter.onFrame(frame, probability);
+            if (decision == SpeechSegmenter.Decision.SPEECH_STARTED) {
+                postIfCurrent(startedSession, host::whisperSpeechStarted);
+            } else if (decision == SpeechSegmenter.Decision.PHRASE_READY) {
+                hand(segmenter, startedSession, mine);
+            }
+        }
+        if (flushOnExit && segmenter.flush() == SpeechSegmenter.Decision.PHRASE_READY) {
+            submit(segmenter.takePhrase(), mine);
+        }
+    }
+
+    private void reportLevel(float[] frame, int startedSession) {
+        for (float sample : frame) {
+            levelSquareSum += sample * sample;
+        }
+        levelFrames++;
+        if (levelFrames < LEVEL_EVERY_FRAMES) {
+            return;
+        }
+        double rms = Math.sqrt(levelSquareSum / (levelFrames * frame.length));
+        double decibels = 20 * Math.log10(rms + 1e-9);
+        float level = (float) decibels;
+        postIfCurrent(startedSession, () -> host.whisperMicrophoneLevel(level));
+        levelSquareSum = 0;
+        levelFrames = 0;
+    }
+
+    private int fill(AudioRecord audioRecord, short[] pcm) {
+        int filled = 0;
+        while (filled < pcm.length && recording) {
+            int read = audioRecord.read(pcm, filled, pcm.length - filled, AudioRecord.READ_BLOCKING);
+            if (read < 0) {
+                return read;
+            }
+            filled += read;
+        }
+        return filled;
+    }
+
+    private void hand(SpeechSegmenter segmenter, int startedSession, CaptureStats mine) {
+        SpeechSegmenter.Phrase phrase = segmenter.takePhrase();
+        boolean stillSpeaking = segmenter.isCollecting();
+        submit(phrase, mine);
+        postIfCurrent(startedSession, () -> host.whisperSegmentEnded(stillSpeaking));
+    }
+
+    private void submit(SpeechSegmenter.Phrase phrase, CaptureStats mine) {
+        mine.phrases++;
+        double audioSeconds = phrase.audio.length / (double) SpeechSegmenter.SAMPLE_RATE;
+        if (!TranscriptGuard.hasEnoughSpeech(phrase.speechMs())) {
+            mainHandler.post(() -> host.whisperPhraseDone("", "", "too_little_speech", audioSeconds, 0, phrase.speechMs()));
+            return;
+        }
+        transcriptionsInFlight.incrementAndGet();
+        ExecutorService executor = workerExecutor();
+        executor.execute(() -> transcribe(phrase.audio, audioSeconds, phrase.speechMs()));
+    }
+
+    private synchronized ExecutorService workerExecutor() {
+        if (worker == null) {
+            worker = Executors.newSingleThreadExecutor();
+        }
+        return worker;
+    }
+
+    private void transcribe(float[] audio, double audioSeconds, int speechMs) {
+        try {
+            String wanted = model;
+            if (engine != null && !wanted.equals(loadedModel)) {
+                closeEngine();
+            }
+            if (engine == null) {
+                File modelFile = BundledAsset.extractOnce(context, "ggml-" + wanted + ".bin");
+                engine = WhisperEngine.load(modelFile.getAbsolutePath());
+                loadedModel = wanted;
+            }
+            long start = System.nanoTime();
+            busySinceMs = SystemClock.elapsedRealtime();
+            WhisperEngine.Transcript transcript = engine.transcribe(audio);
+            busySinceMs = 0;
+            double transcribeSeconds = (System.nanoTime() - start) / 1_000_000_000.0;
+            String text = transcript.text().trim();
+            String language = transcript.language();
+            String reason = TranscriptGuard.rejectionReason(text);
+            mainHandler.post(() -> {
+                transcriptionsInFlight.decrementAndGet();
+                host.whisperPhraseDone(text, language, reason, audioSeconds, transcribeSeconds, speechMs);
+            });
+        } catch (IOException | RuntimeException | UnsatisfiedLinkError | OutOfMemoryError e) {
+            busySinceMs = 0;
+            String message = String.valueOf(e.getMessage());
+            mainHandler.post(() -> {
+                transcriptionsInFlight.decrementAndGet();
+                host.whisperError("whisper transcribe", message);
+                host.whisperPhraseDone("", "", "engine_failed", audioSeconds, 0, speechMs);
+            });
+        }
+    }
+
+    private void closeEngine() {
+        if (engine != null) {
+            engine.close();
+            engine = null;
+        }
+    }
+
+    private static final class CaptureStats {
+
+        volatile long lastFrameAtMs = SystemClock.elapsedRealtime();
+        volatile long frames;
+        volatile long gatedFrames;
+        volatile float vadMax;
+        volatile int phrases;
+    }
+
+    private void postIfCurrent(int startedSession, Runnable task) {
+        mainHandler.post(() -> {
+            if (startedSession == session) {
+                task.run();
+            }
+        });
+    }
+}

@@ -1,0 +1,149 @@
+package local.pcphone;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.content.pm.ServiceInfo;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+
+import java.util.function.Consumer;
+
+public class CameraService extends Service {
+
+    static volatile CameraService current;
+    static volatile String lastStartError = "";
+    static volatile Consumer<Bitmap> previewSink;
+
+    private static final String CHANNEL_ID = "pcphone_camera";
+    private static final int NOTIFICATION_ID = 2;
+    private static final String ACTION_TURN_OFF = "local.pcphone.CAMERA_OFF";
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean capturing;
+    private volatile boolean ready;
+    private LiveCamera live;
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_TURN_OFF.equals(intent.getAction())) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL_ID, "PC Phone camera", NotificationManager.IMPORTANCE_LOW));
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
+        } catch (SecurityException | IllegalStateException refused) {
+            lastStartError = refused.getClass().getSimpleName() + ": " + refused.getMessage();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (live != null) {
+            live.close();
+            ready = false;
+        }
+        lastStartError = "";
+        current = this;
+        live = new LiveCamera(this, this::showPreview, this::cameraLost);
+        live.open(this::cameraIsReady, this::cameraFailedToOpen);
+        announceChange();
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        current = null;
+        ready = false;
+        if (live != null) {
+            live.close();
+        }
+        HeldPhoto.discard();
+        announceChange();
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    void takeNewPhoto(Consumer<CapturedPhoto> onPhoto, Consumer<String> onFailure) {
+        mainHandler.post(() -> {
+            if (capturing) {
+                onFailure.accept("a photo is already being taken");
+                return;
+            }
+            if (!ready) {
+                onFailure.accept("the camera is still starting");
+                return;
+            }
+            capturing = true;
+            live.takePhoto(photo -> afterCapture(photo, onPhoto), reason -> afterFailure(reason, onFailure));
+        });
+    }
+
+    private void afterCapture(CapturedPhoto photo, Consumer<CapturedPhoto> onPhoto) {
+        mainHandler.post(() -> {
+            capturing = false;
+            HeldPhoto.keep(photo);
+            onPhoto.accept(photo);
+        });
+    }
+
+    static boolean modeOn() {
+        return current != null;
+    }
+
+    private void cameraIsReady() {
+        ready = true;
+    }
+
+    private void showPreview(Bitmap frame) {
+        Consumer<Bitmap> sink = previewSink;
+        if (sink != null) {
+            sink.accept(frame);
+        }
+    }
+
+    private void cameraFailedToOpen(String reason) {
+        lastStartError = "camera did not open: " + reason;
+        mainHandler.post(this::stopSelf);
+    }
+
+    private void cameraLost(String reason) {
+        lastStartError = "camera lost: " + reason;
+        mainHandler.post(this::stopSelf);
+    }
+
+    private void afterFailure(String reason, Consumer<String> onFailure) {
+        mainHandler.post(() -> {
+            capturing = false;
+            onFailure.accept(reason);
+        });
+    }
+
+    private void announceChange() {
+        sendBroadcast(new Intent(VoiceService.ACTION_MODE_CHANGED).setPackage(getPackageName()));
+    }
+
+    private Notification buildNotification() {
+        Intent open = new Intent(this, CameraModeActivity.class);
+        PendingIntent openIntent = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);
+        Intent turnOff = new Intent(this, CameraService.class).setAction(ACTION_TURN_OFF);
+        PendingIntent turnOffIntent = PendingIntent.getService(this, 1, turnOff, PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(StatusIcon.resource(this))
+                .setContentTitle("Camera view is on")
+                .setContentText("The AI can see through the camera while the view is on. Tap the eye to stop.")
+                .setContentIntent(openIntent)
+                .addAction(new Notification.Action.Builder(null, "Turn off", turnOffIntent).build())
+                .setOngoing(true)
+                .build();
+    }
+}
