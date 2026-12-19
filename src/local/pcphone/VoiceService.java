@@ -113,6 +113,7 @@ public class VoiceService extends Service {
     static volatile boolean claudeConnectedNow;
     static volatile boolean connectedOnlyNow = true;
     static volatile boolean bargeInNow;
+    static volatile boolean echoCancellerWanted = true;
     static volatile boolean whisperEngineNow;
     static volatile boolean captionsNow;
     static volatile boolean translationNow;
@@ -189,6 +190,7 @@ public class VoiceService extends Service {
     private boolean microphoneSilent;
     private float lastRmsDb;
     private long digitalSilenceSinceMs;
+    private long speechEndedAtMs;
     private CarLinkCheck carLinkCheck;
     private long lastCarCheckAtMs;
     private long lastRmsMoveAtMs;
@@ -887,6 +889,9 @@ public class VoiceService extends Service {
             setBargeIn(trimmed.substring("config barge-in ".length()).trim());
         } else if (trimmed.startsWith("config connected-only ")) {
             setConnectedOnly(trimmed.substring("config connected-only ".length()).trim());
+        } else if (trimmed.startsWith("config echo-canceller ")) {
+            String value = trimmed.substring("config echo-canceller ".length()).trim();
+            mainHandler.post(() -> setEchoCanceller(value));
         } else if (trimmed.startsWith("config wait ")) {
             setWait(trimmed.substring("config wait ".length()));
         } else if (trimmed.startsWith("config camera-interval ")) {
@@ -987,7 +992,7 @@ public class VoiceService extends Service {
             lastRmsMoveAtMs = now;
             digitalSilenceSinceMs = 0;
             broadcast(event("microphone_silent").put("seconds", SILENT_MICROPHONE_MS / 1000).put("dead_car_input", deadCarInput));
-            if (deadCarInput) {
+            if (deadCarInput && !engineIsWhisper()) {
                 giveBackAudioRoute();
                 refreshAudioRoute();
                 broadcast(event("route").put("state", "renegotiated").put("reason", "dead_car_input"));
@@ -1004,7 +1009,7 @@ public class VoiceService extends Service {
         boolean modeHeld = audioManager.getMode() == AudioManager.MODE_IN_COMMUNICATION;
         String link = deviceIsCar ? carLinkCheck.linkState(device.getAddress()) : "not_the_car";
         boolean inputLive = digitalSilenceSinceMs == 0 || now - digitalSilenceSinceMs < DEAD_CAR_INPUT_MS;
-        boolean healthy = EngineRouteRule.carLinkHealthy(deviceIsCar, modeHeld, link, inputLive);
+        boolean healthy = EngineRouteRule.carLinkHealthy(deviceIsCar, modeHeld, link, inputLive || engineIsWhisper());
         broadcast(event("car_check")
             .put("link", link)
             .put("device", device == null ? "none" : describe(device))
@@ -1046,6 +1051,9 @@ public class VoiceService extends Service {
             digitalSilenceSinceMs = 0;
         } else if (digitalSilenceSinceMs == 0) {
             digitalSilenceSinceMs = now;
+            broadcast(event("digital_silence")
+                .put("ms_since_speech_end", speechEndedAtMs == 0 ? -1 : now - speechEndedAtMs)
+                .put("echo_canceller", whisperListening.echoCancellerState()));
         }
         boolean moved = lastRmsMoveAtMs == 0 || Math.abs(rmsdB - lastRmsDb) > RMS_MOVE_DB;
         if (!moved) {
@@ -1111,6 +1119,18 @@ public class VoiceService extends Service {
             }
         }
         return null;
+    }
+
+    private void setEchoCanceller(String value) {
+        if (!value.equals("on") && !value.equals("off")) {
+            broadcast(event("error").put("where", "config").put("message", "echo-canceller must be on or off"));
+            return;
+        }
+        echoCancellerWanted = value.equals("on");
+        broadcast(event("echo_canceller").put("wanted", echoCancellerWanted));
+        if (listening && engineIsWhisper()) {
+            whisperListening.start();
+        }
     }
 
     private void setEchoExperiment(String value) {
@@ -1488,6 +1508,7 @@ public class VoiceService extends Service {
     }
 
     private void speakingEnded(String eventName) {
+        speechEndedAtMs = SystemClock.elapsedRealtime();
         speaking = false;
         speechPaused = false;
         broadcast(event(eventName));

@@ -178,9 +178,15 @@ final class WhisperListening {
             File vadModel = BundledAsset.extractOnce(context, VAD_ASSET);
             vad = WhisperVad.load(vadModel.getAbsolutePath());
             audioRecord = openMicrophone(plainMicrophone);
+            AudioDeviceInfo preferred = host.preferredCaptureDevice();
+            boolean carInput = preferred != null && VoiceService.isHandsFreeType(preferred.getType());
             recordingSession = audioRecord.getAudioSessionId();
             if (plainMicrophone) {
                 echoCancellerState = "off_for_captions";
+            } else if (carInput) {
+                echoCancellerState = "off_car_cancels_echo";
+            } else if (!VoiceService.echoCancellerWanted) {
+                echoCancellerState = "off_by_setting";
             } else {
                 echoCanceller = attachEchoCanceller(recordingSession);
             }
