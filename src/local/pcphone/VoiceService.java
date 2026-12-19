@@ -45,11 +45,8 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
@@ -68,7 +65,6 @@ public class VoiceService extends Service {
     private static final long MAX_WAIT_MS = 15000;
     private static final long QUEUED_SPEECH_LIMIT_MS = 20000;
     // Provisional: guessed words that count as an interruption when they are the only new word heard while the AI speaks.
-    private static final Set<String> COMMAND_WORDS = new HashSet<>(Arrays.asList("stop", "wait", "skip", "cancel", "enough", "quiet", "pause"));
     private static final long CLAUDE_LEASE_MS = 60000;
     private static final long WATCHDOG_MS = 5000;
     private static final long ROUTE_CHECK_MS = 3000;
@@ -143,7 +139,7 @@ public class VoiceService extends Service {
     private final Runnable sendPendingPhraseTask = this::sendPendingPhrase;
     private final Runnable publishPanelStateTask = this::publishPanelState;
     private final Runnable speakQueuedNowTask = this::speakQueuedNow;
-    private final Set<String> spokenWords = new HashSet<>();
+    private final SelfWordFilter selfWords = new SelfWordFilter();
     private final StringBuilder pendingPhrase = new StringBuilder();
 
     private SpeechRecognizer recognizer;
@@ -588,11 +584,23 @@ public class VoiceService extends Service {
 
     void whisperSpeechStarted() {
         mainHandler.removeCallbacks(sendPendingPhraseTask);
-        if (speaking) {
-            interruptSpeech("voice");
-        }
         userSpeaking = true;
         publishPanelState();
+    }
+
+    // Barge-in for Whisper is decided on text: while the AI speaks, WhisperListening transcribes the last seconds
+    // now and then, and only words that are not the AI's own (SelfWordFilter) stop the voice.
+    void whisperProbe(String text) {
+        if (!speaking || !bargeInNow) {
+            return;
+        }
+        boolean user = selfWords.isUser(wordsOf(text));
+        broadcast(event("heard_while_speaking").put("text", text).put("final", false).put("user", user));
+        if (user) {
+            interruptSpeech("voice");
+            userSpeaking = true;
+            publishPanelState();
+        }
     }
 
     void transcriptionDispatched() {
@@ -626,7 +634,18 @@ public class VoiceService extends Service {
         publishPanelState();
     }
 
-    void whisperPhraseDone(String text, String language, String rejectedBecause, double audioSeconds, double transcribeSeconds, int speechMs) {
+    void whisperPhraseDone(String text, String language, String rejectedBecause, double audioSeconds, double transcribeSeconds, int speechMs, boolean heardWhileSpeaking) {
+        if (rejectedBecause == null && heardWhileSpeaking) {
+            List<String> heardWords = wordsOf(text);
+            List<String> userWords = selfWords.userWords(heardWords);
+            broadcast(event("heard_while_speaking").put("text", text).put("final", true).put("user", !userWords.isEmpty()));
+            if (userWords.isEmpty()) {
+                broadcast(event("echo_ignored").put("text", text));
+                rejectedBecause = "own_echo";
+            } else if (userWords.size() < heardWords.size()) {
+                text = String.join(" ", userWords);
+            }
+        }
         broadcast(event("whisper_phrase")
             .put("audio_s", audioSeconds)
             .put("speech_ms", speechMs)
@@ -1446,8 +1465,7 @@ public class VoiceService extends Service {
         echoPartials = 0;
         speechText = text;
         lastWordOffset = 0;
-        spokenWords.clear();
-        spokenWords.addAll(wordsOf(text));
+        selfWords.setSpoken(wordsOf(text));
         sessionOverlappedSpeech = listening;
         requestListening();
         textToSpeech.setLanguage(Locale.US);
@@ -1455,28 +1473,7 @@ public class VoiceService extends Service {
     }
 
     private List<String> wordsOf(String text) {
-        List<String> words = new ArrayList<>();
-        for (String word : text.toLowerCase(Locale.US).split("[^a-z0-9']+")) {
-            if (!word.isEmpty()) {
-                words.add(word);
-            }
-        }
-        return words;
-    }
-
-    private List<String> trailingUserWords(List<String> words) {
-        int index = words.size();
-        while (index > 0 && !spokenWords.contains(words.get(index - 1))) {
-            index--;
-        }
-        return words.subList(index, words.size());
-    }
-
-    private boolean looksLikeUser(List<String> words) {
-        List<String> trailing = trailingUserWords(words);
-        boolean singleCommand = trailing.size() == 1 && COMMAND_WORDS.contains(trailing.get(0));
-        boolean onlyNewWords = !trailing.isEmpty() && trailing.size() == words.size() && !speaking;
-        return trailing.size() >= 2 || singleCommand || onlyNewWords;
+        return SelfWordFilter.wordsOf(text);
     }
 
     private void interruptSpeech(String by) {
@@ -1714,14 +1711,14 @@ public class VoiceService extends Service {
             ArrayList<String> candidates = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
             String heard = candidates == null || candidates.isEmpty() ? "" : candidates.get(0);
             if (!heard.isEmpty() && overlapped) {
-                List<String> words = wordsOf(heard);
-                boolean user = looksLikeUser(words);
+                List<String> userWords = selfWords.userWords(wordsOf(heard));
+                boolean user = !userWords.isEmpty();
                 broadcast(event("heard_while_speaking").put("text", heard).put("final", true).put("user", user));
                 if (user) {
                     if (speaking && bargeInNow) {
                         interruptSpeech("voice");
                     }
-                    heard = String.join(" ", trailingUserWords(words));
+                    heard = String.join(" ", userWords);
                 } else {
                     broadcast(event("echo_ignored").put("text", heard));
                     heard = "";
@@ -1795,10 +1792,9 @@ public class VoiceService extends Service {
             }
             echoPartials++;
             String heard = partial.get(0);
-            List<String> words = wordsOf(heard);
-            boolean user = looksLikeUser(words);
-            if (!trailingUserWords(words).isEmpty()) {
-                broadcast(event("heard_while_speaking").put("text", heard).put("final", false).put("user", user));
+            boolean user = selfWords.isUser(wordsOf(heard));
+            if (user) {
+                broadcast(event("heard_while_speaking").put("text", heard).put("final", false).put("user", true));
             }
             if (!user || !bargeInNow) {
                 return;

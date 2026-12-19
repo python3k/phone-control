@@ -28,6 +28,9 @@ final class WhisperListening {
     private String loadedModel;
     private static final String VAD_ASSET = "ggml-silero-v6.2.0.bin";
     private static final int RECORD_BUFFER_MS = 2000;
+    private static final int PROBE_EVERY_MS = 1500; // provisional: how often barge-in is checked on text while the AI speaks
+    private static final int PROBE_WINDOW_MS = 2500; // provisional: the latest audio transcribed for that check
+    private volatile boolean probeInFlight;
     private static final int LEVEL_EVERY_FRAMES = 3;
     private static final long STOP_JOIN_MS = 2000;
 
@@ -280,6 +283,9 @@ final class WhisperListening {
         float[] frame = new float[SpeechSegmenter.FRAME_SAMPLES];
         levelSquareSum = 0;
         levelFrames = 0;
+        boolean heardWhileSpeaking = false;
+        int framesSinceProbe = 0;
+        int probeEveryFrames = SpeechSegmenter.framesFor(PROBE_EVERY_MS);
         while (recording) {
             int filled = fill(audioRecord, pcm);
             if (filled < 0) {
@@ -305,13 +311,27 @@ final class WhisperListening {
             mine.vadMax = Math.max(mine.vadMax, probability);
             SpeechSegmenter.Decision decision = segmenter.onFrame(frame, probability);
             if (decision == SpeechSegmenter.Decision.SPEECH_STARTED) {
+                heardWhileSpeaking = VoiceService.speakingNow;
                 postIfCurrent(startedSession, host::whisperSpeechStarted);
             } else if (decision == SpeechSegmenter.Decision.PHRASE_READY) {
-                hand(segmenter, startedSession, mine);
+                hand(segmenter, startedSession, mine, heardWhileSpeaking);
+                heardWhileSpeaking = segmenter.isCollecting() && VoiceService.speakingNow;
+            }
+            if (segmenter.isCollecting() && VoiceService.speakingNow) {
+                heardWhileSpeaking = true;
+            }
+            boolean probing = segmenter.isCollecting() && VoiceService.speakingNow && VoiceService.bargeInNow && !VoiceService.captionsNow;
+            framesSinceProbe = probing ? framesSinceProbe + 1 : 0;
+            if (probing && framesSinceProbe >= probeEveryFrames && !probeInFlight && transcriptionsInFlight.get() == 0) {
+                framesSinceProbe = 0;
+                float[] latest = segmenter.recentAudio(PROBE_WINDOW_MS * SpeechSegmenter.SAMPLE_RATE / 1000);
+                if (latest != null) {
+                    probe(latest, startedSession);
+                }
             }
         }
         if (flushOnExit && segmenter.flush() == SpeechSegmenter.Decision.PHRASE_READY) {
-            submit(segmenter.takePhrase(), mine);
+            submit(segmenter.takePhrase(), mine, heardWhileSpeaking);
         }
     }
 
@@ -343,24 +363,55 @@ final class WhisperListening {
         return filled;
     }
 
-    private void hand(SpeechSegmenter segmenter, int startedSession, CaptureStats mine) {
+    private void hand(SpeechSegmenter segmenter, int startedSession, CaptureStats mine, boolean heardWhileSpeaking) {
         SpeechSegmenter.Phrase phrase = segmenter.takePhrase();
         boolean stillSpeaking = segmenter.isCollecting();
-        submit(phrase, mine);
+        submit(phrase, mine, heardWhileSpeaking);
         postIfCurrent(startedSession, () -> host.whisperSegmentEnded(stillSpeaking));
     }
 
-    private void submit(SpeechSegmenter.Phrase phrase, CaptureStats mine) {
+    private void submit(SpeechSegmenter.Phrase phrase, CaptureStats mine, boolean heardWhileSpeaking) {
         mine.phrases++;
         double audioSeconds = phrase.audio.length / (double) SpeechSegmenter.SAMPLE_RATE;
         if (!TranscriptGuard.hasEnoughSpeech(phrase.speechMs())) {
-            mainHandler.post(() -> host.whisperPhraseDone("", "", "too_little_speech", audioSeconds, 0, phrase.speechMs()));
+            mainHandler.post(() -> host.whisperPhraseDone("", "", "too_little_speech", audioSeconds, 0, phrase.speechMs(), false));
             return;
         }
         transcriptionsInFlight.incrementAndGet();
         mainHandler.post(host::transcriptionDispatched);
         ExecutorService executor = workerExecutor();
-        executor.execute(() -> transcribe(phrase.audio, audioSeconds, phrase.speechMs()));
+        executor.execute(() -> transcribe(phrase.audio, audioSeconds, phrase.speechMs(), heardWhileSpeaking));
+    }
+
+    private void probe(float[] audio, int startedSession) {
+        probeInFlight = true;
+        ExecutorService executor = workerExecutor();
+        executor.execute(() -> {
+            try {
+                String text = readyEngine().transcribe(audio, LanguageAllowList.forEngine(languages)).text().trim();
+                if (TranscriptGuard.rejectionReason(text) == null) {
+                    postIfCurrent(startedSession, () -> host.whisperProbe(text));
+                }
+            } catch (IOException | RuntimeException | UnsatisfiedLinkError | OutOfMemoryError e) {
+                String message = String.valueOf(e.getMessage());
+                mainHandler.post(() -> host.whisperError("whisper barge-in check", message));
+            } finally {
+                probeInFlight = false;
+            }
+        });
+    }
+
+    private WhisperEngine readyEngine() throws IOException {
+        String wanted = model;
+        if (engine != null && !wanted.equals(loadedModel)) {
+            closeEngine();
+        }
+        if (engine == null) {
+            File modelFile = BundledAsset.extractOnce(context, "ggml-" + wanted + ".bin");
+            engine = WhisperEngine.load(modelFile.getAbsolutePath());
+            loadedModel = wanted;
+        }
+        return engine;
     }
 
     private synchronized ExecutorService workerExecutor() {
@@ -370,17 +421,9 @@ final class WhisperListening {
         return worker;
     }
 
-    private void transcribe(float[] audio, double audioSeconds, int speechMs) {
+    private void transcribe(float[] audio, double audioSeconds, int speechMs, boolean heardWhileSpeaking) {
         try {
-            String wanted = model;
-            if (engine != null && !wanted.equals(loadedModel)) {
-                closeEngine();
-            }
-            if (engine == null) {
-                File modelFile = BundledAsset.extractOnce(context, "ggml-" + wanted + ".bin");
-                engine = WhisperEngine.load(modelFile.getAbsolutePath());
-                loadedModel = wanted;
-            }
+            readyEngine();
             long start = System.nanoTime();
             busySinceMs = SystemClock.elapsedRealtime();
             WhisperEngine.Transcript transcript = engine.transcribe(audio, LanguageAllowList.forEngine(languages));
@@ -392,7 +435,7 @@ final class WhisperListening {
             mainHandler.post(() -> {
                 transcriptionsInFlight.decrementAndGet();
                 host.transcriptionFinished();
-                host.whisperPhraseDone(text, language, reason, audioSeconds, transcribeSeconds, speechMs);
+                host.whisperPhraseDone(text, language, reason, audioSeconds, transcribeSeconds, speechMs, heardWhileSpeaking);
             });
         } catch (IOException | RuntimeException | UnsatisfiedLinkError | OutOfMemoryError e) {
             busySinceMs = 0;
@@ -401,7 +444,7 @@ final class WhisperListening {
                 transcriptionsInFlight.decrementAndGet();
                 host.transcriptionFinished();
                 host.whisperError("whisper transcribe", message);
-                host.whisperPhraseDone("", "", "engine_failed", audioSeconds, 0, speechMs);
+                host.whisperPhraseDone("", "", "engine_failed", audioSeconds, 0, speechMs, false);
             });
         }
     }

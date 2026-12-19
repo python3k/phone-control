@@ -80,6 +80,14 @@ final class SpeechSegmenter {
         return collecting;
     }
 
+    float[] recentAudio(int samples) {
+        if (!collecting || phraseSamples == 0) {
+            return null;
+        }
+        int length = Math.min(samples, phraseSamples);
+        return Arrays.copyOfRange(phraseBuffer, phraseSamples - length, phraseSamples);
+    }
+
     Phrase takePhrase() {
         Phrase phrase = readyPhrase;
         readyPhrase = null;
