@@ -140,6 +140,9 @@ public class VoiceService extends Service {
 
     private SpeechRecognizer recognizer;
     private TextToSpeech textToSpeech;
+    private PhoneSpeakerVoice phoneSpeakerVoice;
+    private String voiceOutput = "none";
+    private String voiceOutputReason = "none";
     private boolean textToSpeechReady;
     private boolean listening;
     private boolean speaking;
@@ -286,6 +289,9 @@ public class VoiceService extends Service {
         if (recognizer != null) {
             recognizer.destroy();
         }
+        if (phoneSpeakerVoice != null) {
+            phoneSpeakerVoice.stop();
+        }
         if (textToSpeech != null) {
             textToSpeech.shutdown();
         }
@@ -354,6 +360,7 @@ public class VoiceService extends Service {
     private void createTextToSpeech() {
         textToSpeech = new TextToSpeech(this, status -> textToSpeechReady = status == TextToSpeech.SUCCESS);
         textToSpeech.setOnUtteranceProgressListener(new SpeechEndListener());
+        phoneSpeakerVoice = new PhoneSpeakerVoice(this, mainHandler, new PhoneVoiceEvents());
     }
 
     private boolean wantsToListen() {
@@ -447,6 +454,10 @@ public class VoiceService extends Service {
         return ENGINE_WHISPER.equals(engine);
     }
 
+    private String carRouteBlockedBy() {
+        return EngineRouteRule.carBlockedBy(audioRouteAuto, engineIsWhisper());
+    }
+
     private void beginWhisperListening() {
         listening = true;
         sessionOverlappedSpeech = false;
@@ -537,6 +548,7 @@ public class VoiceService extends Service {
         sendPendingPhrase();
         stopListeningNow();
         engine = value;
+        refreshAudioRoute();
         if (!engineIsWhisper() && paneOn()) {
             captionsOn = false;
             translationOn = false;
@@ -920,7 +932,8 @@ public class VoiceService extends Service {
             return;
         }
         boolean wanted = (audioRouteAuto || echoExperiment) && !paused && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
-        AudioDeviceInfo handsFree = wanted && audioRouteAuto ? findCommunicationDevice(true) : null;
+        boolean carAllowed = EngineRouteRule.mayUseCar(audioRouteAuto, engineIsWhisper());
+        AudioDeviceInfo handsFree = wanted && carAllowed ? findCommunicationDevice(true) : null;
         AudioDeviceInfo target = handsFree != null ? handsFree : (wanted && echoExperiment ? findCommunicationDevice(false) : null);
         if (target == null) {
             giveBackAudioRoute();
@@ -1110,6 +1123,10 @@ public class VoiceService extends Service {
         }
         broadcast(event("audio")
             .put("setting", audioRouteAuto ? "auto" : "phone")
+            .put("car_route", communicationRouteTaken && routeIsCar)
+            .put("car_route_blocked_by", carRouteBlockedBy())
+            .put("voice_output", voiceOutput)
+            .put("voice_output_reason", voiceOutputReason)
             .put("audio_mode", audioManager.getMode())
             .put("communication_device", currentCommunication)
             .put("communication_devices", communication)
@@ -1354,6 +1371,7 @@ public class VoiceService extends Service {
 
     private void interruptSpeech(String by) {
         currentUtteranceId = null;
+        phoneSpeakerVoice.stop();
         textToSpeech.stop();
         speaking = false;
         speechPaused = false;
@@ -1364,12 +1382,41 @@ public class VoiceService extends Service {
     private void speakFrom(int offset) {
         speechOffset = offset;
         currentUtteranceId = "pcphone-" + (++utteranceCounter);
+        if (EngineRouteRule.voiceOnPhoneSpeaker(engineIsWhisper(), communicationRouteTaken)) {
+            String refused = phoneSpeakerVoice.start(textToSpeech, speechText, offset, currentUtteranceId);
+            if (refused == null) {
+                noteVoiceOutput(PhoneSpeakerVoice.OUTPUT_PHONE_SPEAKER, PhoneSpeakerVoice.REASON_WHISPER_ENGINE);
+                return;
+            }
+            noteVoiceOutput(PhoneSpeakerVoice.OUTPUT_MEDIA_FALLBACK, refused);
+        } else {
+            noteVoiceOutput(communicationRouteTaken ? "communication_route" : "media", communicationRouteTaken && routeIsCar ? "car_route" : engine);
+        }
+        speakWithTextToSpeech(offset);
+    }
+
+    private void speakWithTextToSpeech(int offset) {
         Bundle params = new Bundle();
         textToSpeech.speak(speechText.substring(offset), TextToSpeech.QUEUE_FLUSH, params, currentUtteranceId);
     }
 
+    private void noteVoiceOutput(String output, String reason) {
+        voiceOutput = output;
+        voiceOutputReason = reason;
+    }
+
     private void toggleSpeechPause() {
         if (!speaking) {
+            return;
+        }
+        if (phoneSpeakerVoice.active()) {
+            speechPaused = !speechPaused;
+            if (speechPaused) {
+                phoneSpeakerVoice.pause();
+            } else {
+                phoneSpeakerVoice.resume();
+            }
+            broadcast(event(speechPaused ? "speech_paused" : "speech_resumed"));
             return;
         }
         if (speechPaused) {
@@ -1392,6 +1439,7 @@ public class VoiceService extends Service {
             return;
         }
         currentUtteranceId = null;
+        phoneSpeakerVoice.stop();
         textToSpeech.stop();
         speakingEnded("stopped");
     }
@@ -1461,6 +1509,9 @@ public class VoiceService extends Service {
         builder.put("wait_s", waitMs / 1000.0);
         builder.put("audio_route", audioRouteAuto ? "auto" : "phone");
         builder.put("car_route", communicationRouteTaken && routeIsCar);
+        builder.put("car_route_blocked_by", carRouteBlockedBy());
+        builder.put("voice_output", voiceOutput);
+        builder.put("voice_output_reason", voiceOutputReason);
         builder.put("echo_experiment", echoExperiment);
         builder.put("echo_partials", echoPartials);
         builder.put("microphone_silent", microphoneSilent);
@@ -1653,12 +1704,43 @@ public class VoiceService extends Service {
 
         @Override
         public void onDone(String utteranceId) {
+            if (utteranceId.startsWith(PhoneSpeakerVoice.FILE_PREFIX)) {
+                mainHandler.post(() -> phoneSpeakerVoice.fileDone(utteranceId, true));
+                return;
+            }
             mainHandler.post(() -> endWhenCurrent(utteranceId, "spoke"));
         }
 
         @Override
         public void onError(String utteranceId) {
+            if (utteranceId.startsWith(PhoneSpeakerVoice.FILE_PREFIX)) {
+                mainHandler.post(() -> phoneSpeakerVoice.fileDone(utteranceId, false));
+                return;
+            }
             mainHandler.post(() -> endWhenCurrent(utteranceId, "spoke_failed"));
+        }
+    }
+
+    private final class PhoneVoiceEvents implements PhoneSpeakerVoice.Listener {
+
+        @Override
+        public void phoneVoiceFinished(String utteranceId) {
+            endWhenCurrent(utteranceId, "spoke");
+        }
+
+        @Override
+        public void phoneVoiceFailed(String utteranceId, int resumeOffset, String reason) {
+            if (utteranceId == null || !utteranceId.equals(currentUtteranceId)) {
+                return;
+            }
+            noteVoiceOutput(PhoneSpeakerVoice.OUTPUT_MEDIA_FALLBACK, reason);
+            speechOffset = resumeOffset;
+            speakWithTextToSpeech(resumeOffset);
+        }
+
+        @Override
+        public void phoneVoiceRouted(String output, String reason) {
+            noteVoiceOutput(output, reason);
         }
     }
 }
