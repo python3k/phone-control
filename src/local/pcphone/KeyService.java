@@ -77,6 +77,7 @@ public class KeyService extends AccessibilityService {
             () -> sendToVoiceService(VoiceService.ACTION_TOGGLE_TRANSLATION),
             () -> sendToVoiceService(VoiceService.ACTION_TOGGLE_MODEL),
             this::takeScreenshotWithoutOverlays,
+            () -> sendToVoiceService(VoiceService.ACTION_DIAGNOSE_TAP),
             () -> sendToVoiceService(VoiceService.ACTION_STOP));
         IntentFilter changes = new IntentFilter(VoiceService.ACTION_MODE_CHANGED);
         changes.addAction(CameraFrames.ACTION_FRAME_TAKEN);
@@ -192,6 +193,7 @@ public class KeyService extends AccessibilityService {
         cameraEye.syncStrip();
         cameraPreview.showWhileCameraIsOn();
         panel.setPaneState(VoiceService.captionsNow, VoiceService.translationNow, VoiceService.tinyModelNow);
+        panel.setDiagnoseState(VoiceService.diagnoseFixArmedNow);
         captionPane.setVisible(VoiceService.captionsNow);
         panel.setState(speaking, speechPaused, VoiceService.mutedNow, VoiceService.ackSerial, VoiceService.claudeConnectedNow, VoiceService.connectedOnlyNow, VoiceService.whisperEngineNow);
         if (VoiceService.panelWanted) {

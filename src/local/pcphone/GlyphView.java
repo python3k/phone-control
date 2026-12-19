@@ -11,7 +11,7 @@ import android.view.animation.LinearInterpolator;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, WAVES, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, STOP, PAUSE, PLAY, POWER, SHIELD_ON, SHIELD_OFF, TERMINAL, CAPTIONS, CAPTIONS_OFF, TRANSLATE, TRANSLATE_OFF, MODEL_TINY, MODEL_BASE, MODEL_SYSTEM, SCREENSHOT }
+    enum Glyph { SPARK, WAVES, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, STOP, PAUSE, PLAY, POWER, SHIELD_ON, SHIELD_OFF, TERMINAL, CAPTIONS, CAPTIONS_OFF, TRANSLATE, TRANSLATE_OFF, MODEL_TINY, MODEL_BASE, MODEL_SYSTEM, SCREENSHOT, WRENCH }
 
     private static final float GRID = 24f;
     private static final float[] WAVE_HEIGHTS = {0.30f, 0.60f, 0.90f, 0.55f, 0.28f};
@@ -116,6 +116,8 @@ final class GlyphView extends View {
             drawTerminal(canvas);
         } else if (glyph == Glyph.SCREENSHOT) {
             drawScreenshot(canvas);
+        } else if (glyph == Glyph.WRENCH) {
+            drawWrench(canvas);
         } else if (glyph == Glyph.MODEL_TINY) {
             drawLetter(canvas, "T");
         } else if (glyph == Glyph.MODEL_BASE) {
@@ -233,6 +235,14 @@ final class GlyphView extends View {
         corners.lineTo(4f, 20f);
         corners.lineTo(4f, 15f);
         canvas.drawPath(corners, stroke);
+    }
+
+    private void drawWrench(Canvas canvas) {
+        stroke.setStrokeWidth(2.4f);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        canvas.drawLine(5f, 19f, 12.6f, 11.4f, stroke);
+        rect.set(11.5f, 3.5f, 20.5f, 12.5f);
+        canvas.drawArc(rect, -5f, 280f, false, stroke);
     }
 
     private void drawLetter(Canvas canvas, String letter) {

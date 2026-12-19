@@ -101,6 +101,7 @@ public class VoiceService extends Service {
     static final String ACTION_TOGGLE_CAPTIONS = "local.pcphone.TOGGLE_CAPTIONS";
     static final String ACTION_TOGGLE_TRANSLATION = "local.pcphone.TOGGLE_TRANSLATION";
     static final String ACTION_TOGGLE_MODEL = "local.pcphone.TOGGLE_MODEL";
+    static final String ACTION_DIAGNOSE_TAP = "local.pcphone.DIAGNOSE_TAP";
     private static final String TARGET_LANGUAGE = "en";
     static final String ACTION_CAPTION_TEXT = "local.pcphone.CAPTION_TEXT";
     static final String EXTRA_TEXT = "text";
@@ -116,6 +117,7 @@ public class VoiceService extends Service {
     static volatile boolean captionsNow;
     static volatile boolean translationNow;
     static volatile boolean tinyModelNow;
+    static volatile boolean diagnoseFixArmedNow;
     static final String ACTION_TOGGLE_SPEECH_PAUSE = "local.pcphone.TOGGLE_SPEECH_PAUSE";
     static final String ACTION_MODE_CHANGED = "local.pcphone.MODE_CHANGED";
 
@@ -134,6 +136,7 @@ public class VoiceService extends Service {
     private final WhisperListening whisperListening = new WhisperListening(this, this);
     private final Runnable beginListeningTask = this::beginListening;
     private final Runnable sendPendingPhraseTask = this::sendPendingPhrase;
+    private final Runnable publishPanelStateTask = this::publishPanelState;
     private final Runnable speakQueuedNowTask = this::speakQueuedNow;
     private final Set<String> spokenWords = new HashSet<>();
     private final StringBuilder pendingPhrase = new StringBuilder();
@@ -162,6 +165,7 @@ public class VoiceService extends Service {
     private int subscriberCount;
     private long lastSubscriberAtMs;
     private final List<UnreadPhrase> unreadPhrases = new ArrayList<>();
+    private final DiagnoseTaps diagnoseTaps = new DiagnoseTaps();
     private long nextPhraseId = 1;
     private final Runnable refreshClaudeTask = this::enforceClaudeConnection;
     private final Runnable watchdogTask = this::watchWhisper;
@@ -259,6 +263,8 @@ public class VoiceService extends Service {
             toggleTranslation();
         } else if (ACTION_TOGGLE_MODEL.equals(action)) {
             cycleListeningModel();
+        } else if (ACTION_DIAGNOSE_TAP.equals(action)) {
+            requestDiagnose();
         }
     }
 
@@ -1221,6 +1227,17 @@ public class VoiceService extends Service {
         getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putLong(WAIT_KEY, waitMs).apply();
     }
 
+    private void requestDiagnose() {
+        String request = diagnoseTaps.tap(SystemClock.elapsedRealtime());
+        long id = rememberUnreadPhrase(request);
+        broadcast(event("phrase").put("text", request).put("id", id).put("from", "wrench"));
+        mainHandler.removeCallbacks(publishPanelStateTask);
+        if (diagnoseTaps.fixArmed(SystemClock.elapsedRealtime())) {
+            mainHandler.postAtTime(publishPanelStateTask, diagnoseTaps.armedUntilMs() + 1);
+        }
+        publishPanelState();
+    }
+
     private void appendPendingPhrase(String text) {
         String trimmed = text.trim();
         if (trimmed.isEmpty()) {
@@ -1477,7 +1494,8 @@ public class VoiceService extends Service {
         boolean unchanged = speaking == speakingNow && speechPaused == speechPausedNow
             && userMuted == mutedNow && connected == claudeConnectedNow && connectedOnly == connectedOnlyNow
             && engineIsWhisper() == whisperEngineNow && paneOn() == captionsNow && translationOn == translationNow
-            && "tiny".equals(whisperListening.model()) == tinyModelNow;
+            && "tiny".equals(whisperListening.model()) == tinyModelNow
+            && diagnoseTaps.fixArmed(SystemClock.elapsedRealtime()) == diagnoseFixArmedNow;
         if (unchanged) {
             return;
         }
@@ -1488,6 +1506,7 @@ public class VoiceService extends Service {
         captionsNow = paneOn();
         translationNow = translationOn;
         tinyModelNow = "tiny".equals(whisperListening.model());
+        diagnoseFixArmedNow = diagnoseTaps.fixArmed(SystemClock.elapsedRealtime());
         speakingNow = speaking;
         speechPausedNow = speechPaused;
         Intent changed = new Intent(ACTION_MODE_CHANGED).setPackage(getPackageName());

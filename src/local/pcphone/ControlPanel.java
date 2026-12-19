@@ -68,6 +68,7 @@ final class ControlPanel {
     private final Runnable onCameraInterval;
     private final Runnable onQuit;
     private final Runnable onScreenshot;
+    private final Runnable onDiagnose;
     private final Handler touchHandler = new Handler(Looper.getMainLooper());
     private final float density;
     private final FrameLayout root;
@@ -82,6 +83,7 @@ final class ControlPanel {
     private final FrameLayout interval;
     private final FrameLayout snapshot;
     private final FrameLayout screenshot;
+    private final FrameLayout diagnose;
     private final FrameLayout termux;
     private final FrameLayout captions;
     private final GlyphView captionsIcon;
@@ -116,6 +118,7 @@ final class ControlPanel {
     private boolean captionsOn;
     private boolean translationOn;
     private boolean tinyModel;
+    private boolean diagnoseFixArmed;
     private boolean eyeLongPressFired;
     private boolean dragging;
     private int anchorX;
@@ -128,7 +131,7 @@ final class ControlPanel {
     private float lastRawY;
 
     ControlPanel(Context context, WindowManager windowManager, Runnable onMuteSwitch, Runnable onSpeechPause,
-                 Runnable onSpeechStop, Runnable onConnectedOnlySwitch, Runnable onCameraEye, Runnable onCameraEyeLongPress, Runnable onCameraInterval, Runnable onSnapshot, Runnable onOpenTermux, Runnable onToggleCaptions, Runnable onToggleTranslation, Runnable onToggleModel, Runnable onScreenshot, Runnable onQuit) {
+                 Runnable onSpeechStop, Runnable onConnectedOnlySwitch, Runnable onCameraEye, Runnable onCameraEyeLongPress, Runnable onCameraInterval, Runnable onSnapshot, Runnable onOpenTermux, Runnable onToggleCaptions, Runnable onToggleTranslation, Runnable onToggleModel, Runnable onScreenshot, Runnable onDiagnose, Runnable onQuit) {
         this.context = context;
         this.windowManager = windowManager;
         this.onMuteSwitch = onMuteSwitch;
@@ -145,6 +148,7 @@ final class ControlPanel {
         this.onCameraInterval = onCameraInterval;
         this.onQuit = onQuit;
         this.onScreenshot = onScreenshot;
+        this.onDiagnose = onDiagnose;
         this.density = context.getResources().getDisplayMetrics().density;
         root = new FrameLayout(context);
         bubble = new FrameLayout(context);
@@ -177,6 +181,9 @@ final class ControlPanel {
         GlyphView screenshotIcon = new GlyphView(context);
         screenshotIcon.setGlyph(GlyphView.Glyph.SCREENSHOT);
         screenshot = option(screenshotIcon);
+        GlyphView diagnoseIcon = new GlyphView(context);
+        diagnoseIcon.setGlyph(GlyphView.Glyph.WRENCH);
+        diagnose = option(diagnoseIcon);
         GlyphView speechStopIcon = new GlyphView(context);
         speechStopIcon.setGlyph(GlyphView.Glyph.STOP);
         speechStop = option(speechStopIcon);
@@ -213,6 +220,7 @@ final class ControlPanel {
         translation.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onToggleTranslation));
         model.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onToggleModel));
         screenshot.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onScreenshot));
+        diagnose.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onDiagnose));
         quit.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onQuit));
         root.addView(mute);
         root.addView(connectedOnlySwitch);
@@ -226,6 +234,7 @@ final class ControlPanel {
         root.addView(translation);
         root.addView(model);
         root.addView(screenshot);
+        root.addView(diagnose);
         root.addView(quit);
         root.addView(bubble);
         applyLook();
@@ -299,6 +308,11 @@ final class ControlPanel {
         applyLook();
     }
 
+    void setDiagnoseState(boolean fixArmed) {
+        diagnoseFixArmed = fixArmed;
+        applyLook();
+    }
+
     void setCameraState(boolean on, boolean intervalOn) {
         cameraOn = on;
         cameraIntervalOn = intervalOn;
@@ -328,6 +342,11 @@ final class ControlPanel {
         captions.setAlpha(whisperEngine ? 1f : DISABLED_ALPHA);
         translation.setAlpha(whisperEngine ? 1f : DISABLED_ALPHA);
         connectedOnlyIcon.setGlyph(connectedOnly ? GlyphView.Glyph.SHIELD_ON : GlyphView.Glyph.SHIELD_OFF);
+        GradientDrawable diagnoseShape = circle(RED);
+        if (diagnoseFixArmed) {
+            diagnoseShape.setStroke(dp(ENGINE_RING_DP), ENGINE_RING);
+        }
+        diagnose.setBackground(diagnoseShape);
         applyDot();
         speechPause.setAlpha(speaking ? 1f : DISABLED_ALPHA);
         speechStop.setAlpha(speaking ? 1f : DISABLED_ALPHA);
@@ -357,6 +376,7 @@ final class ControlPanel {
         translation.setVisibility(visibility);
         model.setVisibility(visibility);
         screenshot.setVisibility(visibility);
+        diagnose.setVisibility(visibility);
         quit.setVisibility(visibility);
         place(bubble, 0, 0, BUBBLE_DP);
         place(connectedOnlySwitch, -NEAR_DP, 0, OPTION_DP);
@@ -372,6 +392,7 @@ final class ControlPanel {
         place(translation, -NEAR_DP, 2 * NEAR_DP, OPTION_DP);
         place(model, 0, 3 * NEAR_DP, OPTION_DP);
         place(screenshot, -NEAR_DP, 3 * NEAR_DP, OPTION_DP);
+        place(diagnose, NEAR_DP, 3 * NEAR_DP, OPTION_DP);
         shownX = showingPanel() ? expandedBubbleX() : anchorX;
         shownY = showingPanel() ? expandedBubbleY() : anchorY;
         Rect screen = windowManager.getMaximumWindowMetrics().getBounds();
