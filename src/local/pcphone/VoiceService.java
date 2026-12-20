@@ -113,6 +113,7 @@ public class VoiceService extends Service {
     static final String EXTRA_TEXT = "text";
     static volatile boolean panelWanted;
     static volatile boolean speakingNow;
+    static volatile boolean callModeOnPhoneNow;
     static volatile boolean speechPausedNow;
     static volatile boolean mutedNow = true;
     static volatile int ackSerial;
@@ -617,6 +618,18 @@ public class VoiceService extends Service {
             userSpeaking = true;
             publishPanelState();
         }
+    }
+
+    // Barge-in on sound, as on the laptop: in call mode on the phone the echo is removed before the microphone
+    // reaches the app, so loud speech while the AI speaks is the user.
+    void bargeInBySound() {
+        if (!speaking || !bargeInNow) {
+            return;
+        }
+        broadcast(event("heard_while_speaking").put("final", false).put("user", true).put("by", "sound"));
+        interruptSpeech("voice");
+        userSpeaking = true;
+        publishPanelState();
     }
 
     void transcriptionDispatched() {
@@ -1294,6 +1307,11 @@ public class VoiceService extends Service {
         }
         echoExperiment = value.equals("on");
         refreshAudioRoute();
+        callModeOnPhoneNow = echoExperiment;
+        AppLog.info("state call_mode_on_phone: " + echoExperiment);
+        if (listening && engineIsWhisper()) {
+            whisperListening.start();
+        }
     }
 
     private void reportAudio() {

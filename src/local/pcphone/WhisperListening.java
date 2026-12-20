@@ -238,6 +238,8 @@ final class WhisperListening {
             recordingSession = audioRecord.getAudioSessionId();
             if (plainMicrophone) {
                 echoCancellerState = "off_for_captions";
+            } else if (VoiceService.callModeOnPhoneNow && !carInput) {
+                echoCanceller = switchOffPlatformEchoCanceller(recordingSession, "off_call_mode_on_phone");
             } else if (carInput) {
                 echoCancellerState = "off_car_cancels_echo";
             } else if (!VoiceService.echoCancellerWanted) {
@@ -277,6 +279,22 @@ final class WhisperListening {
                 vad.close();
             }
         }
+    }
+
+    private AcousticEchoCanceler switchOffPlatformEchoCanceller(int audioSession, String reason) {
+        echoCancellerState = reason;
+        if (!AcousticEchoCanceler.isAvailable()) {
+            return null;
+        }
+        AcousticEchoCanceler canceller = AcousticEchoCanceler.create(audioSession);
+        if (canceller == null) {
+            return null;
+        }
+        if (canceller.getEnabled()) {
+            boolean switchedOff = canceller.setEnabled(false) == AcousticEchoCanceler.SUCCESS && !canceller.getEnabled();
+            echoCancellerState = reason + (switchedOff ? "_platform_switched_off" : "_platform_still_on");
+        }
+        return canceller;
     }
 
     private AcousticEchoCanceler attachEchoCanceller(int audioSession) {
@@ -331,6 +349,8 @@ final class WhisperListening {
         levelFrames = 0;
         SoundSecond second = new SoundSecond();
         boolean heardWhileSpeaking = false;
+        BargeInRule bargeIn = new BargeInRule();
+        boolean wasSpeaking = false;
         int framesSinceProbe = 0;
         int probeEveryFrames = SpeechSegmenter.framesFor(PROBE_EVERY_MS);
         while (recording) {
@@ -358,6 +378,19 @@ final class WhisperListening {
             }
             reportLevel(frame, startedSession);
             float probability = vad.probability(frame);
+            boolean decideOnSound = VoiceService.callModeOnPhoneNow && !VoiceService.captionsNow && !routedInputHandsFree;
+            if (VoiceService.speakingNow && !wasSpeaking) {
+                bargeIn.answerStarted();
+            }
+            wasSpeaking = VoiceService.speakingNow;
+            int peak = BargeInRule.peakOf(pcm);
+            if (!VoiceService.speakingNow) {
+                bargeIn.quietFrame(peak);
+            } else if (decideOnSound && bargeIn.speakingFrame(peak, probability)) {
+                AppLog.info("barge-in by sound: peak=" + peak + " bar=" + bargeIn.threshold() + " score=" + probability);
+                bargeIn.answerStarted();
+                postIfCurrent(startedSession, host::bargeInBySound);
+            }
             addToSample(pcm, probability);
             mine.vadMax = Math.max(mine.vadMax, probability);
             second.add(frame, probability);
@@ -374,7 +407,8 @@ final class WhisperListening {
             if (segmenter.isCollecting() && VoiceService.speakingNow) {
                 heardWhileSpeaking = true;
             }
-            boolean probing = segmenter.isCollecting() && VoiceService.speakingNow && VoiceService.bargeInNow && !VoiceService.captionsNow;
+            boolean probing = segmenter.isCollecting() && VoiceService.speakingNow && VoiceService.bargeInNow && !VoiceService.captionsNow
+                && !decideOnSound;
             framesSinceProbe = probing ? framesSinceProbe + 1 : 0;
             if (probing && framesSinceProbe >= probeEveryFrames && !probeInFlight && transcriptionsInFlight.get() == 0) {
                 framesSinceProbe = 0;
