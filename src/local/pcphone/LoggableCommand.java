@@ -9,7 +9,7 @@ final class LoggableCommand {
     private static final Set<String> WITH_CONTENT = new HashSet<>(Arrays.asList("say", "type", "click", "translation"));
     private static final Set<String> WITHOUT_CONTENT = new HashSet<>(Arrays.asList(
         "config", "subscribe", "take", "ack", "photo", "pictures", "picture", "audio", "received", "stop", "pause", "resume",
-        "pause-speech", "resume-speech", "quit", "whisper-selftest", "tap", "swipe", "back", "home", "recents", "notifications",
+        "pause-speech", "resume-speech", "quit", "whisper-selftest", "capture", "tap", "swipe", "back", "home", "recents", "notifications",
         "read", "shot", "current", "apps", "open"));
 
     private LoggableCommand() {

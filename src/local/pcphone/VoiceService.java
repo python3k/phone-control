@@ -751,6 +751,8 @@ public class VoiceService extends Service {
                     mainHandler.post(() -> new PhotoCommand(json -> sendTo(out, json)).run(argument));
                 } else if (AppLogCommand.handles(command.trim())) {
                     new AppLogCommand(json -> sendTo(out, json)).run(command.trim());
+                } else if (SoundSampleCommand.handles(command.trim())) {
+                    new SoundSampleCommand(whisperListening, json -> sendTo(out, json)).run(command.trim());
                 } else if (SavedPicturesCommand.handles(command.trim())) {
                     new SavedPicturesCommand(this, json -> sendTo(out, json)).run(command.trim());
                 } else if (command.trim().startsWith("ack ")) {

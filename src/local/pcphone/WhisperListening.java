@@ -20,6 +20,8 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 final class WhisperListening {
 
@@ -47,6 +49,7 @@ final class WhisperListening {
     private volatile boolean recording;
     private volatile int recordingSession = CallWatcher.NO_SESSION;
     private volatile boolean flushOnExit;
+    private final AtomicReference<SampleRequest> sampleRequest = new AtomicReference<>();
     private volatile String echoCancellerState = "off";
     private volatile String routedInput = "none";
     private volatile boolean routedInputHandsFree;
@@ -147,6 +150,39 @@ final class WhisperListening {
         recorder.start();
     }
 
+    void takeSample(int seconds, Consumer<SoundSample> whenDone) {
+        if (!recording) {
+            throw new IllegalStateException("the microphone is not recording with the Whisper engine");
+        }
+        if (VoiceService.captionsNow) {
+            throw new IllegalStateException("captions or translation is on: only call mode can be captured");
+        }
+        SampleRequest request = new SampleRequest(new SoundSample(seconds, stats.frames), whenDone);
+        if (!sampleRequest.compareAndSet(null, request)) {
+            throw new IllegalStateException("another capture is running");
+        }
+        AppLog.info("sound capture started seconds=" + seconds);
+    }
+
+    private void addToSample(short[] pcm, float score) {
+        SampleRequest request = sampleRequest.get();
+        if (request == null) {
+            return;
+        }
+        request.sample.add(pcm, score);
+        if (request.sample.isFull()) {
+            finishSample();
+        }
+    }
+
+    private void finishSample() {
+        SampleRequest request = sampleRequest.getAndSet(null);
+        if (request != null) {
+            AppLog.info("sound capture finished complete=" + request.sample.isFull());
+            request.whenDone.accept(request.sample);
+        }
+    }
+
     void stop() {
         session++;
         stopRecorder(false);
@@ -224,6 +260,7 @@ final class WhisperListening {
             postIfCurrent(startedSession, () -> host.whisperRecorderFailed(message));
             AppLog.info("microphone recorder failed: " + message);
         } finally {
+            finishSample();
             AppLog.info("microphone recorder stopped frames=" + mine.frames + " sentences=" + mine.phrases);
             mainHandler.post(() -> host.whisperCaptureEnded(mine.frames, mine.gatedFrames, mine.phrases, mine.vadMax));
             recordingSession = CallWatcher.NO_SESSION;
@@ -312,6 +349,7 @@ final class WhisperListening {
             }
             if (VoiceService.speakingNow && (!VoiceService.bargeInNow || VoiceService.captionsNow)) {
                 mine.gatedFrames++;
+                addToSample(pcm, SoundSample.SKIPPED);
                 second.addSkipped(frame);
                 logWhenFull(second, audioRecord);
                 int leadKeptMs = VoiceService.captionsNow ? 0 : SpeechSegmenter.LEAD_KEPT_WHILE_SPEAKING_MS;
@@ -320,6 +358,7 @@ final class WhisperListening {
             }
             reportLevel(frame, startedSession);
             float probability = vad.probability(frame);
+            addToSample(pcm, probability);
             mine.vadMax = Math.max(mine.vadMax, probability);
             second.add(frame, probability);
             logWhenFull(second, audioRecord);
@@ -493,6 +532,17 @@ final class WhisperListening {
             engine.close();
             AppLog.info("whisper model unloaded");
             engine = null;
+        }
+    }
+
+    private static final class SampleRequest {
+
+        final SoundSample sample;
+        final Consumer<SoundSample> whenDone;
+
+        SampleRequest(SoundSample sample, Consumer<SoundSample> whenDone) {
+            this.sample = sample;
+            this.whenDone = whenDone;
         }
     }
 

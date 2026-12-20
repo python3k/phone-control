@@ -35,6 +35,7 @@ const usage = [
   'pcphone picture ID [small|medium|large|full] [FILE]   save one of those pictures as a file (medium, /tmp/pcphone-camera/frame-ID.jpg)',
   'pcphone camera-watch [--size small|medium|large|full] [--dir DIR] [--keep N] [--timeout SECONDS]   camera mode: print one JSON line per new camera picture (every few seconds, and when the user taps the snapshot button) and save it as a file, keeping the N newest (30); the files stay when the watch ends and are deleted when the PC Phone app shuts down or the user deletes the pictures in the app settings (after a shutdown, camera button pictures can be fetched again with picture ID); start it as a background monitor',
   'pcphone log [LINES] [--follow] [--save FILE]   the app log: states, starts and stops, what is received, sent and handed over, and once a second the microphone level; the last LINES (100), live with --follow, or everything kept (about 10 MB) with --save; never what the user said or typed',
+  'pcphone capture SECONDS [FILE]                 save the exact sound the speech detector gets now (1 to 30 seconds, call mode only) as FILE (/tmp/pcphone-capture.wav), and its score per 32 ms as FILE.json (-1: skipped while the app spoke); it contains what was said: delete it after use',
   'pcphone current | apps | open NAME            front app, launchable apps, open an app by name or package',
   'pcphone whisper-selftest                      transcribe the bundled sample with the built-in Whisper engine and show the speed'
 ].join('\n');
@@ -172,6 +173,8 @@ if (command === 'translate-watch') {
   whisperSelftestCommand();
 } else if (command === 'camera-watch') {
   cameraWatchCommand();
+} else if (command === 'capture') {
+  captureCommand();
 } else if (command === 'log') {
   logCommand();
 } else if (command === 'pictures') {
@@ -319,6 +322,28 @@ function cameraWatchCommand() {
   };
   attach();
   exitAfter(optionValue('--timeout'));
+}
+
+function captureCommand() {
+  const fs = require('fs');
+  const seconds = Number(rest[0]);
+  const file = rest[1] || '/tmp/pcphone-capture.wav';
+  const socket = connect((event) => {
+    if (event.event !== 'sound_sample') {
+      return;
+    }
+    if (!event.ok) {
+      console.error(event.error);
+      process.exit(1);
+    }
+    fs.writeFileSync(file, Buffer.from(event.wav, 'base64'), { mode: 0o600 });
+    const details = { first_frame: event.first_frame, frames: event.frames, complete: event.complete, scores: event.scores };
+    fs.writeFileSync(file + '.json', JSON.stringify(details), { mode: 0o600 });
+    console.log(JSON.stringify({ ok: true, file, scores_file: file + '.json', frames: event.frames, complete: event.complete }));
+    process.exit(0);
+  }, () => process.exit(1));
+  socket.write('capture ' + rest[0] + '\n');
+  exitWithoutAnswerAfter(((seconds || 0) + 15) * 1000);
 }
 
 function logCommand() {
