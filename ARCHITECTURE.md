@@ -35,7 +35,7 @@ The floating panel is not a separate app: it is the accessibility service drawin
 
 No component sets `android:process`, so all of them run in one process. Consequences:
 
-- Stopping the app (the Stop button in its notification, or `pcphone quit`) ends the voice, the panel and screen
+- Stopping the app (the Exit button in its notification, or `pcphone quit`) ends the voice, the panel and screen
   control together.
 - Installing a new version restarts everything at once, including an open car or headset route.
 

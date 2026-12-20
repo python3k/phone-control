@@ -11,7 +11,7 @@ import android.view.animation.LinearInterpolator;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, WAVES, ROBOT, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, STOP, PAUSE, PLAY, POWER, SHIELD_ON, SHIELD_OFF, TERMINAL, CAPTIONS, CAPTIONS_OFF, TRANSLATE, TRANSLATE_OFF, SCREENSHOT, WRENCH, COG }
+    enum Glyph { SPARK, WAVES, ROBOT, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, STOP, PAUSE, PLAY, SHIELD_ON, SHIELD_OFF, TERMINAL, CAPTIONS, CAPTIONS_OFF, TRANSLATE, TRANSLATE_OFF, SCREENSHOT, WRENCH, COG }
 
     private static final float GRID = 24f;
     private static final float[] WAVE_HEIGHTS = {0.30f, 0.60f, 0.90f, 0.55f, 0.28f};
@@ -133,8 +133,6 @@ final class GlyphView extends View {
             drawCaptions(canvas, true);
         } else if (glyph == Glyph.CAPTIONS_OFF) {
             drawCaptions(canvas, false);
-        } else if (glyph == Glyph.POWER) {
-            drawPower(canvas);
         } else if (glyph == Glyph.STOP) {
             drawStop(canvas);
         } else if (glyph == Glyph.SHIELD_ON) {
@@ -334,13 +332,6 @@ final class GlyphView extends View {
         canvas.drawLine(9.5f, 4.5f, 14.5f, 4.5f, stroke);
         canvas.drawLine(14.5f, 4.5f, 16f, 7f, stroke);
         canvas.drawCircle(12f, 13.5f, 3.6f, fill);
-    }
-
-    private void drawPower(Canvas canvas) {
-        stroke.setStrokeWidth(2.4f);
-        rect.set(5f, 5f, 19f, 19f);
-        canvas.drawArc(rect, -70f, 320f, false, stroke);
-        canvas.drawLine(12f, 3f, 12f, 11f, stroke);
     }
 
     private void drawShield(Canvas canvas, boolean protectedNow) {
