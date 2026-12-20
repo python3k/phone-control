@@ -9,7 +9,7 @@ import java.io.InputStream;
 
 final class Licenses {
 
-    private static final String FOLDER = "licenses/";
+    private static final String PREFIX = "license-";
     private static final String[] NAMES = {
         "PC Phone (Apache 2.0)",
         "whisper.cpp and ggml, speech engine (MIT)",
@@ -39,7 +39,7 @@ final class Licenses {
     }
 
     private static String textOf(Context context, String file) {
-        try (InputStream input = context.getAssets().open(FOLDER + file)) {
+        try (InputStream input = context.getAssets().open(PREFIX + file)) {
             ByteArrayOutputStream text = new ByteArrayOutputStream();
             byte[] chunk = new byte[8192];
             int read = input.read(chunk);
