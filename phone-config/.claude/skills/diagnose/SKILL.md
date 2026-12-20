@@ -14,6 +14,21 @@ Read-only first: look, do not change settings, until a step says a fix may be tr
 The app's code is in the clone of phone-control (`/sdcard/git/phone-control`). Base every causal claim on it, citing `file:line` (`src/local/pcphone/...`), not on guesses from the outside.
 - **Match the build first:** compare `build_version` from the app's status with `git -C <clone> rev-parse --short HEAD`. Equal: reason from that code. Different: read that commit (`git -C <clone> show <build_version>:<file>`) or say the conclusions are provisional. `-modified` or `unknown`: provisional.
 
+## 0a. App log first
+
+Builds from `6066edb` on keep a log of the whole app: states entered and left, what is received and sent, what is handed over and comes back, starts and stops, and once a second the microphone level. An older build answers nothing to `pcphone log`: skip this step.
+- **Whenever anything goes wrong,** with voice or any other part of the app, save the log first: `pcphone log --save FILE` (in the scratchpad). Read the lines around the time of the problem before testing, restarting or changing anything.
+- **App cannot be reached:** start it, then read `last process ended` and any `crash` line. With USB, the laptop can run `adb logcat -s PcPhone`.
+- **Speech lost, find the step where it stopped:**
+  - `zeros=100%` or `silenced_by_android=true`: no sound reaches the app (Android or Bluetooth)
+  - normal `level`, low `speech_max`: the speech detector misses the voice
+  - `speech started` without `sentence cut`, or `sentence dropped`: the cutting
+  - `delegate to whisper` without `back from whisper`: Whisper is stuck
+  - `back from whisper` with a `rejected=` reason: Whisper found no usable words
+- **Anything else:** a `delegate to` without its `back from`, or a start without its stop, shows where it stopped. Then read that place in the code (section 0).
+- **Live test:** `pcphone log --follow`.
+- The log holds no sound and no words, only lengths and outcomes. The per-second sound lines exist only with the Whisper engine.
+
 ## 1. App and connection
 - `pcphone status`. Cannot reach the app: it is not running (offer to start it, pc skill Step 0).
 - Note `muted_by_user` (only the user can unmute: tell them, change nothing), `paused`, `claude_connected`, `call_active`, `audio_route`, `car_route`.
