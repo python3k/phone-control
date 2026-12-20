@@ -89,7 +89,7 @@ public class VoiceService extends Service {
     static final String ENGINE_SYSTEM = "system";
     static final String ENGINE_WHISPER = "whisper";
     private static final long REJECTED_CONNECTION_DELAY_MS = 1000;
-    static final String ACTION_TOGGLE_PAUSE = "local.pcphone.TOGGLE_PAUSE";
+    static final String ACTION_TOGGLE_MICROPHONE = "local.pcphone.TOGGLE_MICROPHONE";
     private static final long PROCESS_KILL_DELAY_MS = 500;
     static final String ACTION_STOP = "local.pcphone.STOP";
     static final String ACTION_TOGGLE_MUTE = "local.pcphone.TOGGLE_MUTE";
@@ -257,8 +257,8 @@ public class VoiceService extends Service {
     }
 
     private void handleAction(String action) {
-        if (ACTION_TOGGLE_PAUSE.equals(action)) {
-            setPaused(!paused);
+        if (ACTION_TOGGLE_MICROPHONE.equals(action)) {
+            toggleMicrophoneAndRoute();
         } else if (ACTION_TOGGLE_MUTE.equals(action)) {
             toggleMute();
         } else if (ACTION_TOGGLE_CONNECTED_ONLY.equals(action)) {
@@ -332,19 +332,16 @@ public class VoiceService extends Service {
     }
 
     private Notification buildNotification() {
-        String text = paused ? "Paused, microphone off" : userMuted ? "Muted, microphone off" : "Listening on 127.0.0.1:" + PORT;
-        String muteLabel = userMuted ? "Listen" : "Mute";
-        String toggleLabel = paused ? "Resume" : "Pause";
-        int toggleIcon = paused ? android.R.drawable.ic_media_play : android.R.drawable.ic_media_pause;
-        Notification.Action toggle = new Notification.Action.Builder(Icon.createWithResource(this, toggleIcon), toggleLabel, serviceIntent(ACTION_TOGGLE_PAUSE)).build();
-        Notification.Action muteSwitch = new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_btn_speak_now), muteLabel, serviceIntent(ACTION_TOGGLE_MUTE)).build();
+        boolean microphoneOff = paused || userMuted;
+        String text = microphoneOff ? "Microphone off" : "Listening on 127.0.0.1:" + PORT;
+        String microphoneLabel = microphoneOff ? "Mic on" : "Mic off";
+        Notification.Action microphone = new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_btn_speak_now), microphoneLabel, serviceIntent(ACTION_TOGGLE_MICROPHONE)).build();
         Notification.Action exit = new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel), "Exit", serviceIntent(ACTION_STOP)).build();
         return new Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("PC Phone")
             .setContentText(text)
             .setSmallIcon(StatusIcon.resource(this))
-            .addAction(muteSwitch)
-            .addAction(toggle)
+            .addAction(microphone)
             .addAction(exit)
             .build();
     }
@@ -871,11 +868,24 @@ public class VoiceService extends Service {
         sendBroadcast(caption);
     }
 
+    private void toggleMicrophoneAndRoute() {
+        if (userMuted) {
+            toggleMute();
+        } else if (paused) {
+            setPaused(false);
+        } else {
+            setPaused(true);
+            toggleMute();
+        }
+    }
+
     private void toggleMute() {
         userMuted = !userMuted;
         if (userMuted) {
             sendPendingPhrase();
             stopListeningNow();
+        } else if (paused) {
+            setPaused(false);
         } else {
             requestListening();
         }
