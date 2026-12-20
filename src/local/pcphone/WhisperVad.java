@@ -13,8 +13,10 @@ final class WhisperVad implements AutoCloseable {
     }
 
     static WhisperVad load(String modelPath) {
-        long loadedHandle = nativeLoad(modelPath);
-        return new WhisperVad(loadedHandle);
+        WhisperVad vad = new WhisperVad(nativeLoad(modelPath));
+        // whisper.cpp leaves the detector's memory as it finds it; with NaN there it scores 0.3487365 for every frame
+        vad.reset();
+        return vad;
     }
 
     float probability(float[] frame) {

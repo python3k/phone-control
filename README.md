@@ -46,7 +46,7 @@ How the app's components fit together, and how speech reaches the assistant: [AR
 ## Models
 
 The repo ships no models. Supply these yourself, in one folder: the Whisper models `ggml-base.bin` and
-`ggml-tiny.bin`, the voice activity model `ggml-silero-v6.2.0.bin`, and the self-test clip `jfk.wav` (all from the
+`ggml-tiny.bin` (`base` is the default, `tiny` is faster and less accurate), the voice activity model `ggml-silero-v6.2.0.bin`, and the self-test clip `jfk.wav` (all from the
 whisper.cpp project). Their licences are in `licenses/` and are shown in the
 app under Settings, Licenses; check them again when you use other models or versions.
 
@@ -85,3 +85,6 @@ for the screen, `phone-camera` for the camera); copy them to the assistant's own
 
 Each file in `test/local/pcphone/` is a small Java program with a `main` method that checks one of the app's rules.
 Compile it together with the class it checks from `src/local/pcphone/` and run it with `java`.
+
+`test/native/vad-check.cpp` checks the speech detector in the app's own native library on the phone, in Termux; how to build
+and run it is at the top of the file.

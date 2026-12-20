@@ -25,7 +25,7 @@ import java.util.function.Consumer;
 
 final class WhisperListening {
 
-    static final String DEFAULT_MODEL = "tiny";
+    static final String DEFAULT_MODEL = "base";
     static final List<String> MODELS = Arrays.asList("base", "tiny");
     private volatile String model = DEFAULT_MODEL;
     private volatile String languages = LanguageAllowList.AUTO;

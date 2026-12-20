@@ -19,7 +19,7 @@ const usage = [
   'pcphone say TEXT...                           speak TEXT on the phone, wait until done',
   'pcphone stop-speaking                         stop the spoken answer',
   'pcphone pause-speech | resume-speech          pause the spoken answer and continue it later',
-  'pcphone config [wait SECONDS | audio auto|phone | connected-only on|off | barge-in on|off | call-guard on|off | engine system|whisper | model base|tiny | languages auto|en,nl,...]   show the settings, choose the listening engine (whisper, the default built-in Whisper model, or system), set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone), or whether the microphone listens only while an AI is attached (on, the default)',
+  'pcphone config [wait SECONDS | audio auto|phone | connected-only on|off | barge-in on|off | call-guard on|off | engine system|whisper | model base|tiny (base by default) | languages auto|en,nl,...]   show the settings, choose the listening engine (whisper, the default built-in Whisper model, or system), set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone), or whether the microphone listens only while an AI is attached (on, the default)',
   'pcphone audio                                 show which audio devices are connected and whether the car route is in use',
   'pcphone pause | resume | status | quit',
   'pcphone received                              the AI tells the app it got the request: the green dot pulses for 5 seconds',
