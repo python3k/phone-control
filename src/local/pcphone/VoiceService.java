@@ -223,6 +223,7 @@ public class VoiceService extends Service {
             SharedPreferences settings = getSharedPreferences(SETTINGS, MODE_PRIVATE);
             waitMs = settings.getLong(WAIT_KEY, DEFAULT_WAIT_MS);
             cameraFrames.setIntervalSeconds(settings.getInt(CAMERA_INTERVAL_KEY, CameraFrames.DEFAULT_INTERVAL_S));
+            cameraFrames.continueNumbering();
             registerReceiver(cameraModeReceiver, new IntentFilter(ACTION_MODE_CHANGED), Context.RECEIVER_NOT_EXPORTED);
             cameraReceiverRegistered = true;
             audioRouteAuto = settings.getBoolean(AUDIO_ROUTE_AUTO_KEY, true);
@@ -724,6 +725,8 @@ public class VoiceService extends Service {
                 } else if (command.trim().equals("photo") || command.trim().startsWith("photo ")) {
                     String argument = command.trim().substring("photo".length());
                     mainHandler.post(() -> new PhotoCommand(json -> sendTo(out, json)).run(argument));
+                } else if (SavedPicturesCommand.handles(command.trim())) {
+                    new SavedPicturesCommand(this, json -> sendTo(out, json)).run(command.trim());
                 } else if (command.trim().startsWith("ack ")) {
                     mainHandler.post(() -> acknowledgePhrasesUpTo(command.trim().substring("ack ".length())));
                 } else {

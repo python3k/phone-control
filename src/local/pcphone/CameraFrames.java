@@ -67,6 +67,18 @@ final class CameraFrames {
         });
     }
 
+    void continueNumbering() {
+        SavedPictures.findHighestId(context, highest -> frameCount = Math.max(frameCount, highest));
+    }
+
+    void announceCleared(long clearedAtMs) {
+        try {
+            announce.accept(new JSONObject().put("event", "pictures_cleared").put("cleared_at", clearedAtMs));
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
     int frameCount() {
         return frameCount;
     }
@@ -89,7 +101,7 @@ final class CameraFrames {
     }
 
     void announceSnapshot(CapturedPhoto photo) {
-        handler.post(() -> announceFrame(photo, KIND_SNAPSHOT));
+        handler.post(() -> keepSnapshot(photo));
     }
 
     void snapshotFailed(String reason) {
@@ -132,7 +144,8 @@ final class CameraFrames {
 
     private void afterIntervalFrame(CapturedPhoto photo) {
         failuresInARow = 0;
-        announceFrame(photo, KIND_INTERVAL);
+        frameCount++;
+        announceFrame(photo, KIND_INTERVAL, frameCount, false);
         scheduleNextFrame();
     }
 
@@ -159,7 +172,7 @@ final class CameraFrames {
             reportError.accept("snapshot needs camera mode on: tap the eye first");
             return;
         }
-        service.takeNewPhoto(photo -> announceFrame(photo, KIND_SNAPSHOT), reason -> retrySnapshot(attempt, reason));
+        service.takeNewPhoto(this::keepSnapshot, reason -> retrySnapshot(attempt, reason));
     }
 
     private void retrySnapshot(int attempt, String reason) {
@@ -171,14 +184,26 @@ final class CameraFrames {
         }
     }
 
-    private void announceFrame(CapturedPhoto photo, String kind) {
+    private void keepSnapshot(CapturedPhoto photo) {
         frameCount++;
+        int id = frameCount;
+        SavedPictures.save(context, id, photo, failure -> {
+            if (failure != null) {
+                lastFailure = "picture not saved: " + failure;
+                reportError.accept(lastFailure);
+            }
+            announceFrame(photo, KIND_SNAPSHOT, id, failure == null);
+        });
+    }
+
+    private void announceFrame(CapturedPhoto photo, String kind, int id, boolean saved) {
         PhotoLevel.Dimensions size = photo.sizeAt(PhotoLevel.MEDIUM);
         JSONObject json = new JSONObject();
         try {
             json.put("event", "camera_frame");
-            json.put("id", frameCount);
+            json.put("id", id);
             json.put("kind", kind);
+            json.put("saved", saved);
             json.put("width", size.width);
             json.put("height", size.height);
         } catch (JSONException impossible) {

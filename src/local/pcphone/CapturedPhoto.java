@@ -5,6 +5,8 @@ import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 
 final class CapturedPhoto {
 
@@ -24,6 +26,18 @@ final class CapturedPhoto {
         this.sensorHeight = sensorHeight;
         this.rotationDegrees = rotationDegrees;
         this.capturedAtMs = capturedAtMs;
+    }
+
+    static CapturedPhoto fromFile(byte[] sensorJpeg, PictureName name) {
+        return new CapturedPhoto(sensorJpeg, name.sensorWidth, name.sensorHeight, name.rotationDegrees, 0);
+    }
+
+    PictureName nameFor(int id, long takenAtMs) {
+        return new PictureName(id, rotationDegrees, sensorWidth, sensorHeight, takenAtMs);
+    }
+
+    void writeTo(OutputStream out) throws IOException {
+        out.write(sensorJpeg);
     }
 
     boolean isFresh(long nowMs) {

@@ -6,7 +6,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.text.format.Formatter;
 import android.view.View;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -64,6 +66,7 @@ public class SettingsActivity extends Activity {
         rows.addView(text("The same settings as pcphone config, so the screen and the AI stay in step.", 13, HINT));
         if (!VoiceService.running) {
             rows.addView(text("PC Phone is stopped. Start it to change settings; this page never starts the microphone by itself.", 15, Color.parseColor("#FF8A80")));
+            rows.addView(picturesRow());
             return;
         }
         rows.addView(choiceRow("Listening engine", engine, new String[] {"whisper", "system"}, "config engine "));
@@ -75,6 +78,7 @@ public class SettingsActivity extends Activity {
         rows.addView(switchRow("Talk over the AI to interrupt it (barge-in)", stored.getBoolean(VoiceService.BARGE_IN_KEY, false), "config barge-in ", "on", "off"));
         rows.addView(switchRow("Pause listening during calls", stored.getBoolean(VoiceService.CALL_GUARD_KEY, true), "config call-guard ", "on", "off"));
         rows.addView(switchRow("Echo canceller (phone microphone)", stored.getBoolean(VoiceService.ECHO_CANCELLER_KEY, false), "config echo-canceller ", "on", "off"));
+        rows.addView(picturesRow());
     }
 
     private View choiceRow(String title, String current, String[] choices, String command) {
@@ -107,6 +111,36 @@ public class SettingsActivity extends Activity {
         row.addView(text(value, 14, HINT));
         row.setOnClickListener(onClick);
         return row;
+    }
+
+    private View picturesRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(0, dp(14), 0, dp(14));
+        TextView size = text("Calculating the size...", 14, HINT);
+        Button delete = new Button(this);
+        delete.setText("Delete all camera pictures");
+        delete.setEnabled(false);
+        delete.setOnClickListener(view -> new AlertDialog.Builder(this)
+            .setTitle("Delete all camera pictures?")
+            .setMessage("This cannot be undone. Photos in the Gallery are not touched.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Delete", (dialog, which) -> {
+                delete.setEnabled(false);
+                size.setText("Deleting...");
+                SavedPictures.deleteAll(getApplicationContext(), left -> showUsage(left, size, delete));
+            })
+            .show());
+        row.addView(text("Pictures taken with the camera button", 17, TEXT));
+        row.addView(size);
+        row.addView(delete);
+        SavedPictures.measure(getApplicationContext(), usage -> showUsage(usage, size, delete));
+        return row;
+    }
+
+    private void showUsage(SavedPictures.Usage usage, TextView size, Button delete) {
+        size.setText(usage.files == 0 ? "No pictures saved" : usage.files + (usage.files == 1 ? " picture, " : " pictures, ") + Formatter.formatShortFileSize(this, usage.bytes));
+        delete.setEnabled(usage.files > 0);
     }
 
     private void showLanguageList(boolean all) {

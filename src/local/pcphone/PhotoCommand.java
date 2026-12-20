@@ -60,16 +60,9 @@ final class PhotoCommand {
     private void encodeAndReply(CapturedPhoto photo, PhotoLevel level) {
         ENCODER.execute(() -> {
             try {
-                byte[] jpeg = photo.jpegAt(level);
-                HeldPhoto.recordSentLevel(level);
-                PhotoLevel.Dimensions size = photo.sizeAt(level);
-                JSONObject answer = answer(true);
-                put(answer, "level", level.code());
-                put(answer, "width", size.width);
-                put(answer, "height", size.height);
-                put(answer, "bytes", jpeg.length);
+                JSONObject answer = encoded(photo, level);
                 put(answer, "age_ms", photo.ageMs(SystemClock.elapsedRealtime()));
-                put(answer, "jpeg", Base64.encodeToString(jpeg, Base64.NO_WRAP));
+                HeldPhoto.recordSentLevel(level);
                 reply.accept(answer);
             } catch (OutOfMemoryError e) {
                 fail("not enough memory for level " + level.code() + ", use a lighter level");
@@ -77,20 +70,36 @@ final class PhotoCommand {
         });
     }
 
-    private void fail(String message) {
-        JSONObject answer = answer(false);
-        put(answer, "error", message);
-        reply.accept(answer);
+    static JSONObject encoded(CapturedPhoto photo, PhotoLevel level) {
+        byte[] jpeg = photo.jpegAt(level);
+        PhotoLevel.Dimensions size = photo.sizeAt(level);
+        JSONObject answer = answer(true);
+        put(answer, "level", level.code());
+        put(answer, "width", size.width);
+        put(answer, "height", size.height);
+        put(answer, "bytes", jpeg.length);
+        put(answer, "jpeg", Base64.encodeToString(jpeg, Base64.NO_WRAP));
+        return answer;
     }
 
-    private JSONObject answer(boolean ok) {
+    static JSONObject failure(String message) {
+        JSONObject answer = answer(false);
+        put(answer, "error", message);
+        return answer;
+    }
+
+    private void fail(String message) {
+        reply.accept(failure(message));
+    }
+
+    private static JSONObject answer(boolean ok) {
         JSONObject answer = new JSONObject();
         put(answer, "event", "photo");
         put(answer, "ok", ok);
         return answer;
     }
 
-    private void put(JSONObject json, String key, Object value) {
+    private static void put(JSONObject json, String key, Object value) {
         try {
             json.put(key, value);
         } catch (JSONException e) {

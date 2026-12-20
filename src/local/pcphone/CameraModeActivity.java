@@ -71,7 +71,7 @@ public class CameraModeActivity extends Activity {
         column.addView(cameraSwitch);
         status = label("", 15, Color.parseColor("#C9C9E8"));
         column.addView(status);
-        column.addView(label("The camera opens only when the AI asks for a photo. A photo is kept in memory for 60 seconds and is never saved.", 13, Color.parseColor("#8A8AA8")));
+        column.addView(label("The camera opens only when the AI asks for a photo. That photo stays in memory for 60 seconds and is never saved. Pictures you take with the camera button are saved in the app until you delete them in the settings.", 13, Color.parseColor("#8A8AA8")));
         return column;
     }
 

@@ -30,7 +30,9 @@ const usage = [
   'pcphone read                                  list the text items visible on screen as JSON',
   'pcphone shot [FILE]                           save a screenshot as a PNG file',
   'pcphone photo [more|small|medium|large|full|discard] [FILE]   camera mode: take a new photo and save it small, or show the same photo heavier (more), or drop it (discard)',
-  'pcphone camera-watch [--size small|medium|large|full] [--dir DIR] [--keep N] [--timeout SECONDS]   camera mode: print one JSON line per new camera picture (every few seconds, and when the user taps the snapshot button) and save it as a file, keeping the N newest (30); the pictures stay when the watch ends and are deleted when the PC Phone app shuts down; start it as a background monitor',
+  'pcphone pictures                              list the pictures taken with the camera button; they stay in the app, also when the eye or the app is closed, until the user deletes them in the app settings',
+  'pcphone picture ID [small|medium|large|full] [FILE]   save one of those pictures as a file (medium, /tmp/pcphone-camera/frame-ID.jpg)',
+  'pcphone camera-watch [--size small|medium|large|full] [--dir DIR] [--keep N] [--timeout SECONDS]   camera mode: print one JSON line per new camera picture (every few seconds, and when the user taps the snapshot button) and save it as a file, keeping the N newest (30); the files stay when the watch ends and are deleted when the PC Phone app shuts down or the user deletes the pictures in the app settings (after a shutdown, camera button pictures can be fetched again with picture ID); start it as a background monitor',
   'pcphone current | apps | open NAME            front app, launchable apps, open an app by name or package',
   'pcphone whisper-selftest                      transcribe the bundled sample with the built-in Whisper engine and show the speed'
 ].join('\n');
@@ -168,6 +170,10 @@ if (command === 'translate-watch') {
   whisperSelftestCommand();
 } else if (command === 'camera-watch') {
   cameraWatchCommand();
+} else if (command === 'pictures') {
+  picturesCommand();
+} else if (command === 'picture') {
+  savedPictureCommand();
 } else if (command === 'photo') {
   photoCommand();
 } else if (SCREEN_COMMANDS.includes(command)) {
@@ -233,6 +239,21 @@ function cameraFrameFiles(dir) {
   }
 }
 
+function clearCameraFramesUpTo(dir, clearedAtMs) {
+  const fs = require('fs');
+  return cameraFrameFiles(dir).filter((file) => {
+    try {
+      if (fs.statSync(file).mtimeMs <= clearedAtMs) {
+        fs.unlinkSync(file);
+        return false;
+      }
+    } catch (error) {
+      return false;
+    }
+    return true;
+  });
+}
+
 function clearCameraFrames(dir) {
   for (const file of cameraFrameFiles(dir)) {
     try {
@@ -249,7 +270,7 @@ function cameraWatchCommand() {
   const dir = optionValue('--dir') || CAMERA_DIR;
   const keepNewest = Math.max(1, Number(optionValue('--keep')) || CAMERA_KEEP_DEFAULT);
   fs.mkdirSync(dir, { recursive: true });
-  const saved = cameraFrameFiles(dir);
+  let saved = cameraFrameFiles(dir);
   const prune = () => {
     while (saved.length > keepNewest) {
       fs.unlink(saved.shift(), () => {});
@@ -280,18 +301,63 @@ function cameraWatchCommand() {
       prune();
       console.log(JSON.stringify({ frame: frame.id, kind: frame.kind, file, width: event.width, height: event.height }));
     }, () => {}, () => {});
-    request.write('photo ' + level + '\n');
+    request.write((frame.saved ? 'picture ' + frame.id + ' ' : 'photo ') + level + '\n');
   };
   const attach = () => {
     const socket = connect((event) => {
       if (event.event === 'camera_frame') {
         fetchPicture(event);
+      } else if (event.event === 'pictures' || event.event === 'pictures_cleared') {
+        saved = clearCameraFramesUpTo(dir, event.cleared_at);
       }
     }, () => setTimeout(attach, RECONNECT_DELAY_MS), appGone);
-    socket.write('subscribe\n');
+    socket.write('subscribe\npictures\n');
   };
   attach();
   exitAfter(optionValue('--timeout'));
+}
+
+function picturesCommand() {
+  const socket = connect((event) => {
+    if (event.event === 'pictures' || event.event === 'photo') {
+      console.log(JSON.stringify(event));
+      process.exit(event.event === 'pictures' ? 0 : 1);
+    }
+  }, () => process.exit(0));
+  socket.write('pictures\n');
+  exitWithoutAnswerAfter(15000);
+}
+
+function savedPictureCommand() {
+  const id = rest[0];
+  const level = PHOTO_CHOICES.includes(rest[1]) ? rest[1] : 'medium';
+  const file = (PHOTO_CHOICES.includes(rest[1]) ? rest[2] : rest[1]) || require('path').join(CAMERA_DIR, 'frame-' + id + '.jpg');
+  if (!/^\d+$/.test(id || '')) {
+    console.error('give the number of the picture, see pcphone pictures');
+    process.exit(1);
+  }
+  const socket = connect((event) => {
+    if (event.event !== 'photo') {
+      return;
+    }
+    if (event.ok) {
+      require('fs').mkdirSync(require('path').dirname(file), { recursive: true });
+      require('fs').writeFileSync(file, Buffer.from(event.jpeg, 'base64'));
+      console.log(JSON.stringify({ ok: true, file, level: event.level, width: event.width, height: event.height, bytes: event.bytes }));
+    } else {
+      console.log(JSON.stringify(event));
+    }
+    process.exit(event.ok ? 0 : 1);
+  }, () => process.exit(0));
+  socket.write('picture ' + id + ' ' + level + '\n');
+  exitWithoutAnswerAfter(30000);
+}
+
+function exitWithoutAnswerAfter(milliseconds) {
+  setTimeout(() => {
+    console.error('no answer from the app');
+    process.exit(3);
+  }, milliseconds);
 }
 
 function photoCommand() {
