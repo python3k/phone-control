@@ -77,8 +77,7 @@ public class KeyService extends AccessibilityService {
             () -> sendToVoiceService(VoiceService.ACTION_TOGGLE_TRANSLATION),
             this::openSettings,
             this::takeScreenshotWithoutOverlays,
-            () -> sendToVoiceService(VoiceService.ACTION_DIAGNOSE_TAP),
-            () -> sendToVoiceService(VoiceService.ACTION_STOP));
+            () -> sendToVoiceService(VoiceService.ACTION_DIAGNOSE_TAP));
         IntentFilter changes = new IntentFilter(VoiceService.ACTION_MODE_CHANGED);
         changes.addAction(CameraFrames.ACTION_FRAME_TAKEN);
         changes.addAction(VoiceService.ACTION_CAPTION_TEXT);

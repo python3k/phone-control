@@ -70,7 +70,6 @@ final class ControlPanel {
     private final Runnable onToggleTranslation;
     private final Runnable onOpenSettings;
     private final Runnable onCameraInterval;
-    private final Runnable onQuit;
     private final Runnable onScreenshot;
     private final Runnable onDiagnose;
     private final Handler touchHandler = new Handler(Looper.getMainLooper());
@@ -98,7 +97,6 @@ final class ControlPanel {
     private final FrameLayout connectedOnlySwitch;
     private final FrameLayout speechPause;
     private final FrameLayout speechStop;
-    private final FrameLayout quit;
     private final View listeningDot;
     private final View transcriptionDot;
     private final ValueAnimator ackPulse = ValueAnimator.ofFloat(0f, 1f);
@@ -135,7 +133,7 @@ final class ControlPanel {
     private float lastRawY;
 
     ControlPanel(Context context, WindowManager windowManager, Runnable onMuteSwitch, Runnable onSpeechPause,
-                 Runnable onSpeechStop, Runnable onConnectedOnlySwitch, Runnable onCameraEye, Runnable onCameraEyeLongPress, Runnable onCameraInterval, Runnable onSnapshot, Runnable onOpenTermux, Runnable onToggleCaptions, Runnable onToggleTranslation, Runnable onOpenSettings, Runnable onScreenshot, Runnable onDiagnose, Runnable onQuit) {
+                 Runnable onSpeechStop, Runnable onConnectedOnlySwitch, Runnable onCameraEye, Runnable onCameraEyeLongPress, Runnable onCameraInterval, Runnable onSnapshot, Runnable onOpenTermux, Runnable onToggleCaptions, Runnable onToggleTranslation, Runnable onOpenSettings, Runnable onScreenshot, Runnable onDiagnose) {
         this.context = context;
         this.windowManager = windowManager;
         this.onMuteSwitch = onMuteSwitch;
@@ -150,7 +148,6 @@ final class ControlPanel {
         this.onToggleTranslation = onToggleTranslation;
         this.onOpenSettings = onOpenSettings;
         this.onCameraInterval = onCameraInterval;
-        this.onQuit = onQuit;
         this.onScreenshot = onScreenshot;
         this.onDiagnose = onDiagnose;
         this.density = context.getResources().getDisplayMetrics().density;
@@ -192,9 +189,6 @@ final class ControlPanel {
         GlyphView speechStopIcon = new GlyphView(context);
         speechStopIcon.setGlyph(GlyphView.Glyph.STOP);
         speechStop = option(speechStopIcon);
-        GlyphView quitIcon = new GlyphView(context);
-        quitIcon.setGlyph(GlyphView.Glyph.POWER);
-        quit = option(quitIcon);
         listeningDot = new View(context);
         FrameLayout.LayoutParams dotLayout = new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         dotLayout.bottomMargin = dp(DOT_BOTTOM_MARGIN_DP);
@@ -231,7 +225,6 @@ final class ControlPanel {
         settings.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onOpenSettings));
         screenshot.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onScreenshot));
         diagnose.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onDiagnose));
-        quit.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onQuit));
         root.addView(mute);
         root.addView(connectedOnlySwitch);
         root.addView(speechPause);
@@ -245,7 +238,6 @@ final class ControlPanel {
         root.addView(settings);
         root.addView(screenshot);
         root.addView(diagnose);
-        root.addView(quit);
         root.addView(bubble);
         applyLook();
     }
@@ -395,10 +387,8 @@ final class ControlPanel {
         settings.setVisibility(visibility);
         screenshot.setVisibility(visibility);
         diagnose.setVisibility(visibility);
-        quit.setVisibility(visibility);
         place(bubble, 0, 0, BUBBLE_DP);
         place(connectedOnlySwitch, -NEAR_DP, 0, OPTION_DP);
-        place(quit, NEAR_DP, 0, OPTION_DP);
         place(eye, 0, -NEAR_DP, OPTION_DP);
         place(interval, -NEAR_DP, -NEAR_DP, OPTION_DP);
         place(snapshot, NEAR_DP, -NEAR_DP, OPTION_DP);
