@@ -19,6 +19,7 @@ import android.media.ImageReader;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
+import android.util.Log;
 import android.util.Size;
 
 import java.io.ByteArrayOutputStream;
@@ -28,21 +29,27 @@ import java.util.function.Consumer;
 
 final class LiveCamera {
 
+    private static final String TAG = "PCCAM";
     // provisional: preview rate and quality are guesses until judged on the phone
     private static final long PREVIEW_EVERY_MS = 66;
     private static final int PREVIEW_JPEG_QUALITY = 60;
     private static final long ORIENTATION_EVERY_MS = 3000;
     private static final long OPEN_GIVE_UP_MS = 12_000;
     private static final long STILL_GIVE_UP_MS = 8000;
+    private static final long STILL_WAITS_FOR_SCAN_MS = 2000;
+    // provisional: long enough to ask for a photo after the tap, until judged on the phone
+    private static final long TAPPED_FOCUS_HOLD_MS = 20_000;
     private static final long MAX_PIXELS = 12_700_000L;
     private static final int PREVIEW_MIN_WIDTH = 640;
     private static final byte CAPTURE_JPEG_QUALITY = 95;
 
     private final Context context;
-    private final Consumer<Bitmap> onPreview;
+    private final Consumer<PreviewFrame> onPreview;
     private final Consumer<String> onLost;
     private final HandlerThread thread = new HandlerThread("pcphone-camera");
     private final Runnable refreshOrientation = this::readOrientationAgain;
+    private final Runnable resumeContinuousFocus = this::returnToContinuousFocus;
+    private final Runnable stopWaitingForScan = this::takeWaitingStill;
 
     private Handler handler;
     private CameraDevice device;
@@ -57,8 +64,11 @@ final class LiveCamera {
     private Consumer<CapturedPhoto> pendingPhoto;
     private Consumer<String> pendingFailure;
     private Runnable stillTimeout;
+    private boolean stillWaitsForScan;
+    private volatile TapFocus tapFocus;
+    private FocusScan scan;
 
-    LiveCamera(Context context, Consumer<Bitmap> onPreview, Consumer<String> onLost) {
+    LiveCamera(Context context, Consumer<PreviewFrame> onPreview, Consumer<String> onLost) {
         this.context = context;
         this.onPreview = onPreview;
         this.onLost = onLost;
@@ -93,8 +103,18 @@ final class LiveCamera {
             pendingFailure = onFailure;
             stillTimeout = () -> failStill("the camera gave no photo in time");
             handler.postDelayed(stillTimeout, STILL_GIVE_UP_MS);
-            requestStill();
+            if (scan != null && !scan.settled()) {
+                stillWaitsForScan = true;
+                handler.postDelayed(stopWaitingForScan, STILL_WAITS_FOR_SCAN_MS);
+            } else {
+                requestStill();
+            }
         });
+    }
+
+    boolean focusOn(FocusSpot spot) {
+        TapFocus focus = tapFocus;
+        return focus != null && focus.supported() && handler.post(() -> scanAt(spot));
     }
 
     void close() {
@@ -114,6 +134,7 @@ final class LiveCamera {
             }
             CameraCharacteristics characteristics = manager.getCameraCharacteristics(cameraId);
             sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION);
+            tapFocus = new TapFocus(characteristics);
             StreamConfigurationMap map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
             jpegSize = largestFourByThree(map.getOutputSizes(ImageFormat.JPEG));
             Size previewSize = smallestFourByThreeFrom(map.getOutputSizes(ImageFormat.YUV_420_888), PREVIEW_MIN_WIDTH);
@@ -164,13 +185,66 @@ final class LiveCamera {
 
     private void startPreview(Runnable onReady, Consumer<String> onFailure) {
         try {
-            CaptureRequest.Builder preview = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-            preview.addTarget(previewReader.getSurface());
-            preview.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
-            session.setRepeatingRequest(preview.build(), null, handler);
+            session.setRepeatingRequest(previewRequest().build(), null, handler);
             onReady.run();
         } catch (CameraAccessException | IllegalStateException e) {
             failOpen(e.getClass().getSimpleName() + ": " + e.getMessage(), onFailure);
+        }
+    }
+
+    private CaptureRequest.Builder previewRequest() throws CameraAccessException {
+        CaptureRequest.Builder preview = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+        preview.addTarget(previewReader.getSurface());
+        tapFocus.applyTo(preview);
+        return preview;
+    }
+
+    private void scanAt(FocusSpot spot) {
+        if (closed || session == null) {
+            return;
+        }
+        handler.removeCallbacks(resumeContinuousFocus);
+        handler.postDelayed(resumeContinuousFocus, TAPPED_FOCUS_HOLD_MS);
+        tapFocus.aimAt(spot);
+        scan = new FocusScan(this::takeStillIfScanSettled);
+        try {
+            CaptureRequest.Builder request = previewRequest();
+            // the repeating request must hold AF mode AUTO before the trigger, or a continuous frame in between undoes the scan
+            session.setRepeatingRequest(request.build(), scan, handler);
+            request.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL);
+            session.capture(request.build(), null, handler);
+            request.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START);
+            session.capture(request.build(), scan, handler);
+        } catch (CameraAccessException | IllegalStateException e) {
+            returnToContinuousFocus();
+        }
+    }
+
+    private void returnToContinuousFocus() {
+        handler.removeCallbacks(resumeContinuousFocus);
+        if (closed) {
+            return;
+        }
+        tapFocus.returnToContinuous();
+        scan = null;
+        try {
+            session.setRepeatingRequest(previewRequest().build(), null, handler);
+        } catch (CameraAccessException | IllegalStateException e) {
+            Log.w(TAG, "continuous focus not restored: " + e.getMessage());
+        }
+    }
+
+    private void takeStillIfScanSettled() {
+        if (scan != null && scan.settled()) {
+            takeWaitingStill();
+        }
+    }
+
+    private void takeWaitingStill() {
+        handler.removeCallbacks(stopWaitingForScan);
+        if (stillWaitsForScan && !closed) {
+            stillWaitsForScan = false;
+            requestStill();
         }
     }
 
@@ -178,7 +252,7 @@ final class LiveCamera {
         try {
             CaptureRequest.Builder still = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
             still.addTarget(jpegReader.getSurface());
-            still.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
+            tapFocus.applyTo(still);
             still.set(CaptureRequest.JPEG_QUALITY, CAPTURE_JPEG_QUALITY);
             session.capture(still.build(), null, handler);
         } catch (CameraAccessException | IllegalStateException e) {
@@ -216,12 +290,13 @@ final class LiveCamera {
             return;
         }
         lastPreviewAtMs = now;
-        Bitmap upright = uprightBitmap(image);
+        int rotation = uprightRotation();
+        Bitmap upright = uprightBitmap(image, rotation);
         image.close();
-        onPreview.accept(upright);
+        onPreview.accept(new PreviewFrame(upright, rotation));
     }
 
-    private Bitmap uprightBitmap(Image image) {
+    private Bitmap uprightBitmap(Image image, int rotation) {
         int width = image.getWidth();
         int height = image.getHeight();
         YuvImage yuv = new YuvImage(nv21(image), ImageFormat.NV21, width, height, null);
@@ -229,7 +304,6 @@ final class LiveCamera {
         yuv.compressToJpeg(new Rect(0, 0, width, height), PREVIEW_JPEG_QUALITY, out);
         byte[] jpeg = out.toByteArray();
         Bitmap decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
-        int rotation = uprightRotation();
         if (rotation == 0) {
             return decoded;
         }
@@ -282,6 +356,7 @@ final class LiveCamera {
             return;
         }
         handler.removeCallbacks(stillTimeout);
+        stillWaitsForScan = false;
         Consumer<String> fail = pendingFailure;
         pendingPhoto = null;
         pendingFailure = null;
@@ -313,6 +388,8 @@ final class LiveCamera {
         }
         closed = true;
         handler.removeCallbacks(refreshOrientation);
+        handler.removeCallbacks(resumeContinuousFocus);
+        handler.removeCallbacks(stopWaitingForScan);
         if (session != null) {
             session.close();
         }

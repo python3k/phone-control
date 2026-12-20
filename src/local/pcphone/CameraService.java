@@ -6,7 +6,6 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
-import android.graphics.Bitmap;
 import android.content.pm.ServiceInfo;
 import android.os.Handler;
 import android.os.IBinder;
@@ -18,7 +17,7 @@ public class CameraService extends Service {
 
     static volatile CameraService current;
     static volatile String lastStartError = "";
-    static volatile Consumer<Bitmap> previewSink;
+    static volatile Consumer<PreviewFrame> previewSink;
 
     private static final String CHANNEL_ID = "pcphone_camera";
     private static final int NOTIFICATION_ID = 2;
@@ -88,6 +87,10 @@ public class CameraService extends Service {
         });
     }
 
+    boolean focusOn(FocusSpot spot) {
+        return ready && live.focusOn(spot);
+    }
+
     private void afterCapture(CapturedPhoto photo, Consumer<CapturedPhoto> onPhoto) {
         mainHandler.post(() -> {
             capturing = false;
@@ -104,8 +107,8 @@ public class CameraService extends Service {
         ready = true;
     }
 
-    private void showPreview(Bitmap frame) {
-        Consumer<Bitmap> sink = previewSink;
+    private void showPreview(PreviewFrame frame) {
+        Consumer<PreviewFrame> sink = previewSink;
         if (sink != null) {
             sink.accept(frame);
         }

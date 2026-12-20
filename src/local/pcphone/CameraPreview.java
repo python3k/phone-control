@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.widget.ImageView;
 
@@ -32,6 +33,7 @@ final class CameraPreview {
     private final WindowManager windowManager;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final float density;
+    private final int touchSlop;
     private final IntSupplier panelLeftEdge;
     private final IntSupplier panelCenterY;
     private final IntSupplier panelTopEdge;
@@ -44,6 +46,11 @@ final class CameraPreview {
     private float startRawY;
     private int startLayoutX;
     private int startLayoutY;
+    private PreviewFrame shownFrame;
+    private FocusSpot pressedSpot;
+    private float pressedX;
+    private float pressedY;
+    private boolean couldBeTap;
 
     CameraPreview(Context context, WindowManager windowManager, IntSupplier panelLeftEdge, IntSupplier panelCenterY, IntSupplier panelTopEdge, IntSupplier panelCenterX) {
         this.context = context;
@@ -53,6 +60,7 @@ final class CameraPreview {
         this.panelTopEdge = panelTopEdge;
         this.panelCenterX = panelCenterX;
         this.density = context.getResources().getDisplayMetrics().density;
+        this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
     }
 
     void showWhileCameraIsOn() {
@@ -104,13 +112,15 @@ final class CameraPreview {
         rememberedY = layout.y;
         windowManager.removeView(view);
         view = null;
+        shownFrame = null;
     }
 
-    private void showFrame(Bitmap frame) {
+    private void showFrame(PreviewFrame frame) {
         mainHandler.post(() -> {
             if (view != null) {
-                matchWindowToFrame(frame);
-                view.setImageBitmap(frame);
+                matchWindowToFrame(frame.picture);
+                view.setImageBitmap(frame.picture);
+                shownFrame = frame;
             }
         });
     }
@@ -123,6 +133,7 @@ final class CameraPreview {
             layout.width = width;
             layout.height = height;
             placeAroundPanel(landscape);
+            FocusRing.removeFrom(view);
             windowManager.updateViewLayout(view, layout);
         }
     }
@@ -132,7 +143,7 @@ final class CameraPreview {
         image.setBackgroundColor(RED);
         image.setImageDrawable(new android.graphics.drawable.ColorDrawable(Color.BLACK));
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int border = (int) (BORDER_DP * density);
+        int border = borderPixels();
         image.setPadding(border, border, border, border);
         layout = new WindowManager.LayoutParams(
             (int) (WIDTH_DP * density),
@@ -149,7 +160,7 @@ final class CameraPreview {
             layout.x = rememberedX;
             layout.y = rememberedY;
         }
-        image.setOnTouchListener((touched, motion) -> onDrag(motion));
+        image.setOnTouchListener((touched, motion) -> onTouch(motion));
         windowManager.addView(image, layout);
         view = image;
     }
@@ -170,7 +181,51 @@ final class CameraPreview {
         layout.y = Math.max(0, Math.min(screen.height() - layout.height, y));
     }
 
-    private boolean onDrag(MotionEvent motion) {
+    private int borderPixels() {
+        return (int) (BORDER_DP * density);
+    }
+
+    private boolean onTouch(MotionEvent motion) {
+        watchForTap(motion);
+        dragBox(motion);
+        return true;
+    }
+
+    private void watchForTap(MotionEvent motion) {
+        int type = motion.getActionMasked();
+        if (type == MotionEvent.ACTION_DOWN) {
+            couldBeTap = true;
+            pressedX = motion.getX();
+            pressedY = motion.getY();
+            pressedSpot = spotAt(pressedX, pressedY);
+            return;
+        }
+        boolean moved = Math.hypot(motion.getRawX() - startRawX, motion.getRawY() - startRawY) > touchSlop;
+        boolean tooLong = motion.getEventTime() - motion.getDownTime() > ViewConfiguration.getLongPressTimeout();
+        if (moved || tooLong || type == MotionEvent.ACTION_POINTER_DOWN || type == MotionEvent.ACTION_CANCEL) {
+            couldBeTap = false;
+        }
+        if (type == MotionEvent.ACTION_UP && couldBeTap) {
+            focusOnPressedSpot();
+        }
+    }
+
+    private FocusSpot spotAt(float x, float y) {
+        if (view == null || shownFrame == null) {
+            return null;
+        }
+        return FocusSpot.underTouch(x, y, view.getWidth(), view.getHeight(), borderPixels(),
+            shownFrame.picture.getWidth(), shownFrame.picture.getHeight(), shownFrame.rotation);
+    }
+
+    private void focusOnPressedSpot() {
+        CameraService service = CameraService.current;
+        if (view != null && pressedSpot != null && service != null && service.focusOn(pressedSpot)) {
+            FocusRing.showOn(view, pressedX, pressedY, density);
+        }
+    }
+
+    private void dragBox(MotionEvent motion) {
         int type = motion.getActionMasked();
         if (type == MotionEvent.ACTION_DOWN) {
             startRawX = motion.getRawX();
@@ -185,6 +240,5 @@ final class CameraPreview {
             layout.y = Math.max(0, Math.min(maximumY, startLayoutY + (int) (motion.getRawY() - startRawY)));
             windowManager.updateViewLayout(view, layout);
         }
-        return true;
     }
 }
