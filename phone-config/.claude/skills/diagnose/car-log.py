@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
 """Car log for the PC Phone stall investigation (diagnose skill, section 7).
 Writes timestamped JSON lines: every non-state pcphone event, plus status fields when they change."""
-import json, subprocess, threading, time, os, datetime
+import json, subprocess, threading, time, os, datetime, re
 DIR = "/mnt/sdcard/Android/data/com.termux/files/workspace/vc-logs"
+KEEP_DAYS = 14
+KEPT_UNTIL_SOLVED = ("2026-12-18", "2026-12-19", "2026-12-20")  # evidence for the open microphone fault
+PICTURE_FIELDS = ("png", "jpeg")
 os.makedirs(DIR, exist_ok=True)
+def expired(names, today):
+    oldest_kept = (today - datetime.timedelta(days=KEEP_DAYS)).isoformat()
+    dated = [(re.match(r"(\d{4}-\d{2}-\d{2})-car.*\.jsonl$", n), n) for n in names]
+    return [n for m, n in dated if m and m[1] < oldest_kept and m[1] not in KEPT_UNTIL_SOLVED]
+for name in expired(os.listdir(DIR), datetime.date.today()):
+    os.remove(os.path.join(DIR, name))
 path = os.path.join(DIR, datetime.date.today().isoformat() + "-car.jsonl")
 lock = threading.Lock()
 def write(kind, data):
+    data = {k: v for k, v in data.items() if k not in PICTURE_FIELDS}
     line = json.dumps({"t": datetime.datetime.now().isoformat(timespec="milliseconds"), "src": kind, **data})
     with lock, open(path, "a") as f:
         f.write(line + "\n")
