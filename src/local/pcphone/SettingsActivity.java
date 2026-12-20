@@ -95,7 +95,7 @@ public class SettingsActivity extends Activity {
         rows.addView(switchRow("Listen only while the AI is attached", stored.getBoolean(VoiceService.CONNECTED_ONLY_KEY, true), "config connected-only ", "on", "off"));
         rows.addView(switchRow("Talk over the AI to interrupt it (barge-in)", stored.getBoolean(VoiceService.BARGE_IN_KEY, false), "config barge-in ", "on", "off"));
         rows.addView(switchRow("Pause listening during calls", stored.getBoolean(VoiceService.CALL_GUARD_KEY, true), "config call-guard ", "on", "off"));
-        rows.addView(switchRow("Echo canceller (phone microphone)", stored.getBoolean(VoiceService.ECHO_CANCELLER_KEY, false), "config echo-canceller ", "on", "off"));
+        rows.addView(switchRow("Echo canceller (phone microphone)", stored.getBoolean(VoiceService.ECHO_CANCELLER_KEY, VoiceService.ECHO_CANCELLER_DEFAULT), "config echo-canceller ", "on", "off"));
         rows.addView(picturesRow());
         rows.addView(licensesRow());
     }

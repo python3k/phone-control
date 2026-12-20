@@ -92,6 +92,7 @@ public class VoiceService extends Service {
     static final String MODEL_KEY = "whisper_model";
     static final String LANGUAGES_KEY = "whisper_languages";
     static final String ECHO_CANCELLER_KEY = "echo_canceller";
+    static final boolean ECHO_CANCELLER_DEFAULT = true;
     static final String ENGINE_SYSTEM = "system";
     static final String ENGINE_WHISPER = "whisper";
     private static final long REJECTED_CONNECTION_DELAY_MS = 1000;
@@ -119,7 +120,7 @@ public class VoiceService extends Service {
     static volatile boolean connectedOnlyNow = true;
     static volatile boolean bargeInNow;
     static volatile boolean running;
-    static volatile boolean echoCancellerWanted = true;
+    static volatile boolean echoCancellerWanted = ECHO_CANCELLER_DEFAULT;
     static volatile boolean whisperEngineNow;
     static volatile boolean captionsNow;
     static volatile boolean translationNow;
@@ -245,7 +246,7 @@ public class VoiceService extends Service {
             String savedLanguages = LanguageAllowList.normalize(settings.getString(LANGUAGES_KEY, LanguageAllowList.AUTO));
             whisperListening.useLanguages(savedLanguages == null ? LanguageAllowList.AUTO : savedLanguages);
             callGuard = settings.getBoolean(CALL_GUARD_KEY, true);
-            echoCancellerWanted = settings.getBoolean(ECHO_CANCELLER_KEY, true);
+            echoCancellerWanted = settings.getBoolean(ECHO_CANCELLER_KEY, ECHO_CANCELLER_DEFAULT);
             audioManager = getSystemService(AudioManager.class);
             carLinkCheck = new CarLinkCheck(this);
             callWatcher = new CallWatcher(this, () -> ownCommunicationMode, whisperListening::audioSessionId, this::callStateChanged);
