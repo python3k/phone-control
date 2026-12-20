@@ -4,7 +4,7 @@ Everything runs on the phone: the app **PC Phone** (listens, speaks, controls th
 
 ## 1. Start the app
 
-1. Open the app **PC Phone** from the app drawer. It has no window: it starts and a notification appears ("PC Phone ... on 127.0.0.1:47321"). Its notification buttons are Mic off / Mic on (Mic off also gives the car speakers back; Mic on, like the microphone button on the panel, opens the microphone again and takes them back) and Exit, which closes the app.
+1. Open the app **PC Phone** from the app drawer. It starts, shows its settings, and a notification appears ("PC Phone ... on 127.0.0.1:47321"). Its notification buttons are Mic off / Mic on (Mic off also gives the car speakers back; Mic on, like the microphone button on the panel, opens the microphone again and takes them back) and Exit, which closes the app.
 2. If the screen control or the floating panel does not work: Settings, Accessibility, Installed apps, PC Phone, make sure it is On.
 
 ## 2. Start Claude Code

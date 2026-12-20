@@ -104,9 +104,7 @@ public class KeyService extends AccessibilityService {
     }
 
     private void openSettings() {
-        Intent open = new Intent(this, SettingsActivity.class);
-        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        startActivity(open);
+        startActivity(SettingsActivity.opening(this));
     }
 
     private void openTermux() {

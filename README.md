@@ -70,7 +70,7 @@ adb shell am start -n local.pcphone/.MainActivity
 ```
 
 Then on the phone, switch PC Phone on under Settings, Accessibility, Installed apps, so it can read and operate
-the screen. The app has no window: it shows a notification and a floating bubble. `phone-config/README.md`
+the screen. Opening the app from its icon shows the settings; the app itself is a notification and a floating bubble. `phone-config/README.md`
 explains the bubble's buttons and how to start the assistant in Termux.
 
 ## Using it with an AI assistant

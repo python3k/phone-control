@@ -26,8 +26,8 @@ pcphone (client/pcphone.js) ---- TCP 127.0.0.1:47321, token ----> VoiceService
 | `VoiceService` | foreground service (`microphone`) | Listens (built-in Whisper or the phone's speech recognition), speaks, picks the audio route (phone or a Bluetooth hands-free device such as a car), and serves the `pcphone` commands on a local socket |
 | `KeyService` | accessibility service | Draws the floating panel (bubble and buttons) and reads and operates the screen (`read`, `tap`, `swipe`, `type`, ...) |
 | `CameraService` | foreground service (`camera`) | The camera view and the pictures for the assistant. A tap in the view focuses on that spot, also for pictures; automatic focus returns after 20 s. Pictures taken with the camera button are kept as files in the app's private storage (`SavedPictures`) until the user deletes them in the settings |
-| `MainActivity` | activity (launcher) | The start screen |
-| `CameraModeActivity` | activity | The camera mode |
+| `MainActivity` | activity (launcher) | Opened by the app icon: starts the app and shows the settings (`SettingsActivity`) |
+| `CameraModeActivity` | activity | The camera switch, opened from the camera notification and when the camera permission is needed |
 
 The floating panel is not a separate app: it is the accessibility service drawing over other apps.
 

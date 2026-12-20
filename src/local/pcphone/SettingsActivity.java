@@ -2,6 +2,7 @@ package local.pcphone;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -27,9 +28,15 @@ public class SettingsActivity extends Activity {
     private static final int HINT = Color.parseColor("#8A8AA8");
     private static final String[] WAIT_CHOICES = {"0.5", "1", "1.5", "2", "3", "5", "8", "15"};
 
+    private static final long SERVICE_START_WAIT_MS = 700;
+
     private LinearLayout rows;
     private String languages = LanguageAllowList.AUTO;
     private boolean updatingChecks;
+
+    static Intent opening(Context context) {
+        return new Intent(context, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -48,6 +55,9 @@ public class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         showRows();
+        if (!VoiceService.running) {
+            rows.postDelayed(this::showRows, SERVICE_START_WAIT_MS);
+        }
     }
 
     private SharedPreferences settings() {
