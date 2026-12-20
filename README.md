@@ -47,7 +47,8 @@ How the app's components fit together, and how speech reaches the assistant: [AR
 
 The repo ships no models. Supply these yourself, in one folder: the Whisper models `ggml-base.bin` and
 `ggml-tiny.bin`, the voice activity model `ggml-silero-v6.2.0.bin`, and the self-test clip `jfk.wav` (all from the
-whisper.cpp project). Check each model's licence when you download it.
+whisper.cpp project). Their licences are in `licenses/` and are shown in the
+app under Settings, Licenses; check them again when you use other models or versions.
 
 ## Build
 

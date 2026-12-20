@@ -84,6 +84,7 @@ public class SettingsActivity extends Activity {
         if (!VoiceService.running) {
             rows.addView(text("PC Phone is stopped. Start it to change settings; this page never starts the microphone by itself.", 15, Color.parseColor("#FF8A80")));
             rows.addView(picturesRow());
+            rows.addView(licensesRow());
             return;
         }
         rows.addView(choiceRow("Listening engine", engine, new String[] {"whisper", "system"}, "config engine "));
@@ -96,6 +97,11 @@ public class SettingsActivity extends Activity {
         rows.addView(switchRow("Pause listening during calls", stored.getBoolean(VoiceService.CALL_GUARD_KEY, true), "config call-guard ", "on", "off"));
         rows.addView(switchRow("Echo canceller (phone microphone)", stored.getBoolean(VoiceService.ECHO_CANCELLER_KEY, false), "config echo-canceller ", "on", "off"));
         rows.addView(picturesRow());
+        rows.addView(licensesRow());
+    }
+
+    private View licensesRow() {
+        return row("Licenses", "Copyright and license texts of the app and the software in it", view -> Licenses.showList(this));
     }
 
     private View choiceRow(String title, String current, String[] choices, String command) {

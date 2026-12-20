@@ -13,7 +13,9 @@ OUT=$HERE/build
 ASSET_SOURCE=${ASSET_SOURCE:?set ASSET_SOURCE to the folder holding the model files}
 
 rm -rf "$OUT"
-mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/assets"
+mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/assets/licenses"
+cp "$HERE"/licenses/*.txt "$OUT/assets/licenses/"
+{ cat "$HERE/NOTICE"; echo; cat "$HERE/LICENSE"; } > "$OUT/assets/licenses/pc-phone.txt"
 cp "$ASSET_SOURCE/ggml-base.bin" "$ASSET_SOURCE/ggml-tiny.bin" "$ASSET_SOURCE/ggml-silero-v6.2.0.bin" "$ASSET_SOURCE/jfk.wav" "$OUT/assets/"
 BUILD_VERSION=unknown
 if git -C "$HERE" rev-parse --short HEAD >/dev/null 2>&1; then
