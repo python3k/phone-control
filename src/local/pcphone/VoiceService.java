@@ -338,14 +338,14 @@ public class VoiceService extends Service {
         int toggleIcon = paused ? android.R.drawable.ic_media_play : android.R.drawable.ic_media_pause;
         Notification.Action toggle = new Notification.Action.Builder(Icon.createWithResource(this, toggleIcon), toggleLabel, serviceIntent(ACTION_TOGGLE_PAUSE)).build();
         Notification.Action muteSwitch = new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_btn_speak_now), muteLabel, serviceIntent(ACTION_TOGGLE_MUTE)).build();
-        Notification.Action stop = new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel), "Stop", serviceIntent(ACTION_STOP)).build();
+        Notification.Action exit = new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel), "Exit", serviceIntent(ACTION_STOP)).build();
         return new Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("PC Phone")
             .setContentText(text)
             .setSmallIcon(StatusIcon.resource(this))
             .addAction(muteSwitch)
             .addAction(toggle)
-            .addAction(stop)
+            .addAction(exit)
             .build();
     }
 

@@ -28,7 +28,7 @@ Everything runs on the phone: the app **PC Phone** (listens, speaks, controls th
 - "cannot reach the PC Phone app": open PC Phone (step 1).
 - "rejected the access token": the token file `/root/.pcphone-token` must match the one in the app. Ask the laptop session to provision it again.
 - The phone says nothing: raise the media volume.
-- Stop everything: the Stop button in the notification, or `pcphone quit`.
+- Stop everything: the Exit button in the notification, or `pcphone quit`.
 
 ## Auto start
 
