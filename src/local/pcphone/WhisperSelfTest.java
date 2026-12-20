@@ -37,6 +37,7 @@ final class WhisperSelfTest {
             reply.accept(errorEvent("whisper-selftest", "a self test is already running"));
             return;
         }
+        AppLog.info("whisper self test started");
         Thread worker = new Thread(this::runAndReport, "whisper-selftest");
         worker.start();
     }
@@ -62,6 +63,7 @@ final class WhisperSelfTest {
             reply.accept(errorEvent("whisper-selftest " + stage, String.valueOf(e.getMessage())));
         } finally {
             running.set(false);
+            AppLog.info("whisper self test ended");
         }
     }
 

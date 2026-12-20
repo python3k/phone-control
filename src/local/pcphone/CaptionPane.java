@@ -56,6 +56,7 @@ final class CaptionPane {
         if (visible == shown) {
             return;
         }
+        AppLog.info("caption pane " + (visible ? "opened" : "closed"));
         if (visible) {
             windowManager.addView(lines, layout());
         } else {

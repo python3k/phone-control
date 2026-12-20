@@ -206,6 +206,7 @@ final class LiveCamera {
         handler.removeCallbacks(resumeContinuousFocus);
         handler.postDelayed(resumeContinuousFocus, TAPPED_FOCUS_HOLD_MS);
         tapFocus.aimAt(spot);
+        AppLog.info("camera focus: state tapped spot");
         scan = new FocusScan(this::takeStillIfScanSettled);
         try {
             CaptureRequest.Builder request = previewRequest();
@@ -226,6 +227,7 @@ final class LiveCamera {
             return;
         }
         tapFocus.returnToContinuous();
+        AppLog.info("camera focus: state continuous");
         scan = null;
         try {
             session.setRepeatingRequest(previewRequest().build(), null, handler);
@@ -387,6 +389,7 @@ final class LiveCamera {
             return;
         }
         closed = true;
+        AppLog.info("camera closed");
         handler.removeCallbacks(refreshOrientation);
         handler.removeCallbacks(resumeContinuousFocus);
         handler.removeCallbacks(stopWaitingForScan);

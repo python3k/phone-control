@@ -4,8 +4,10 @@ import android.content.Context;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
+import android.media.AudioRecordingConfiguration;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
@@ -121,6 +123,7 @@ final class WhisperListening {
     }
 
     synchronized void abandonWorker() {
+        AppLog.info("whisper worker is abandoned, sentences lost=" + transcriptionsInFlight.get());
         if (worker != null) {
             worker.shutdownNow();
             worker = null;
@@ -132,6 +135,7 @@ final class WhisperListening {
     }
 
     void start() {
+        AppLog.info("delegate to microphone recorder: start");
         stopRecorder(false);
         session++;
         int startedSession = session;
@@ -174,6 +178,7 @@ final class WhisperListening {
         flushOnExit = flush;
         recording = false;
         try {
+            AppLog.info("microphone recorder is about to stop");
             thread.join(STOP_JOIN_MS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -190,6 +195,7 @@ final class WhisperListening {
         try {
             File vadModel = BundledAsset.extractOnce(context, VAD_ASSET);
             vad = WhisperVad.load(vadModel.getAbsolutePath());
+            AppLog.info("speech detector loaded");
             audioRecord = openMicrophone(plainMicrophone);
             AudioDeviceInfo preferred = host.preferredCaptureDevice();
             boolean carInput = preferred != null && VoiceService.isHandsFreeType(preferred.getType());
@@ -211,11 +217,14 @@ final class WhisperListening {
             routedInputHandsFree = routed != null && VoiceService.isHandsFreeType(routed.getType());
             routedInput = routed == null ? "none" : routed.getProductName() + " (type " + routed.getType() + ")";
             mainHandler.post(host::whisperCaptureStarted);
+            AppLog.info("microphone recorder started source=" + audioRecord.getAudioSource() + " device_type=" + (routed == null ? "none" : routed.getType()) + " echo_canceller=" + echoCancellerState);
             readFrames(audioRecord, vad, startedSession, mine);
         } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
             String message = String.valueOf(e.getMessage());
             postIfCurrent(startedSession, () -> host.whisperRecorderFailed(message));
+            AppLog.info("microphone recorder failed: " + message);
         } finally {
+            AppLog.info("microphone recorder stopped frames=" + mine.frames + " sentences=" + mine.phrases);
             mainHandler.post(() -> host.whisperCaptureEnded(mine.frames, mine.gatedFrames, mine.phrases, mine.vadMax));
             recordingSession = CallWatcher.NO_SESSION;
             echoCancellerState = "off";
@@ -283,6 +292,7 @@ final class WhisperListening {
         float[] frame = new float[SpeechSegmenter.FRAME_SAMPLES];
         levelSquareSum = 0;
         levelFrames = 0;
+        SoundSecond second = new SoundSecond();
         boolean heardWhileSpeaking = false;
         int framesSinceProbe = 0;
         int probeEveryFrames = SpeechSegmenter.framesFor(PROBE_EVERY_MS);
@@ -302,6 +312,8 @@ final class WhisperListening {
             }
             if (VoiceService.speakingNow && (!VoiceService.bargeInNow || VoiceService.captionsNow)) {
                 mine.gatedFrames++;
+                second.addSkipped(frame);
+                logWhenFull(second, audioRecord);
                 int leadKeptMs = VoiceService.captionsNow ? 0 : SpeechSegmenter.LEAD_KEPT_WHILE_SPEAKING_MS;
                 segmenter.restWhileSpeaking(frame, SpeechSegmenter.framesFor(leadKeptMs));
                 continue;
@@ -309,9 +321,12 @@ final class WhisperListening {
             reportLevel(frame, startedSession);
             float probability = vad.probability(frame);
             mine.vadMax = Math.max(mine.vadMax, probability);
+            second.add(frame, probability);
+            logWhenFull(second, audioRecord);
             SpeechSegmenter.Decision decision = segmenter.onFrame(frame, probability);
             if (decision == SpeechSegmenter.Decision.SPEECH_STARTED) {
                 heardWhileSpeaking = VoiceService.speakingNow;
+                AppLog.info("speech started");
                 postIfCurrent(startedSession, host::whisperSpeechStarted);
             } else if (decision == SpeechSegmenter.Decision.PHRASE_READY) {
                 hand(segmenter, startedSession, mine, heardWhileSpeaking);
@@ -333,6 +348,20 @@ final class WhisperListening {
         if (flushOnExit && segmenter.flush() == SpeechSegmenter.Decision.PHRASE_READY) {
             submit(segmenter.takePhrase(), mine, heardWhileSpeaking);
         }
+    }
+
+    private void logWhenFull(SoundSecond second, AudioRecord audioRecord) {
+        if (second.isFull()) {
+            AppLog.debug(second.takeLine() + " silenced_by_android=" + silencedByAndroid(audioRecord));
+        }
+    }
+
+    private static String silencedByAndroid(AudioRecord audioRecord) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return "unknown";
+        }
+        AudioRecordingConfiguration configuration = audioRecord.getActiveRecordingConfiguration();
+        return configuration == null ? "unknown" : String.valueOf(configuration.isClientSilenced());
     }
 
     private void reportLevel(float[] frame, int startedSession) {
@@ -373,7 +402,9 @@ final class WhisperListening {
     private void submit(SpeechSegmenter.Phrase phrase, CaptureStats mine, boolean heardWhileSpeaking) {
         mine.phrases++;
         double audioSeconds = phrase.audio.length / (double) SpeechSegmenter.SAMPLE_RATE;
+        AppLog.info("sentence cut speech_ms=" + phrase.speechMs() + " audio_s=" + audioSeconds);
         if (!TranscriptGuard.hasEnoughSpeech(phrase.speechMs())) {
+            AppLog.info("sentence dropped: too little speech");
             mainHandler.post(() -> host.whisperPhraseDone("", "", "too_little_speech", audioSeconds, 0, phrase.speechMs(), false));
             return;
         }
@@ -381,14 +412,17 @@ final class WhisperListening {
         mainHandler.post(host::transcriptionDispatched);
         ExecutorService executor = workerExecutor();
         executor.execute(() -> transcribe(phrase.audio, audioSeconds, phrase.speechMs(), heardWhileSpeaking));
+        AppLog.info("delegate to whisper audio_s=" + audioSeconds + " in_flight=" + transcriptionsInFlight.get());
     }
 
     private void probe(float[] audio, int startedSession) {
         probeInFlight = true;
+        AppLog.info("delegate to whisper: barge-in check");
         ExecutorService executor = workerExecutor();
         executor.execute(() -> {
             try {
                 String text = readyEngine().transcribe(audio, LanguageAllowList.forEngine(languages)).text().trim();
+                AppLog.info("back from whisper: barge-in check text_chars=" + text.length());
                 if (TranscriptGuard.rejectionReason(text) == null) {
                     postIfCurrent(startedSession, () -> host.whisperProbe(text));
                 }
@@ -408,8 +442,10 @@ final class WhisperListening {
         }
         if (engine == null) {
             File modelFile = BundledAsset.extractOnce(context, "ggml-" + wanted + ".bin");
+            AppLog.info("whisper model is loading: " + wanted);
             engine = WhisperEngine.load(modelFile.getAbsolutePath());
             loadedModel = wanted;
+            AppLog.info("whisper model loaded: " + wanted);
         }
         return engine;
     }
@@ -422,6 +458,7 @@ final class WhisperListening {
     }
 
     private void transcribe(float[] audio, double audioSeconds, int speechMs, boolean heardWhileSpeaking) {
+        AppLog.info("whisper started on a sentence");
         try {
             readyEngine();
             long start = System.nanoTime();
@@ -433,6 +470,7 @@ final class WhisperListening {
             String language = transcript.language();
             String reason = TranscriptGuard.rejectionReason(text);
             mainHandler.post(() -> {
+                AppLog.info("back from whisper transcribe_s=" + transcribeSeconds + " text_chars=" + text.length() + " rejected=" + reason);
                 transcriptionsInFlight.decrementAndGet();
                 host.transcriptionFinished();
                 host.whisperPhraseDone(text, language, reason, audioSeconds, transcribeSeconds, speechMs, heardWhileSpeaking);
@@ -440,6 +478,7 @@ final class WhisperListening {
         } catch (IOException | RuntimeException | UnsatisfiedLinkError | OutOfMemoryError e) {
             busySinceMs = 0;
             String message = String.valueOf(e.getMessage());
+            AppLog.info("whisper failed: " + message);
             mainHandler.post(() -> {
                 transcriptionsInFlight.decrementAndGet();
                 host.transcriptionFinished();
@@ -452,6 +491,7 @@ final class WhisperListening {
     private void closeEngine() {
         if (engine != null) {
             engine.close();
+            AppLog.info("whisper model unloaded");
             engine = null;
         }
     }

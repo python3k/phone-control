@@ -15,8 +15,15 @@ public class MainActivity extends Activity {
     private static final int MICROPHONE_REQUEST = 1;
 
     @Override
+    protected void onDestroy() {
+        AppLog.info("start screen closed");
+        super.onDestroy();
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        AppLog.info("start screen opened");
         storeTokenFromLaunchIntent();
         enableAccessibilityService();
         boolean microphoneGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;

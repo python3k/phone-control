@@ -55,6 +55,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class VoiceService extends Service {
 
+    private static final String[] LOGGED_STATES = {
+        "muted_by_user", "paused", "listening", "speaking", "speech_paused", "transcribing", "captions_on", "translation_on",
+        "audio_route", "car_route", "car_route_blocked_by", "voice_output", "voice_output_reason", "microphone_silent", "phone_microphone_muted",
+        "claude_connected", "connected_only", "barge_in", "call_guard", "call_active", "engine", "whisper_model", "whisper_languages", "wait_s",
+        "camera_mode", "camera_interval_on", "camera_interval_s"
+    };
     private static final int PORT = 47321;
     private static final String CHANNEL_ID = "pcphone";
     private static final int NOTIFICATION_ID = 1;
@@ -170,6 +176,7 @@ public class VoiceService extends Service {
     private final List<UnreadPhrase> unreadPhrases = new ArrayList<>();
     private final DiagnoseTaps diagnoseTaps = new DiagnoseTaps();
     private final SilentCallStream silentCallStream = new SilentCallStream();
+    private final StateChanges stateChanges = new StateChanges();
     private long nextPhraseId = 1;
     private final Runnable refreshClaudeTask = this::enforceClaudeConnection;
     private final Runnable watchdogTask = this::watchWhisper;
@@ -201,11 +208,13 @@ public class VoiceService extends Service {
     private final AudioDeviceCallback audioDeviceCallback = new AudioDeviceCallback() {
         @Override
         public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+            AppLog.info("audio devices added types=" + typesOf(addedDevices));
             refreshAudioRoute();
         }
 
         @Override
         public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+            AppLog.info("audio devices removed types=" + typesOf(removedDevices));
             refreshAudioRoute();
         }
     };
@@ -213,7 +222,9 @@ public class VoiceService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
+        AppLog.info("voice service received action=" + (action == null ? "start" : action));
         if (ACTION_STOP.equals(action)) {
+            AppLog.info("voice service is about to stop: Exit button");
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -286,6 +297,7 @@ public class VoiceService extends Service {
 
     @Override
     public void onDestroy() {
+        AppLog.info("voice service is stopping");
         running = false;
         captionsNow = false;
         translationNow = false;
@@ -314,6 +326,7 @@ public class VoiceService extends Service {
             textToSpeech.shutdown();
         }
         writer.shutdownNow();
+        AppLog.info("voice service stopped, the process ends in " + PROCESS_KILL_DELAY_MS + " ms");
         publishPanelVisibility(false);
         super.onDestroy();
         KeyService.disableCurrent();
@@ -373,7 +386,10 @@ public class VoiceService extends Service {
     }
 
     private void createTextToSpeech() {
-        textToSpeech = new TextToSpeech(this, status -> textToSpeechReady = status == TextToSpeech.SUCCESS);
+        textToSpeech = new TextToSpeech(this, status -> {
+            textToSpeechReady = status == TextToSpeech.SUCCESS;
+            AppLog.info("text to speech started ready=" + textToSpeechReady);
+        });
         textToSpeech.setOnUtteranceProgressListener(new SpeechEndListener());
         phoneSpeakerVoice = new PhoneSpeakerVoice(this, mainHandler, new PhoneVoiceEvents());
     }
@@ -452,6 +468,7 @@ public class VoiceService extends Service {
         listening = true;
         sessionOverlappedSpeech = speaking;
         recognizer.startListening(intent);
+        AppLog.info("delegate to system recognizer: listen");
         broadcast(event("state"));
     }
 
@@ -690,6 +707,7 @@ public class VoiceService extends Service {
 
     private void acceptClients() {
         try (ServerSocket server = new ServerSocket(PORT, 8, InetAddress.getByName("127.0.0.1"))) {
+            AppLog.info("command server started port=" + PORT);
             while (!server.isClosed()) {
                 Socket socket = server.accept();
                 Thread clientThread = new Thread(() -> serveClient(socket), "pcphone-client");
@@ -707,16 +725,21 @@ public class VoiceService extends Service {
              PrintWriter out = new PrintWriter(new OutputStreamWriter(open.getOutputStream(), StandardCharsets.UTF_8), true)) {
             String firstLine = reader.readLine();
             if (!new AccessToken(this).accepts(firstLine)) {
+                AppLog.info("client rejected: wrong token");
                 out.println("{\"event\":\"auth\",\"ok\":false}");
                 Thread.sleep(REJECTED_CONNECTION_DELAY_MS);
                 return;
             }
             out.println("{\"event\":\"auth\",\"ok\":true}");
             clients.add(out);
+            AppLog.debug("client connected, clients=" + clients.size());
             mainHandler.post(() -> broadcast(event("state")));
             String line = reader.readLine();
             while (line != null) {
                 String command = line;
+                if (!AppLogCommand.handles(command.trim())) {
+                    AppLog.info("received command: " + LoggableCommand.describe(command));
+                }
                 if (command.trim().equals("subscribe") && subscribed.compareAndSet(false, true)) {
                     mainHandler.post(() -> changeSubscribers(1));
                 }
@@ -725,6 +748,8 @@ public class VoiceService extends Service {
                 } else if (command.trim().equals("photo") || command.trim().startsWith("photo ")) {
                     String argument = command.trim().substring("photo".length());
                     mainHandler.post(() -> new PhotoCommand(json -> sendTo(out, json)).run(argument));
+                } else if (AppLogCommand.handles(command.trim())) {
+                    new AppLogCommand(json -> sendTo(out, json)).run(command.trim());
                 } else if (SavedPicturesCommand.handles(command.trim())) {
                     new SavedPicturesCommand(this, json -> sendTo(out, json)).run(command.trim());
                 } else if (command.trim().startsWith("ack ")) {
@@ -735,6 +760,7 @@ public class VoiceService extends Service {
                 line = reader.readLine();
             }
             clients.remove(out);
+            AppLog.debug("client disconnected, clients=" + clients.size());
         } catch (IOException e) {
             clients.removeIf(client -> client.checkError());
         } catch (InterruptedException e) {
@@ -898,6 +924,7 @@ public class VoiceService extends Service {
     }
 
     private void runScreenCommand(String line) {
+        AppLog.info("delegate to accessibility service: " + LoggableCommand.describe(line));
         KeyService accessibility = KeyService.current;
         if (accessibility == null) {
             JSONObject json = new JSONObject();
@@ -912,7 +939,29 @@ public class VoiceService extends Service {
         new ScreenCommands(accessibility, this::broadcastRaw).run(line);
     }
 
+    private void logStateChanges(JSONObject state) {
+        for (String name : LOGGED_STATES) {
+            logIfChanged(name, state.opt(name));
+        }
+    }
+
+    private void logIfChanged(String name, Object value) {
+        String change = stateChanges.change(name, value);
+        if (change != null) {
+            AppLog.info(change);
+        }
+    }
+
+    private static String typesOf(AudioDeviceInfo[] devices) {
+        StringBuilder types = new StringBuilder();
+        for (AudioDeviceInfo device : devices) {
+            types.append(types.length() == 0 ? "" : ",").append(device.getType());
+        }
+        return types.toString();
+    }
+
     private void sendTo(PrintWriter client, JSONObject json) {
+        AppLog.event("sent to one client", json);
         String line = json.toString();
         writeToClients(() -> client.println(line));
     }
@@ -926,6 +975,7 @@ public class VoiceService extends Service {
     }
 
     private void broadcastRaw(JSONObject json) {
+        AppLog.event("sent to " + clients.size() + " clients", json);
         String line = json.toString();
         writeToClients(() -> {
             for (PrintWriter client : clients) {
@@ -996,6 +1046,7 @@ public class VoiceService extends Service {
         } else if (trimmed.equals("resume")) {
             setPaused(false);
         } else if (trimmed.equals("quit")) {
+            AppLog.info("voice service is about to stop: quit command");
             stopSelf();
         }
         broadcast(event("state"));
@@ -1416,6 +1467,7 @@ public class VoiceService extends Service {
             return;
         }
         unreadPhrases.removeIf(phrase -> phrase.id <= lastId);
+        AppLog.info("phrases received by the AI up to id=" + lastId);
     }
 
     private void sendUnreadPhrasesTo(PrintWriter client) {
@@ -1448,6 +1500,7 @@ public class VoiceService extends Service {
             queuedSpeech = text;
             mainHandler.removeCallbacks(speakQueuedNowTask);
             mainHandler.postDelayed(speakQueuedNowTask, QUEUED_SPEECH_LIMIT_MS);
+            AppLog.info("speech waits until the user has finished");
             return;
         }
         startSpeaking(text);
@@ -1473,6 +1526,7 @@ public class VoiceService extends Service {
     }
 
     private void startSpeaking(String text) {
+        AppLog.info("speech is about to start chars=" + text.length());
         speaking = true;
         speechPaused = false;
         echoPartials = 0;
@@ -1516,6 +1570,7 @@ public class VoiceService extends Service {
     }
 
     private void speakWithTextToSpeech(int offset) {
+        AppLog.info("delegate to text to speech, output=" + voiceOutput);
         Bundle params = new Bundle();
         textToSpeech.speak(speechText.substring(offset), TextToSpeech.QUEUE_FLUSH, params, currentUtteranceId);
     }
@@ -1595,6 +1650,10 @@ public class VoiceService extends Service {
 
     private void publishPanelState() {
         boolean connected = claudeConnected();
+        logIfChanged("claude_connected", connected);
+        logIfChanged("speaking", speaking);
+        logIfChanged("transcribing", transcriptionLight.busy());
+        logIfChanged("user_speaking", userSpeaking);
         boolean unchanged = speaking == speakingNow && speechPaused == speechPausedNow
             && userMuted == mutedNow && connected == claudeConnectedNow && connectedOnly == connectedOnlyNow
             && engineIsWhisper() == whisperEngineNow && paneOn() == captionsNow && translationOn == translationNow
@@ -1669,6 +1728,8 @@ public class VoiceService extends Service {
         builder.put("transcriptions_dispatched_in_flight", transcriptionLight.inFlight());
         publishPanelState();
         String line = builder.toString();
+        logStateChanges(builder.json);
+        AppLog.event("sent to " + clients.size() + " clients", builder.json);
         writeToClients(() -> {
             for (PrintWriter client : clients) {
                 client.println(line);
@@ -1716,6 +1777,7 @@ public class VoiceService extends Service {
 
         @Override
         public void onResults(Bundle results) {
+            AppLog.info("back from system recognizer: results");
             systemRecognizerFinished();
             listening = false;
             userSpeaking = false;
@@ -1746,6 +1808,7 @@ public class VoiceService extends Service {
 
         @Override
         public void onError(int error) {
+            AppLog.info("back from system recognizer: error " + error);
             systemRecognizerFinished();
             listening = false;
             userSpeaking = false;
@@ -1842,6 +1905,7 @@ public class VoiceService extends Service {
                 return;
             }
             mainHandler.post(() -> endWhenCurrent(utteranceId, "spoke"));
+            AppLog.info("back from text to speech: spoken");
         }
 
         @Override
@@ -1851,6 +1915,7 @@ public class VoiceService extends Service {
                 return;
             }
             mainHandler.post(() -> endWhenCurrent(utteranceId, "spoke_failed"));
+            AppLog.info("back from text to speech: failed");
         }
     }
 

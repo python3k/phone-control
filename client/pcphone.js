@@ -6,6 +6,7 @@ const HOST = '127.0.0.1';
 const RECONNECT_DELAY_MS = 2000;
 const CAMERA_DIR = '/tmp/pcphone-camera';
 const CAMERA_KEEP_DEFAULT = 30;
+const LOG_FOLLOW_EVERY_MS = 1000;
 
 const [command, ...rest] = process.argv.slice(2);
 
@@ -33,6 +34,7 @@ const usage = [
   'pcphone pictures                              list the pictures taken with the camera button; they stay in the app, also when the eye or the app is closed, until the user deletes them in the app settings',
   'pcphone picture ID [small|medium|large|full] [FILE]   save one of those pictures as a file (medium, /tmp/pcphone-camera/frame-ID.jpg)',
   'pcphone camera-watch [--size small|medium|large|full] [--dir DIR] [--keep N] [--timeout SECONDS]   camera mode: print one JSON line per new camera picture (every few seconds, and when the user taps the snapshot button) and save it as a file, keeping the N newest (30); the files stay when the watch ends and are deleted when the PC Phone app shuts down or the user deletes the pictures in the app settings (after a shutdown, camera button pictures can be fetched again with picture ID); start it as a background monitor',
+  'pcphone log [LINES] [--follow] [--save FILE]   the app log: states, starts and stops, what is received, sent and handed over, and once a second the microphone level; the last LINES (100), live with --follow, or everything kept (about 10 MB) with --save; never what the user said or typed',
   'pcphone current | apps | open NAME            front app, launchable apps, open an app by name or package',
   'pcphone whisper-selftest                      transcribe the bundled sample with the built-in Whisper engine and show the speed'
 ].join('\n');
@@ -170,6 +172,8 @@ if (command === 'translate-watch') {
   whisperSelftestCommand();
 } else if (command === 'camera-watch') {
   cameraWatchCommand();
+} else if (command === 'log') {
+  logCommand();
 } else if (command === 'pictures') {
   picturesCommand();
 } else if (command === 'picture') {
@@ -312,6 +316,56 @@ function cameraWatchCommand() {
       }
     }, () => setTimeout(attach, RECONNECT_DELAY_MS), appGone);
     socket.write('subscribe\npictures\n');
+  };
+  attach();
+  exitAfter(optionValue('--timeout'));
+}
+
+function logCommand() {
+  if (rest.includes('--follow')) {
+    followLog();
+    return;
+  }
+  const file = optionValue('--save');
+  const count = /^\d+$/.test(rest[0] || '') ? Number(rest[0]) : 100;
+  const socket = connect((event) => {
+    if (event.event !== 'app_log') {
+      return;
+    }
+    if (event.error) {
+      console.error(event.error);
+      process.exitCode = 1;
+    } else if (file) {
+      require('fs').writeFileSync(file, event.text);
+      console.log(JSON.stringify({ ok: true, file, bytes: Buffer.byteLength(event.text) }));
+    } else {
+      console.log(event.text.trimEnd().split('\n').slice(-Math.max(1, count)).join('\n'));
+    }
+    socket.destroy();
+  }, () => process.exit());
+  socket.write('log\n');
+  exitWithoutAnswerAfter(30000);
+}
+
+function followLog() {
+  let newest = null;
+  const attach = () => {
+    let nextRequest;
+    const socket = connect((event) => {
+      if (event.event !== 'app_log') {
+        return;
+      }
+      const lines = newest === null ? event.lines.slice(-20) : event.lines;
+      newest = event.newest;
+      for (const line of lines) {
+        console.log(line);
+      }
+      nextRequest = setTimeout(() => socket.write('log after ' + newest + '\n'), LOG_FOLLOW_EVERY_MS);
+    }, () => {
+      clearTimeout(nextRequest);
+      setTimeout(attach, RECONNECT_DELAY_MS);
+    }, () => {});
+    socket.write('log after ' + (newest || 0) + '\n');
   };
   attach();
   exitAfter(optionValue('--timeout'));

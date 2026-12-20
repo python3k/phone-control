@@ -39,8 +39,15 @@ public class SettingsActivity extends Activity {
     }
 
     @Override
+    protected void onDestroy() {
+        AppLog.info("settings screen closed");
+        super.onDestroy();
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        AppLog.info("settings screen opened");
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BACKGROUND);
         rows = new LinearLayout(this);

@@ -76,6 +76,7 @@ final class SavedPictures {
             long clearedAtMs = System.currentTimeMillis();
             settings(context).edit().putLong(CLEARED_AT_KEY, clearedAtMs).commit();
             Usage left = usage(context);
+            AppLog.info("all camera pictures deleted, files left=" + left.files);
             MAIN.post(() -> {
                 CameraFrames frames = CameraFrames.current;
                 if (frames != null) {

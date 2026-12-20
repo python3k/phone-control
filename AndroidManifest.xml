@@ -26,7 +26,8 @@
         </intent>
     </queries>
 
-    <application android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
+    <application
+        android:name=".PcPhoneApplication" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:label="PC Phone"
         android:allowBackup="false">
 

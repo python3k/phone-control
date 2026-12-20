@@ -92,6 +92,7 @@ final class PhoneSpeakerVoice {
             return;
         }
         int index = parsed[1];
+        AppLog.info("back from text to speech: sentence " + index + " ok=" + ok);
         if (!ok) {
             fail(index, REASON_SYNTHESIS_FAILED);
             return;
@@ -136,6 +137,7 @@ final class PhoneSpeakerVoice {
         int[] range = sentences.get(index);
         String sentence = text.substring(range[0], range[1]);
         int result = textToSpeech.synthesizeToFile(sentence, new Bundle(), fileFor(index), FILE_PREFIX + generation + "-" + index);
+        AppLog.info("delegate to text to speech: sentence " + index + " accepted=" + (result == TextToSpeech.SUCCESS));
         return result == TextToSpeech.SUCCESS;
     }
 
@@ -165,6 +167,7 @@ final class PhoneSpeakerVoice {
             player.prepare();
             player.start();
             synthesize(index + 1);
+            AppLog.info("phone speaker started sentence " + index);
         } catch (IOException | RuntimeException e) {
             fail(index, REASON_PLAYER_FAILED);
         }
@@ -175,6 +178,7 @@ final class PhoneSpeakerVoice {
             return;
         }
         reportRoute();
+        AppLog.info("phone speaker finished sentence " + index);
         releasePlayer();
         fileFor(index).delete();
         playing = index + 1;
@@ -206,6 +210,7 @@ final class PhoneSpeakerVoice {
     }
 
     private void fail(int index, String reason) {
+        AppLog.info("phone speaker failed sentence " + index + ": " + reason);
         String failed = utteranceId;
         int resumeOffset = index < sentences.size() ? sentences.get(index)[0] : text.length();
         stop();

@@ -57,6 +57,7 @@ public class KeyService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         current = this;
+        AppLog.info("accessibility service started");
         WindowManager windowManager = getSystemService(WindowManager.class);
         cameraEye = new CameraEye(this, windowManager);
         captionPane = new CaptionPane(this, windowManager);
@@ -87,6 +88,7 @@ public class KeyService extends AccessibilityService {
 
     @Override
     public boolean onUnbind(Intent intent) {
+        AppLog.info("accessibility service is stopping");
         current = null;
         unregisterReceiver(modeReceiver);
         cameraEye.hideStrip();
@@ -208,6 +210,7 @@ public class KeyService extends AccessibilityService {
     }
 
     private void sendToVoiceService(String action) {
+        AppLog.info("panel button, delegate to voice service action=" + action);
         Intent intent = new Intent(this, VoiceService.class).setAction(action);
         startService(intent);
     }

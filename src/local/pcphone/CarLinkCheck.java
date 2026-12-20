@@ -24,10 +24,12 @@ final class CarLinkCheck {
             @Override
             public void onServiceConnected(int profile, BluetoothProfile proxy) {
                 headset = (BluetoothHeadset) proxy;
+                AppLog.info("bluetooth headset service connected");
             }
 
             @Override
             public void onServiceDisconnected(int profile) {
+                AppLog.info("bluetooth headset service disconnected");
                 headset = null;
             }
         };

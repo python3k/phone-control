@@ -535,6 +535,7 @@ final class ControlPanel {
 
     private void toggleExpanded() {
         expanded = !expanded;
+        AppLog.info("floating panel " + (expanded ? "opened" : "closed"));
         if (openAnimation != null) {
             openAnimation.cancel();
         }

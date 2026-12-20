@@ -25,8 +25,15 @@ public class CameraModeActivity extends Activity {
     private boolean updatingSwitch;
 
     @Override
+    protected void onDestroy() {
+        AppLog.info("camera screen closed");
+        super.onDestroy();
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        AppLog.info("camera screen opened");
         setContentView(buildScreen());
         applyRequestedState(getIntent());
     }

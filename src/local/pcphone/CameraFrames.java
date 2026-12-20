@@ -119,12 +119,14 @@ final class CameraFrames {
         boolean wanted = cameraOn && intervalOn && intervalSeconds > 0;
         if (wanted && !looping) {
             looping = true;
+            AppLog.info("camera interval pictures started every_s=" + intervalSeconds);
             failuresInARow = 0;
             loopStartedAtMs = SystemClock.elapsedRealtime();
             handler.postDelayed(tick, FIRST_FRAME_DELAY_MS);
         } else if (!wanted && looping) {
             looping = false;
             handler.removeCallbacks(tick);
+            AppLog.info("camera interval pictures stopped");
         }
     }
 
@@ -135,6 +137,7 @@ final class CameraFrames {
             return;
         }
         if (SystemClock.elapsedRealtime() - loopStartedAtMs > AUTO_OFF_MS) {
+            AppLog.info("camera is about to switch off: time limit");
             looping = false;
             context.stopService(new Intent(context, CameraService.class));
             return;
@@ -187,7 +190,9 @@ final class CameraFrames {
     private void keepSnapshot(CapturedPhoto photo) {
         frameCount++;
         int id = frameCount;
+        AppLog.info("delegate to storage: save picture id=" + id);
         SavedPictures.save(context, id, photo, failure -> {
+            AppLog.info("back from storage: picture id=" + id + " saved=" + (failure == null));
             if (failure != null) {
                 lastFailure = "picture not saved: " + failure;
                 reportError.accept(lastFailure);

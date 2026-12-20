@@ -31,6 +31,7 @@ public class CameraService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_TURN_OFF.equals(intent.getAction())) {
+            AppLog.info("camera service is about to stop: turned off");
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -40,6 +41,7 @@ public class CameraService extends Service {
             startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
         } catch (SecurityException | IllegalStateException refused) {
             lastStartError = refused.getClass().getSimpleName() + ": " + refused.getMessage();
+            AppLog.info("camera service refused: " + lastStartError);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -49,6 +51,7 @@ public class CameraService extends Service {
         }
         lastStartError = "";
         current = this;
+        AppLog.info("camera service started, camera is opening");
         live = new LiveCamera(this, this::showPreview, this::cameraLost);
         live.open(this::cameraIsReady, this::cameraFailedToOpen);
         announceChange();
@@ -57,6 +60,7 @@ public class CameraService extends Service {
 
     @Override
     public void onDestroy() {
+        AppLog.info("camera service is stopping");
         current = null;
         ready = false;
         if (live != null) {
@@ -83,6 +87,7 @@ public class CameraService extends Service {
                 return;
             }
             capturing = true;
+            AppLog.info("delegate to camera: take a photo");
             live.takePhoto(photo -> afterCapture(photo, onPhoto), reason -> afterFailure(reason, onFailure));
         });
     }
@@ -95,6 +100,7 @@ public class CameraService extends Service {
         mainHandler.post(() -> {
             capturing = false;
             HeldPhoto.keep(photo);
+            AppLog.info("back from camera: photo taken");
             onPhoto.accept(photo);
         });
     }
@@ -104,6 +110,7 @@ public class CameraService extends Service {
     }
 
     private void cameraIsReady() {
+        AppLog.info("camera is ready");
         ready = true;
     }
 
@@ -116,15 +123,18 @@ public class CameraService extends Service {
 
     private void cameraFailedToOpen(String reason) {
         lastStartError = "camera did not open: " + reason;
+        AppLog.info(lastStartError);
         mainHandler.post(this::stopSelf);
     }
 
     private void cameraLost(String reason) {
         lastStartError = "camera lost: " + reason;
+        AppLog.info(lastStartError);
         mainHandler.post(this::stopSelf);
     }
 
     private void afterFailure(String reason, Consumer<String> onFailure) {
+        AppLog.info("back from camera: photo failed: " + reason);
         mainHandler.post(() -> {
             capturing = false;
             onFailure.accept(reason);
