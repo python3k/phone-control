@@ -57,6 +57,7 @@ final class SessionDirectory {
     private final long leaseMs;
     private final Map<String, Session> sessions = new LinkedHashMap<>();
     private String selectedId;
+    private String greyReported;
 
     SessionDirectory(long leaseMs) {
         this.leaseMs = leaseMs;
@@ -74,6 +75,9 @@ final class SessionDirectory {
         }
         session.openConnections++;
         session.lastSeenMs = now;
+        if (id.equals(greyReported)) {
+            greyReported = null;
+        }
     }
 
     void connectionClosed(String id, long now) {
@@ -116,22 +120,33 @@ final class SessionDirectory {
             return false;
         }
         selectedId = session.id;
+        greyReported = null;
         return true;
     }
 
-    // The selected session going grey loses its waiting turns (the caller drops them); the selection then moves to
-    // the newest green session, or to none when every session is grey.
+    // The selection never moves by itself, so conversations cannot mix: the selected session going grey is reported
+    // once (the caller drops its waiting turns and ends listening) and stays selected until the user picks another.
+    // Only when nothing is selected yet does the newest green session become the selection.
     String refreshSelection(long now) {
-        String dropped = null;
-        if (selectedId != null && !green(selectedId, now)) {
-            dropped = selectedId;
-            selectedId = null;
-        }
         if (selectedId == null) {
             Session newest = newestGreen(now);
             selectedId = newest == null ? null : newest.id;
+            greyReported = null;
+            return null;
         }
-        return dropped;
+        if (green(selectedId, now)) {
+            greyReported = null;
+            return null;
+        }
+        if (selectedId.equals(greyReported)) {
+            return null;
+        }
+        greyReported = selectedId;
+        return selectedId;
+    }
+
+    boolean selectedReachable(long now) {
+        return selectedId == null || green(selectedId, now);
     }
 
     boolean maySpeak(String id) {

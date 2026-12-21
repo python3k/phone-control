@@ -169,7 +169,7 @@ public class VoiceService extends Service {
     private final Map<PrintWriter, String> clientSessions = new ConcurrentHashMap<>();
     private final ExecutorService sessionStore = Executors.newSingleThreadExecutor();
     private final Runnable saveSessionsTask = this::saveSessions;
-    private final Runnable refreshSessionsTask = this::refreshSessions;
+    private final Runnable refreshSessionsTask = this::enforceClaudeConnection;
     private final Runnable refreshClaudeTask = this::enforceClaudeConnection;
     private final Runnable watchdogTask = this::watchWhisper;
     private int stalls;
@@ -728,6 +728,7 @@ public class VoiceService extends Service {
     private void changeSubscribers(int change) {
         subscriberCount += change;
         markClaudeSeen();
+        refreshAudioRoute();
         requestListening();
     }
 
@@ -740,7 +741,7 @@ public class VoiceService extends Service {
 
     private boolean claudeAttached() {
         boolean recentlySeen = SystemClock.elapsedRealtime() - lastSubscriberAtMs < CLAUDE_LEASE_MS;
-        return subscriberCount > 0 || recentlySeen;
+        return (subscriberCount > 0 || recentlySeen) && sessions.selectedReachable(System.currentTimeMillis());
     }
 
     private boolean claudeConnected() {
@@ -751,12 +752,14 @@ public class VoiceService extends Service {
         sessions.connectionOpened(id, name, explicitName, System.currentTimeMillis());
         AppLog.info("session connected id=" + id);
         refreshSessions();
+        refreshAudioRoute();
+        requestListening();
     }
 
     private void sessionConnectionClosed(String id) {
         sessions.connectionClosed(id, System.currentTimeMillis());
         AppLog.info("session connection closed id=" + id);
-        refreshSessions();
+        enforceClaudeConnection();
     }
 
     private void sessionSeen(String id) {
@@ -772,7 +775,7 @@ public class VoiceService extends Service {
         String dropped = sessions.refreshSelection(System.currentTimeMillis());
         if (dropped != null) {
             unreadPhrases.removeIf(phrase -> dropped.equals(phrase.sessionId));
-            AppLog.info("selected session went grey, its waiting turns dropped id=" + dropped);
+            AppLog.info("selected session went grey: its waiting turns dropped, listening ends until it returns or another is selected id=" + dropped);
         }
         publishSessions();
     }
@@ -861,6 +864,7 @@ public class VoiceService extends Service {
 
     private void enforceClaudeConnection() {
         refreshSessions();
+        refreshAudioRoute();
         publishPanelState();
         if (claudeAttached() || paneOn()) {
             return;
@@ -1036,6 +1040,8 @@ public class VoiceService extends Service {
         } else if (trimmed.startsWith("select ")) {
             boolean found = sessions.select(trimmed.substring("select ".length()).trim());
             publishSessions();
+            enforceClaudeConnection();
+            requestListening();
             broadcast(event(found ? "session_selected" : "error").put("where", "select").put("selected_session", selectedSessionName()));
         } else if (trimmed.equals("clear-chats")) {
             sessions.clearHistory(System.currentTimeMillis());
@@ -1072,7 +1078,8 @@ public class VoiceService extends Service {
         if (callActive()) {
             return;
         }
-        boolean wanted = (audioRouteAuto || echoExperiment) && !paused && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+        boolean voiceCallOn = claudeAttached() || paneOn();
+        boolean wanted = (audioRouteAuto || echoExperiment) && !paused && voiceCallOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
         boolean carAllowed = EngineRouteRule.mayUseCar(audioRouteAuto);
         AudioDeviceInfo handsFree = wanted && carAllowed ? findCommunicationDevice(true) : null;
         AudioDeviceInfo target = handsFree != null ? handsFree : (wanted && echoExperiment ? findCommunicationDevice(false) : null);

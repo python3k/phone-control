@@ -27,15 +27,24 @@ public final class SessionDirectoryCheck {
         expect("closed and past the lease turns grey", false, directory.green("aaaa1111", 3000 + LEASE));
         expect("refresh within the lease drops nothing", null, directory.refreshSelection(3000 + LEASE - 1));
         expect("refresh after the lease names the dropped session", "aaaa1111", directory.refreshSelection(3000 + LEASE));
-        expect("the selection moves to the newest green session", "bbbb2222", directory.selected());
+        expect("the selection does not move to another session", "aaaa1111", directory.selected());
+        expect("a grey selection is not reachable, so listening ends", false, directory.selectedReachable(3000 + LEASE));
+        expect("the grey selection is reported only once", null, directory.refreshSelection(3000 + LEASE + 5000));
+        expect("the other session still may not speak", false, directory.maySpeak("bbbb2222"));
+        directory.connectionOpened("aaaa1111", "workspace aaaa", false, 3000 + LEASE + 6000);
+        expect("the selected session coming back is reachable again", true, directory.selectedReachable(3000 + LEASE + 6000));
+        directory.connectionClosed("aaaa1111", 3000 + LEASE + 7000);
+        expect("going grey again is reported again", "aaaa1111", directory.refreshSelection(3000 + 2 * LEASE + 7000));
 
         directory.connectionClosed("bbbb2222", 4000);
-        long allGrey = 4000 + LEASE;
+        long allGrey = 4000 + 3 * LEASE;
         expect("no session green", false, directory.anyGreen(allGrey));
-        expect("the last selected one is dropped too", "bbbb2222", directory.refreshSelection(allGrey));
-        expect("nothing selected while all are grey", null, directory.selected());
-        expect("with nothing selected anyone may speak", true, directory.maySpeak("bbbb2222"));
+        expect("the user picks another session", true, directory.select("bbbb2222"));
+        expect("a newly picked grey session is reported once", "bbbb2222", directory.refreshSelection(allGrey));
 
+        SessionDirectory none = new SessionDirectory(LEASE);
+        expect("with nothing selected anyone may speak", true, none.maySpeak("bbbb2222"));
+        expect("with nothing selected listening is allowed", true, none.selectedReachable(0));
         expect("select by name", true, directory.select("workspace aaaa"));
         expect("selected by name", "aaaa1111", directory.selected());
         expect("select by id prefix", true, directory.select("bbbb"));
