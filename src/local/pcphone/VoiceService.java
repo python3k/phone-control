@@ -780,6 +780,22 @@ public class VoiceService extends Service {
         publishSessions();
     }
 
+    // One call at a time, owned by the selected conversation: switching ends the previous one completely (its
+    // unfinished and waiting turns, the microphone and the car call) before the new conversation's call starts.
+    private void closeCallOf(String sessionId) {
+        AppLog.info("conversation switched: the call of the previous one is closed id=" + sessionId);
+        mainHandler.removeCallbacks(sendPendingPhraseTask);
+        pendingPhrase.setLength(0);
+        unreadPhrases.removeIf(phrase -> sessionId.equals(phrase.sessionId));
+        if (speaking || queuedSpeech != null) {
+            stopSpeaking();
+        }
+        if (listening) {
+            stopListeningNow();
+        }
+        giveBackAudioRoute();
+    }
+
     private void sayFrom(PrintWriter out, String sessionId, String text) {
         long now = System.currentTimeMillis();
         refreshSessions();
@@ -1038,9 +1054,14 @@ public class VoiceService extends Service {
             mainHandler.post(this::markClaudeSeen);
             speak(trimmed.substring(4));
         } else if (trimmed.startsWith("select ")) {
+            String previous = sessions.selected();
             boolean found = sessions.select(trimmed.substring("select ".length()).trim());
+            if (found && previous != null && !previous.equals(sessions.selected())) {
+                closeCallOf(previous);
+            }
             publishSessions();
             enforceClaudeConnection();
+            refreshAudioRoute();
             requestListening();
             broadcast(event(found ? "session_selected" : "error").put("where", "select").put("selected_session", selectedSessionName()));
         } else if (trimmed.equals("clear-chats")) {
