@@ -7,7 +7,15 @@ description: Look through this phone's back camera (pictures every few seconds w
 
 All commands go through `pcphone`. They need the PC Phone app running and the camera view switched on. The user switches it on with the eye button on the floating panel (or the Camera mode switch in the app); you cannot switch it on yourself. The first time Android asks the user for the camera permission.
 
-The eye only shows the camera view. While the eye and the infinity button are both on, the app takes a picture every few seconds and tells you through `pcphone camera-watch` (see the `pc` skill, section The camera). The camera button takes one picture on demand, and works only while the eye is on. These are the user's own choices: the eye being on is the permission to look through the back camera. `pcphone photo` (a new picture by you) needs the eye on; `pcphone photo medium|large|full|more|discard` works on the last picture. When the user asks for a wider view or a closer look, switch the lens with `pcphone camera lens ultrawide|tele|wide` (only on their request, only while the camera is on), then take the picture.
+The eye only shows the camera view. While the eye and the infinity button are both on, the app takes a picture every few seconds and tells you through `pcphone camera-watch` (see the `pc` skill, section The camera). The camera button takes one picture on demand, and works only while the eye is on. These are the user's own choices: the eye being on is the permission to look through the back camera. `pcphone photo` (a new picture by you) needs the eye on; `pcphone photo medium|large|full|more|discard` works on the last picture.
+
+## Lenses
+
+The camera pane's red lens button cycles three back lenses: Wide (the main camera), Ultra-wide and Tele (the main camera at 3x zoom). The front camera is never used.
+- The app owns the camera: it opens Wide at every camera start and does not remember the last lens; only the user switches the camera on.
+- Switch the lens only when the user asks for it, for example "wider", "zoom in", "ultra-wide" or "tele": `pcphone camera lens wide|ultrawide|tele`. It works only while the camera is on, through the same switch as the button, so both camera panes follow. With the camera off it refuses: tell the user to switch the camera on.
+- `pcphone camera lens` prints the lens in use; `camera_lens` in `pcphone status` shows it too (empty while the camera is off).
+- After a switch, take a new picture before you answer about what the new lens shows.
 
 If a command answers `camera mode is off` (the eye is off), say so to the user by voice and stop. Do not try the stock camera app or any other route.
 
