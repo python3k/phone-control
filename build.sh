@@ -34,7 +34,8 @@ printf '%s\n' "$BUILD_VERSION" > "$OUT/assets/build_version.txt"
 
 "$JAVAC" --release 8 -Xlint:-options -d "$OUT/classes" -cp "$ANDROID_JAR" "$HERE"/src/local/pcphone/*.java
 
-"$BUILD_TOOLS/d8.bat" --min-api 26 --lib "$ANDROID_JAR" --output "$OUT/dex" "$OUT"/classes/local/pcphone/*.class
+cygpath -m "$OUT"/classes/local/pcphone/*.class > "$OUT/d8-classes.txt"
+"$BUILD_TOOLS/d8.bat" --min-api 26 --lib "$ANDROID_JAR" --output "$OUT/dex" "@$OUT/d8-classes.txt"
 
 cp "$OUT/base.apk" "$OUT/unsigned.apk"
 (cd "$OUT/dex" && "$BUILD_TOOLS/aapt.exe" add "$OUT/unsigned.apk" classes.dex)
