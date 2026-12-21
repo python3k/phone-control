@@ -29,7 +29,7 @@ public class MainActivity extends Activity {
         boolean microphoneGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         if (microphoneGranted) {
             startVoiceService();
-            showSettingsWhenOpenedFromTheIcon();
+            showConversationsWhenOpenedFromTheIcon();
             finish();
             return;
         }
@@ -41,7 +41,7 @@ public class MainActivity extends Activity {
         boolean microphoneGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         if (microphoneGranted) {
             startVoiceService();
-            showSettingsWhenOpenedFromTheIcon();
+            showConversationsWhenOpenedFromTheIcon();
         }
         finish();
     }
@@ -73,9 +73,9 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showSettingsWhenOpenedFromTheIcon() {
+    private void showConversationsWhenOpenedFromTheIcon() {
         if (getIntent().hasCategory(Intent.CATEGORY_LAUNCHER)) {
-            startActivity(SettingsActivity.opening(this));
+            startActivity(new Intent(this, ConversationActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         }
     }
 

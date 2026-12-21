@@ -1,0 +1,331 @@
+package local.pcphone;
+
+import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.text.format.DateUtils;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.util.List;
+
+public class ConversationActivity extends Activity {
+
+    private static final int BACKGROUND = Color.parseColor("#14141F");
+    private static final int MENU_BACKGROUND = Color.parseColor("#1E1E2C");
+    private static final int TEXT = Color.WHITE;
+    private static final int HINT = Color.parseColor("#8A8AA8");
+    private static final int GREEN = Color.parseColor("#43D17A");
+    private static final int GREY = Color.parseColor("#6B6B80");
+    private static final int USER_BUBBLE = Color.parseColor("#2E4A7A");
+    private static final int CLAUDE_BUBBLE = Color.parseColor("#2A2A3A");
+    private static final int EDGE_DP = 16;
+    private static final int MENU_MAX_DP = 320;
+    private static final long SLIDE_MS = 180;
+
+    private FrameLayout root;
+    private LinearLayout menu;
+    private LinearLayout menuSessions;
+    private View scrim;
+    private TextView title;
+    private View titleDot;
+    private LinearLayout messages;
+    private ScrollView messagesScroll;
+    private int menuWidth;
+    private boolean menuOpen;
+    private boolean dragging;
+    private float dragStartX;
+
+    private final BroadcastReceiver changes = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            refresh();
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        AppLog.info("conversation page opened");
+        menuWidth = Math.min(dp(MENU_MAX_DP), (int) (getResources().getDisplayMetrics().widthPixels * 0.8f));
+        root = new FrameLayout(this);
+        root.setBackgroundColor(BACKGROUND);
+        root.addView(page());
+        scrim = new View(this);
+        scrim.setBackgroundColor(Color.BLACK);
+        scrim.setAlpha(0f);
+        scrim.setVisibility(View.GONE);
+        scrim.setOnClickListener(view -> slideMenu(false));
+        root.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(menu(), new FrameLayout.LayoutParams(menuWidth, ViewGroup.LayoutParams.MATCH_PARENT));
+        menu.setTranslationX(-menuWidth);
+        setContentView(root);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        IntentFilter filter = new IntentFilter(VoiceService.ACTION_SESSIONS_CHANGED);
+        filter.addAction(VoiceService.ACTION_MODE_CHANGED);
+        registerReceiver(changes, filter, Context.RECEIVER_NOT_EXPORTED);
+        refresh();
+    }
+
+    @Override
+    protected void onPause() {
+        unregisterReceiver(changes);
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        AppLog.info("conversation page closed");
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (menuOpen) {
+            slideMenu(false);
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    // The menu follows the finger from the left edge, like Termux's drawer; anywhere else touches go to the page.
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                dragging = !menuOpen && event.getX() < dp(EDGE_DP);
+                dragStartX = event.getX();
+                if (dragging) {
+                    scrim.setVisibility(View.VISIBLE);
+                    return true;
+                }
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (dragging) {
+                    float shown = Math.max(0f, Math.min(menuWidth, event.getX() - dragStartX));
+                    menu.setTranslationX(shown - menuWidth);
+                    scrim.setAlpha(0.5f * shown / menuWidth);
+                    return true;
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (dragging) {
+                    dragging = false;
+                    slideMenu(event.getX() - dragStartX > menuWidth / 3f);
+                    return true;
+                }
+                break;
+            default:
+                break;
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    private View page() {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(16), dp(28), dp(16), dp(12));
+        TextView menuButton = text("\u2630", 24, TEXT);
+        menuButton.setPadding(dp(12), dp(8), dp(16), dp(8));
+        menuButton.setContentDescription("Menu");
+        menuButton.setOnClickListener(view -> slideMenu(!menuOpen));
+        bar.addView(menuButton);
+        titleDot = dot(GREY);
+        bar.addView(titleDot, new LinearLayout.LayoutParams(dp(10), dp(10)));
+        title = text("", 18, TEXT);
+        title.setPadding(dp(10), 0, 0, 0);
+        bar.addView(title);
+        page.addView(bar);
+        messages = new LinearLayout(this);
+        messages.setOrientation(LinearLayout.VERTICAL);
+        messages.setPadding(dp(12), dp(8), dp(12), dp(16));
+        messagesScroll = new ScrollView(this);
+        messagesScroll.addView(messages);
+        page.addView(messagesScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        return page;
+    }
+
+    private View menu() {
+        menu = new LinearLayout(this);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        menu.setBackgroundColor(MENU_BACKGROUND);
+        menu.setPadding(0, dp(36), 0, dp(16));
+        menu.setClickable(true);
+        TextView heading = text("Conversations", 14, HINT);
+        heading.setPadding(dp(20), dp(8), dp(20), dp(8));
+        menu.addView(heading);
+        menuSessions = new LinearLayout(this);
+        menuSessions.setOrientation(LinearLayout.VERTICAL);
+        ScrollView sessionsScroll = new ScrollView(this);
+        sessionsScroll.addView(menuSessions);
+        menu.addView(sessionsScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        View separator = new View(this);
+        separator.setBackgroundColor(Color.parseColor("#33334A"));
+        LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        line.setMargins(0, dp(8), 0, dp(8));
+        menu.addView(separator, line);
+        menu.addView(menuItem("\u2699  Settings", view -> {
+            slideMenu(false);
+            startActivity(SettingsActivity.opening(this));
+        }));
+        menu.addView(menuItem("\u23FB  Exit", view -> exitApp()));
+        return menu;
+    }
+
+    private void refresh() {
+        List<SessionDirectory.Session> sessions = VoiceService.sessionsNow;
+        menuSessions.removeAllViews();
+        SessionDirectory.Session selected = null;
+        for (SessionDirectory.Session session : sessions) {
+            menuSessions.addView(sessionRow(session));
+            if (session.selected) {
+                selected = session;
+            }
+        }
+        if (sessions.isEmpty()) {
+            TextView none = text(VoiceService.running ? "No Claude session has connected yet." : "PC Phone is stopped.", 14, HINT);
+            none.setPadding(dp(20), dp(8), dp(20), dp(8));
+            menuSessions.addView(none);
+        }
+        showConversation(selected);
+    }
+
+    private void showConversation(SessionDirectory.Session session) {
+        title.setText(session == null ? "No conversation selected" : session.name);
+        setDotColor(titleDot, session != null && session.green ? GREEN : GREY);
+        messages.removeAllViews();
+        if (session == null) {
+            messages.addView(text("Open the menu from the left edge and pick a conversation.", 14, HINT));
+            return;
+        }
+        for (SessionDirectory.Message message : session.messages) {
+            messages.addView(bubble(message));
+        }
+        messagesScroll.post(() -> messagesScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private View bubble(SessionDirectory.Message message) {
+        boolean fromUser = SessionDirectory.FROM_USER.equals(message.from);
+        LinearLayout holder = new LinearLayout(this);
+        holder.setOrientation(LinearLayout.VERTICAL);
+        holder.setGravity(fromUser ? Gravity.END : Gravity.START);
+        holder.setPadding(0, dp(4), 0, dp(4));
+        String prefix = fromUser && !message.typed ? "\uD83C\uDF99 " : "";
+        TextView body = text(prefix + message.text, 16, TEXT);
+        body.setPadding(dp(14), dp(10), dp(14), dp(10));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(fromUser ? USER_BUBBLE : CLAUDE_BUBBLE);
+        shape.setCornerRadius(dp(16));
+        body.setBackground(shape);
+        body.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.8f));
+        holder.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        String note = DateUtils.formatDateTime(this, message.atMs, DateUtils.FORMAT_SHOW_TIME);
+        if (fromUser && !message.delivered) {
+            note += "  not delivered yet";
+        }
+        if (!fromUser && !message.spoken) {
+            note += "  not spoken";
+        }
+        TextView meta = text(note, 11, HINT);
+        holder.addView(meta);
+        return holder;
+    }
+
+    private View sessionRow(SessionDirectory.Session session) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(20), dp(12), dp(16), dp(12));
+        if (session.selected) {
+            row.setBackgroundColor(Color.parseColor("#2A2A40"));
+        }
+        View led = dot(session.green ? GREEN : GREY);
+        row.addView(led, new LinearLayout.LayoutParams(dp(10), dp(10)));
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        labels.setPadding(dp(14), 0, 0, 0);
+        labels.addView(text(session.name, 16, TEXT));
+        CharSequence when = DateUtils.getRelativeTimeSpanString(session.lastSeenMs, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS);
+        labels.addView(text(session.green ? "connected" : "offline, " + when, 12, HINT));
+        row.addView(labels);
+        row.setOnClickListener(view -> {
+            send("select " + session.id);
+            slideMenu(false);
+        });
+        return row;
+    }
+
+    private TextView menuItem(String label, View.OnClickListener onClick) {
+        TextView item = text(label, 16, TEXT);
+        item.setPadding(dp(20), dp(14), dp(20), dp(14));
+        item.setOnClickListener(onClick);
+        return item;
+    }
+
+    private void slideMenu(boolean open) {
+        menuOpen = open;
+        scrim.setVisibility(View.VISIBLE);
+        menu.animate().translationX(open ? 0 : -menuWidth).setDuration(SLIDE_MS).start();
+        scrim.animate().alpha(open ? 0.5f : 0f).setDuration(SLIDE_MS).withEndAction(() -> {
+            if (!menuOpen) {
+                scrim.setVisibility(View.GONE);
+            }
+        }).start();
+    }
+
+    private void exitApp() {
+        AppLog.info("conversation page: Exit");
+        startService(new Intent(this, VoiceService.class).setAction(VoiceService.ACTION_STOP));
+        finishAndRemoveTask();
+    }
+
+    private void send(String line) {
+        Intent config = new Intent(this, VoiceService.class)
+            .setAction(VoiceService.ACTION_CONFIG)
+            .putExtra(VoiceService.EXTRA_CONFIG_LINE, line);
+        startForegroundService(config);
+    }
+
+    private View dot(int color) {
+        View dot = new View(this);
+        setDotColor(dot, color);
+        return dot;
+    }
+
+    private void setDotColor(View dot, int color) {
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(color);
+        dot.setBackground(circle);
+    }
+
+    private TextView text(String value, int sizeSp, int color) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(sizeSp);
+        view.setTextColor(color);
+        return view;
+    }
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density);
+    }
+}

@@ -1,0 +1,299 @@
+package local.pcphone;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+final class SessionDirectory {
+
+    static final String UNNAMED = "unnamed";
+    static final int MAX_CONVERSATIONS = 30;
+    static final int MAX_MESSAGES = 200;
+    static final String FROM_USER = "user";
+    static final String FROM_CLAUDE = "claude";
+
+    static final class Message {
+        final long atMs;
+        final String from;
+        final String text;
+        final boolean typed;
+        final long phraseId;
+        boolean delivered;
+        boolean spoken;
+
+        Message(long atMs, String from, String text, boolean typed, long phraseId, boolean delivered, boolean spoken) {
+            this.atMs = atMs;
+            this.from = from;
+            this.text = text;
+            this.typed = typed;
+            this.phraseId = phraseId;
+            this.delivered = delivered;
+            this.spoken = spoken;
+        }
+
+        Message copy() {
+            return new Message(atMs, from, text, typed, phraseId, delivered, spoken);
+        }
+    }
+
+    static final class Session {
+        final String id;
+        String name;
+        long lastSeenMs;
+        int openConnections;
+        boolean green;
+        boolean selected;
+        final List<Message> messages = new ArrayList<>();
+
+        Session(String id, String name, long lastSeenMs) {
+            this.id = id;
+            this.name = name;
+            this.lastSeenMs = lastSeenMs;
+        }
+    }
+
+    private final long leaseMs;
+    private final Map<String, Session> sessions = new LinkedHashMap<>();
+    private String selectedId;
+
+    SessionDirectory(long leaseMs) {
+        this.leaseMs = leaseMs;
+    }
+
+    static String defaultName(String folder, String id) {
+        String shortId = id.length() > 4 ? id.substring(0, 4) : id;
+        return (folder == null || folder.isEmpty() ? "session" : folder) + " " + shortId;
+    }
+
+    void connectionOpened(String id, String name, boolean explicitName, long now) {
+        Session session = sessionFor(id, name, now);
+        if (explicitName) {
+            session.name = name;
+        }
+        session.openConnections++;
+        session.lastSeenMs = now;
+    }
+
+    void connectionClosed(String id, long now) {
+        Session session = sessions.get(id);
+        if (session == null) {
+            return;
+        }
+        session.openConnections = Math.max(0, session.openConnections - 1);
+        session.lastSeenMs = now;
+    }
+
+    void seen(String id, long now) {
+        Session session = sessions.get(id);
+        if (session != null) {
+            session.lastSeenMs = now;
+        }
+    }
+
+    boolean green(String id, long now) {
+        Session session = sessions.get(id);
+        return session != null && (session.openConnections > 0 || now - session.lastSeenMs < leaseMs);
+    }
+
+    boolean anyGreen(long now) {
+        for (Session session : sessions.values()) {
+            if (green(session.id, now)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    String selected() {
+        return selectedId;
+    }
+
+    boolean select(String idOrName) {
+        Session session = find(idOrName);
+        if (session == null) {
+            return false;
+        }
+        selectedId = session.id;
+        return true;
+    }
+
+    // The selected session going grey loses its waiting turns (the caller drops them); the selection then moves to
+    // the newest green session, or to none when every session is grey.
+    String refreshSelection(long now) {
+        String dropped = null;
+        if (selectedId != null && !green(selectedId, now)) {
+            dropped = selectedId;
+            selectedId = null;
+        }
+        if (selectedId == null) {
+            Session newest = newestGreen(now);
+            selectedId = newest == null ? null : newest.id;
+        }
+        return dropped;
+    }
+
+    boolean maySpeak(String id) {
+        return selectedId == null || selectedId.equals(id);
+    }
+
+    void addMessage(String id, String from, String text, boolean typed, long phraseId, boolean spoken, long now) {
+        Session session = sessionFor(id, UNNAMED.equals(id) ? UNNAMED : defaultName(null, id), now);
+        boolean delivered = !FROM_USER.equals(from);
+        session.messages.add(new Message(now, from, text, typed, phraseId, delivered, spoken));
+        while (session.messages.size() > MAX_MESSAGES) {
+            session.messages.remove(0);
+        }
+    }
+
+    void markDelivered(String id, long upToPhraseId) {
+        Session session = sessions.get(id);
+        if (session == null) {
+            return;
+        }
+        for (Message message : session.messages) {
+            if (FROM_USER.equals(message.from) && message.phraseId >= 0 && message.phraseId <= upToPhraseId) {
+                message.delivered = true;
+            }
+        }
+    }
+
+    void clearHistory(long now) {
+        sessions.values().removeIf(session -> !green(session.id, now));
+        for (Session session : sessions.values()) {
+            session.messages.clear();
+        }
+        if (selectedId != null && !sessions.containsKey(selectedId)) {
+            selectedId = null;
+        }
+    }
+
+    List<Session> newestFirst(long now) {
+        List<Session> copies = new ArrayList<>();
+        for (Session session : sessions.values()) {
+            Session copy = new Session(session.id, session.name, session.lastSeenMs);
+            copy.openConnections = session.openConnections;
+            copy.green = green(session.id, now);
+            copy.selected = session.id.equals(selectedId);
+            for (Message message : session.messages) {
+                copy.messages.add(message.copy());
+            }
+            copies.add(copy);
+        }
+        Collections.sort(copies, (a, b) -> Long.compare(b.lastSeenMs, a.lastSeenMs));
+        return copies;
+    }
+
+    String encode() {
+        StringBuilder text = new StringBuilder();
+        if (selectedId != null) {
+            text.append("SEL\t").append(escape(selectedId)).append('\n');
+        }
+        for (Session session : sessions.values()) {
+            text.append("S\t").append(escape(session.id)).append('\t').append(escape(session.name)).append('\t')
+                .append(session.lastSeenMs).append('\n');
+            for (Message message : session.messages) {
+                text.append("M\t").append(message.atMs).append('\t').append(escape(message.from)).append('\t')
+                    .append(message.typed ? 1 : 0).append('\t').append(message.delivered ? 1 : 0).append('\t')
+                    .append(message.spoken ? 1 : 0).append('\t').append(message.phraseId).append('\t')
+                    .append(escape(message.text)).append('\n');
+            }
+        }
+        return text.toString();
+    }
+
+    static SessionDirectory decode(String text, long leaseMs) {
+        SessionDirectory directory = new SessionDirectory(leaseMs);
+        Session current = null;
+        for (String line : text.split("\n")) {
+            String[] fields = line.split("\t", -1);
+            try {
+                if (fields[0].equals("SEL") && fields.length == 2) {
+                    directory.selectedId = unescape(fields[1]);
+                } else if (fields[0].equals("S") && fields.length == 4) {
+                    current = new Session(unescape(fields[1]), unescape(fields[2]), Long.parseLong(fields[3]));
+                    directory.sessions.put(current.id, current);
+                } else if (fields[0].equals("M") && fields.length == 8 && current != null) {
+                    current.messages.add(new Message(Long.parseLong(fields[1]), unescape(fields[2]), unescape(fields[7]),
+                        fields[3].equals("1"), Long.parseLong(fields[6]), fields[4].equals("1"), fields[5].equals("1")));
+                }
+            } catch (NumberFormatException e) {
+                continue;
+            }
+        }
+        if (directory.selectedId != null && !directory.sessions.containsKey(directory.selectedId)) {
+            directory.selectedId = null;
+        }
+        return directory;
+    }
+
+    private Session sessionFor(String id, String name, long now) {
+        Session session = sessions.get(id);
+        if (session == null) {
+            session = new Session(id, name, now);
+            sessions.put(id, session);
+            dropOldestOverTheCap(now);
+        }
+        return session;
+    }
+
+    private void dropOldestOverTheCap(long now) {
+        while (sessions.size() > MAX_CONVERSATIONS) {
+            Session oldest = null;
+            for (Session session : sessions.values()) {
+                if (green(session.id, now) || session.id.equals(selectedId)) {
+                    continue;
+                }
+                if (oldest == null || session.lastSeenMs < oldest.lastSeenMs) {
+                    oldest = session;
+                }
+            }
+            if (oldest == null) {
+                return;
+            }
+            sessions.remove(oldest.id);
+        }
+    }
+
+    private Session newestGreen(long now) {
+        Session newest = null;
+        for (Session session : sessions.values()) {
+            if (green(session.id, now) && (newest == null || session.lastSeenMs > newest.lastSeenMs)) {
+                newest = session;
+            }
+        }
+        return newest;
+    }
+
+    private Session find(String idOrName) {
+        Session byId = sessions.get(idOrName);
+        if (byId != null) {
+            return byId;
+        }
+        for (Session session : sessions.values()) {
+            if (session.name.equals(idOrName) || session.id.startsWith(idOrName)) {
+                return session;
+            }
+        }
+        return null;
+    }
+
+    private static String escape(String value) {
+        return value.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n");
+    }
+
+    private static String unescape(String value) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\\' && i + 1 < value.length()) {
+                char next = value.charAt(++i);
+                out.append(next == 't' ? '\t' : next == 'n' ? '\n' : next);
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+}

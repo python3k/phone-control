@@ -53,6 +53,13 @@
             android:label="PC Phone camera" />
 
         <activity
+            android:name=".ConversationActivity"
+            android:exported="false"
+            android:label="PC Phone"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:label="PC Phone settings"

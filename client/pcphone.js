@@ -14,10 +14,13 @@ const PHOTO_CHOICES = ['more', 'small', 'medium', 'large', 'full', 'discard'];
 const SCREEN_COMMANDS = ['tap', 'swipe', 'back', 'home', 'recents', 'notifications', 'click', 'type', 'read', 'shot', 'current', 'apps', 'open'];
 
 const usage = [
-  'pcphone listen [--once] [--timeout SECONDS]   print each phrase as a line of text',
+  'pcphone listen [--once] [--timeout SECONDS] [--name NAME]   print each phrase as a line of text',
   'pcphone events [--timeout SECONDS]            print every event as JSON',
   'pcphone say TEXT...                           speak TEXT on the phone, wait until done',
   'pcphone stop-speaking                         stop the spoken answer',
+  'pcphone sessions                             list the Claude sessions (green = connected, * = selected; voice goes only to the selected one)',
+  'pcphone select ID|NAME                        select the session that receives your voice and may speak',
+  'pcphone clear-chats                           delete the stored conversations of sessions that are not connected',
   'pcphone config [wait SECONDS | audio auto|phone | barge-in on|off | call-guard on|off | echo on|off | model base|tiny (base by default) | languages auto|en,nl,...]   show the settings, choose the Whisper model, set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone); the microphone always listens only while an AI is attached; echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
   'pcphone audio                                 show which audio devices are connected and whether the car route is in use',
   'pcphone pause | resume | status | quit',
@@ -57,6 +60,13 @@ function connect(onEvent, onClose, onError) {
   let buffer = '';
   socket.setEncoding('utf8');
   socket.write('auth ' + readToken() + '\n');
+  const sessionId = process.env.CLAUDE_CODE_SESSION_ID;
+  if (sessionId) {
+    const given = optionValue('--name') || process.env.PCPHONE_SESSION_NAME;
+    const folder = require('path').basename(process.cwd());
+    const name = (given || (folder + ' ' + sessionId.slice(0, 4))).replace(/[\r\n]/g, ' ');
+    socket.write('hello ' + sessionId + ' ' + (given ? '1' : '0') + ' ' + name + '\n');
+  }
   socket.on('data', (chunk) => {
     buffer += chunk;
     let newline = buffer.indexOf('\n');
@@ -118,8 +128,26 @@ if (command === 'listen' || command === 'events') {
       console.log(event.event);
       process.exit(0);
     }
+    if (event.event === 'not_spoken') {
+      console.log('not spoken (not the selected session)');
+      process.exit(0);
+    }
   }, () => process.exit(0));
   socket.write('say ' + text + '\n');
+} else if (command === 'sessions') {
+  const socket = connect((event) => {
+    if (event.event === 'sessions') {
+      for (const session of event.sessions) {
+        console.log((session.green ? 'green' : 'grey ') + (session.selected ? ' *' : '  ') + ' ' + session.id.slice(0, 8) + '  ' + session.name + '  (' + session.messages + ' messages)');
+      }
+      process.exit(0);
+    }
+  }, () => process.exit(0));
+  socket.write('sessions\n');
+} else if (command === 'select') {
+  oneShot('select ' + rest.join(' '));
+} else if (command === 'clear-chats') {
+  oneShot('clear-chats');
 } else if (command === 'stop-speaking') {
   oneShot('stop');
 } else if (command === 'quit') {

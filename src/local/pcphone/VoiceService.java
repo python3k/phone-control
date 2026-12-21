@@ -30,6 +30,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
@@ -38,14 +40,19 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class VoiceService extends Service {
 
@@ -110,6 +117,10 @@ public class VoiceService extends Service {
     static volatile boolean diagnoseFixArmedNow;
     static volatile boolean transcribingNow;
     static final String ACTION_MODE_CHANGED = "local.pcphone.MODE_CHANGED";
+    static final String ACTION_SESSIONS_CHANGED = "local.pcphone.SESSIONS_CHANGED";
+    static volatile List<SessionDirectory.Session> sessionsNow = Collections.emptyList();
+    private static final String SESSIONS_FILE = "conversations.txt";
+    private static final long SESSIONS_SAVE_DELAY_MS = 1000;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean cameraReceiverRegistered;
@@ -154,6 +165,11 @@ public class VoiceService extends Service {
     private final SilentCallStream silentCallStream = new SilentCallStream();
     private final StateChanges stateChanges = new StateChanges();
     private long nextPhraseId = 1;
+    private SessionDirectory sessions = new SessionDirectory(CLAUDE_LEASE_MS);
+    private final Map<PrintWriter, String> clientSessions = new ConcurrentHashMap<>();
+    private final ExecutorService sessionStore = Executors.newSingleThreadExecutor();
+    private final Runnable saveSessionsTask = this::saveSessions;
+    private final Runnable refreshSessionsTask = this::refreshSessions;
     private final Runnable refreshClaudeTask = this::enforceClaudeConnection;
     private final Runnable watchdogTask = this::watchWhisper;
     private int stalls;
@@ -209,6 +225,7 @@ public class VoiceService extends Service {
             waitMs = settings.getLong(WAIT_KEY, DEFAULT_WAIT_MS);
             cameraFrames.setIntervalSeconds(settings.getInt(CAMERA_INTERVAL_KEY, CameraFrames.DEFAULT_INTERVAL_S));
             cameraFrames.continueNumbering();
+            loadSessions();
             registerReceiver(cameraModeReceiver, new IntentFilter(ACTION_MODE_CHANGED), Context.RECEIVER_NOT_EXPORTED);
             cameraReceiverRegistered = true;
             audioRouteAuto = settings.getBoolean(AUDIO_ROUTE_AUTO_KEY, true);
@@ -285,6 +302,9 @@ public class VoiceService extends Service {
             textToSpeech.shutdown();
         }
         writer.shutdownNow();
+        mainHandler.removeCallbacks(saveSessionsTask);
+        saveSessions();
+        sessionStore.shutdown();
         AppLog.info("voice service stopped, the process ends in " + PROCESS_KILL_DELAY_MS + " ms");
         publishPanelVisibility(false);
         super.onDestroy();
@@ -617,6 +637,8 @@ public class VoiceService extends Service {
 
     private void serveClient(Socket socket) {
         AtomicBoolean subscribed = new AtomicBoolean();
+        AtomicReference<String> sessionId = new AtomicReference<>(SessionDirectory.UNNAMED);
+        AtomicBoolean sessionOpened = new AtomicBoolean();
         try (Socket open = socket;
              BufferedReader reader = new BufferedReader(new InputStreamReader(open.getInputStream(), StandardCharsets.UTF_8));
              PrintWriter out = new PrintWriter(new OutputStreamWriter(open.getOutputStream(), StandardCharsets.UTF_8), true)) {
@@ -629,6 +651,7 @@ public class VoiceService extends Service {
             }
             out.println("{\"event\":\"auth\",\"ok\":true}");
             clients.add(out);
+            clientSessions.put(out, SessionDirectory.UNNAMED);
             AppLog.debug("client connected, clients=" + clients.size());
             mainHandler.post(() -> broadcast(event("state")));
             String line = reader.readLine();
@@ -637,10 +660,33 @@ public class VoiceService extends Service {
                 if (!AppLogCommand.handles(command.trim())) {
                     AppLog.info("received command: " + LoggableCommand.describe(command));
                 }
+                if (command.trim().startsWith("hello ") && sessionOpened.compareAndSet(false, true)) {
+                    String[] parts = command.trim().split(" ", 4);
+                    String id = parts.length > 1 ? parts[1] : SessionDirectory.UNNAMED;
+                    boolean explicit = parts.length > 2 && parts[2].equals("1");
+                    String name = parts.length > 3 ? parts[3] : SessionDirectory.defaultName(null, id);
+                    sessionId.set(id);
+                    clientSessions.put(out, id);
+                    mainHandler.post(() -> sessionConnectionOpened(id, name, explicit));
+                    line = reader.readLine();
+                    continue;
+                }
                 if (command.trim().equals("subscribe") && subscribed.compareAndSet(false, true)) {
+                    if (sessionOpened.compareAndSet(false, true)) {
+                        mainHandler.post(() -> sessionConnectionOpened(SessionDirectory.UNNAMED, SessionDirectory.UNNAMED, false));
+                    }
                     mainHandler.post(() -> changeSubscribers(1));
                 }
-                if (command.trim().equals("take")) {
+                String sid = sessionId.get();
+                if (sessionOpened.get()) {
+                    mainHandler.post(() -> sessionSeen(sid));
+                }
+                if (command.trim().startsWith("say ")) {
+                    String text = command.trim().substring(4);
+                    mainHandler.post(() -> sayFrom(out, sid, text));
+                } else if (command.trim().equals("sessions")) {
+                    mainHandler.post(() -> sendTo(out, sessionsJson()));
+                } else if (command.trim().equals("take")) {
                     mainHandler.post(() -> sendUnreadPhrasesTo(out));
                 } else if (command.trim().equals("photo") || command.trim().startsWith("photo ")) {
                     String argument = command.trim().substring("photo".length());
@@ -652,21 +698,27 @@ public class VoiceService extends Service {
                 } else if (SavedPicturesCommand.handles(command.trim())) {
                     new SavedPicturesCommand(this, json -> sendTo(out, json)).run(command.trim());
                 } else if (command.trim().startsWith("ack ")) {
-                    mainHandler.post(() -> acknowledgePhrasesUpTo(command.trim().substring("ack ".length())));
+                    mainHandler.post(() -> acknowledgePhrasesUpTo(sid, command.trim().substring("ack ".length())));
                 } else {
                     mainHandler.post(() -> handleCommand(command));
                 }
                 line = reader.readLine();
             }
             clients.remove(out);
+            clientSessions.remove(out);
             AppLog.debug("client disconnected, clients=" + clients.size());
         } catch (IOException e) {
             clients.removeIf(client -> client.checkError());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
+            clientSessions.keySet().removeIf(client -> !clients.contains(client));
             if (subscribed.get()) {
                 mainHandler.post(() -> changeSubscribers(-1));
+            }
+            if (sessionOpened.get()) {
+                String closedId = sessionId.get();
+                mainHandler.post(() -> sessionConnectionClosed(closedId));
             }
         }
     }
@@ -693,7 +745,117 @@ public class VoiceService extends Service {
         return !paused && claudeAttached();
     }
 
+    private void sessionConnectionOpened(String id, String name, boolean explicitName) {
+        sessions.connectionOpened(id, name, explicitName, System.currentTimeMillis());
+        AppLog.info("session connected id=" + id);
+        refreshSessions();
+    }
+
+    private void sessionConnectionClosed(String id) {
+        sessions.connectionClosed(id, System.currentTimeMillis());
+        AppLog.info("session connection closed id=" + id);
+        refreshSessions();
+    }
+
+    private void sessionSeen(String id) {
+        sessions.seen(id, System.currentTimeMillis());
+        mainHandler.removeCallbacks(refreshSessionsTask);
+        mainHandler.postDelayed(refreshSessionsTask, CLAUDE_LEASE_MS + 100);
+    }
+
+    private void refreshSessions() {
+        String dropped = sessions.refreshSelection(System.currentTimeMillis());
+        if (dropped != null) {
+            unreadPhrases.removeIf(phrase -> dropped.equals(phrase.sessionId));
+            AppLog.info("selected session went grey, its waiting turns dropped id=" + dropped);
+        }
+        publishSessions();
+    }
+
+    private void sayFrom(PrintWriter out, String sessionId, String text) {
+        long now = System.currentTimeMillis();
+        refreshSessions();
+        if (!sessions.maySpeak(sessionId)) {
+            sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, false, now);
+            publishSessions();
+            sendTo(out, event("not_spoken").put("reason", "not_selected").json);
+            return;
+        }
+        sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, true, now);
+        publishSessions();
+        markClaudeSeen();
+        speak(text);
+    }
+
+    private String selectedSessionName() {
+        String id = sessions.selected();
+        if (id == null) {
+            return "";
+        }
+        for (SessionDirectory.Session session : sessionsNow) {
+            if (session.id.equals(id)) {
+                return session.name;
+            }
+        }
+        return id;
+    }
+
+    private JSONObject sessionsJson() {
+        JSONObjectBuilder builder = event("sessions");
+        org.json.JSONArray list = new org.json.JSONArray();
+        for (SessionDirectory.Session session : sessions.newestFirst(System.currentTimeMillis())) {
+            JSONObject item = new JSONObject();
+            try {
+                item.put("id", session.id).put("name", session.name).put("green", session.green)
+                    .put("selected", session.selected).put("messages", session.messages.size());
+            } catch (org.json.JSONException e) {
+                continue;
+            }
+            list.put(item);
+        }
+        builder.put("sessions", list);
+        return builder.json;
+    }
+
+    private void publishSessions() {
+        sessionsNow = Collections.unmodifiableList(sessions.newestFirst(System.currentTimeMillis()));
+        sendBroadcast(new Intent(ACTION_SESSIONS_CHANGED).setPackage(getPackageName()));
+        mainHandler.removeCallbacks(saveSessionsTask);
+        mainHandler.postDelayed(saveSessionsTask, SESSIONS_SAVE_DELAY_MS);
+    }
+
+    private void saveSessions() {
+        String text = sessions.encode();
+        File target = new File(getFilesDir(), SESSIONS_FILE);
+        File temporary = new File(getFilesDir(), SESSIONS_FILE + ".tmp");
+        sessionStore.execute(() -> {
+            try (FileOutputStream stream = new FileOutputStream(temporary)) {
+                stream.write(text.getBytes(StandardCharsets.UTF_8));
+                stream.getFD().sync();
+            } catch (IOException e) {
+                AppLog.info("conversations not saved: " + e.getMessage());
+                return;
+            }
+            if (!temporary.renameTo(target)) {
+                AppLog.info("conversations not saved: rename failed");
+            }
+        });
+    }
+
+    private void loadSessions() {
+        File file = new File(getFilesDir(), SESSIONS_FILE);
+        if (file.exists()) {
+            try {
+                sessions = SessionDirectory.decode(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8), CLAUDE_LEASE_MS);
+            } catch (IOException e) {
+                AppLog.info("conversations not loaded: " + e.getMessage());
+            }
+        }
+        publishSessions();
+    }
+
     private void enforceClaudeConnection() {
+        refreshSessions();
         publishPanelState();
         if (claudeAttached() || paneOn()) {
             return;
@@ -866,6 +1028,14 @@ public class VoiceService extends Service {
         } else if (trimmed.startsWith("say ")) {
             mainHandler.post(this::markClaudeSeen);
             speak(trimmed.substring(4));
+        } else if (trimmed.startsWith("select ")) {
+            boolean found = sessions.select(trimmed.substring("select ".length()).trim());
+            publishSessions();
+            broadcast(event(found ? "session_selected" : "error").put("where", "select").put("selected_session", selectedSessionName()));
+        } else if (trimmed.equals("clear-chats")) {
+            sessions.clearHistory(System.currentTimeMillis());
+            publishSessions();
+            AppLog.info("chat history cleared");
         } else if (trimmed.equals("received")) {
             ackSerial++;
             sendBroadcast(new Intent(ACTION_MODE_CHANGED).setPackage(getPackageName()));
@@ -1229,8 +1399,10 @@ public class VoiceService extends Service {
 
     private void requestDiagnose() {
         String request = diagnoseTaps.tap(SystemClock.elapsedRealtime());
-        long id = rememberUnreadPhrase(request);
-        broadcast(event("phrase").put("text", request).put("id", id).put("from", "wrench"));
+        refreshSessions();
+        String target = sessions.selected();
+        long id = rememberUnreadPhrase(request, target);
+        broadcastTo(event("phrase").put("text", request).put("id", id).put("from", "wrench"), target);
         mainHandler.removeCallbacks(publishPanelStateTask);
         if (diagnoseTaps.fixArmed(SystemClock.elapsedRealtime())) {
             mainHandler.postAtTime(publishPanelStateTask, diagnoseTaps.armedUntilMs() + 1);
@@ -1262,16 +1434,20 @@ public class VoiceService extends Service {
         String text = pendingPhrase.toString();
         pendingPhrase.setLength(0);
         if (!text.isEmpty()) {
-            long id = rememberUnreadPhrase(text);
-            broadcast(event("phrase").put("text", text).put("id", id));
+            refreshSessions();
+            String target = sessions.selected();
+            long id = rememberUnreadPhrase(text, target);
+            sessions.addMessage(target == null ? SessionDirectory.UNNAMED : target, SessionDirectory.FROM_USER, text, false, id, false, System.currentTimeMillis());
+            publishSessions();
+            broadcastTo(event("phrase").put("text", text).put("id", id), target);
         }
         trySpeakQueued();
     }
 
-    private long rememberUnreadPhrase(String text) {
+    private long rememberUnreadPhrase(String text, String sessionId) {
         dropExpiredUnreadPhrases();
         long id = nextPhraseId++;
-        unreadPhrases.add(new UnreadPhrase(id, text, SystemClock.elapsedRealtime()));
+        unreadPhrases.add(new UnreadPhrase(id, text, SystemClock.elapsedRealtime(), sessionId));
         while (unreadPhrases.size() > UNREAD_LIMIT) {
             unreadPhrases.remove(0);
         }
@@ -1283,28 +1459,37 @@ public class VoiceService extends Service {
         unreadPhrases.removeIf(phrase -> now - phrase.atMs > UNREAD_MAX_AGE_MS);
     }
 
-    private void acknowledgePhrasesUpTo(String idText) {
+    private void acknowledgePhrasesUpTo(String sessionId, String idText) {
         long lastId;
         try {
             lastId = Long.parseLong(idText.trim());
         } catch (NumberFormatException e) {
             return;
         }
-        unreadPhrases.removeIf(phrase -> phrase.id <= lastId);
+        unreadPhrases.removeIf(phrase -> phrase.id <= lastId && phrase.forSession(sessionId));
+        sessions.markDelivered(sessionId, lastId);
+        publishSessions();
         AppLog.info("phrases received by the AI up to id=" + lastId);
     }
 
     private void sendUnreadPhrasesTo(PrintWriter client) {
         dropExpiredUnreadPhrases();
-        if (unreadPhrases.isEmpty()) {
+        String sessionId = clientSessions.get(client);
+        List<UnreadPhrase> mine = new ArrayList<>();
+        for (UnreadPhrase phrase : unreadPhrases) {
+            if (phrase.forSession(sessionId)) {
+                mine.add(phrase);
+            }
+        }
+        if (mine.isEmpty()) {
             return;
         }
         List<String> texts = new ArrayList<>();
-        for (UnreadPhrase phrase : unreadPhrases) {
+        for (UnreadPhrase phrase : mine) {
             texts.add(phrase.text);
         }
-        long oldestAgeSeconds = (SystemClock.elapsedRealtime() - unreadPhrases.get(0).atMs) / 1000;
-        long lastId = unreadPhrases.get(unreadPhrases.size() - 1).id;
+        long oldestAgeSeconds = (SystemClock.elapsedRealtime() - mine.get(0).atMs) / 1000;
+        long lastId = mine.get(mine.size() - 1).id;
         String line = event("phrase")
             .put("text", String.join(" ", texts))
             .put("id", lastId)
@@ -1460,6 +1645,11 @@ public class VoiceService extends Service {
     }
 
     private void broadcast(JSONObjectBuilder builder) {
+        broadcastTo(builder, null);
+    }
+
+    // sessionOnly null sends to every client; otherwise only to the connections of that session
+    private void broadcastTo(JSONObjectBuilder builder, String sessionOnly) {
         builder.put("muted_by_user", userMuted);
         builder.put("captions_on", captionsOn);
         builder.put("listening", listening);
@@ -1475,6 +1665,7 @@ public class VoiceService extends Service {
         builder.put("microphone_silent", microphoneSilent);
         builder.put("phone_microphone_muted", audioManager != null && audioManager.isMicrophoneMute());
         builder.put("claude_connected", claudeConnected());
+        builder.put("selected_session", selectedSessionName());
         builder.put("barge_in", bargeInNow);
         builder.put("call_guard", callGuard);
         builder.put("call_active", callActive());
@@ -1503,10 +1694,12 @@ public class VoiceService extends Service {
         publishPanelState();
         String line = builder.toString();
         logStateChanges(builder.json);
-        AppLog.event("sent to " + clients.size() + " clients", builder.json);
+        AppLog.event("sent to " + (sessionOnly == null ? clients.size() + " clients" : "session " + sessionOnly), builder.json);
         writeToClients(() -> {
             for (PrintWriter client : clients) {
-                client.println(line);
+                if (sessionOnly == null || sessionOnly.equals(clientSessions.get(client))) {
+                    client.println(line);
+                }
             }
         });
     }
@@ -1539,11 +1732,17 @@ public class VoiceService extends Service {
         private final long id;
         private final String text;
         private final long atMs;
+        private final String sessionId;
 
-        UnreadPhrase(long id, String text, long atMs) {
+        UnreadPhrase(long id, String text, long atMs, String sessionId) {
             this.id = id;
             this.text = text;
             this.atMs = atMs;
+            this.sessionId = sessionId;
+        }
+
+        boolean forSession(String session) {
+            return sessionId == null || sessionId.equals(session);
         }
     }
 

@@ -93,8 +93,19 @@ public class SettingsActivity extends Activity {
         rows.addView(switchRow("Talk over the AI to interrupt it (barge-in)", stored.getBoolean(VoiceService.BARGE_IN_KEY, false), "config barge-in ", "on", "off"));
         rows.addView(switchRow("Pause listening during calls", stored.getBoolean(VoiceService.CALL_GUARD_KEY, true), "config call-guard ", "on", "off"));
         rows.addView(switchRow("Echo canceller (phone microphone)", stored.getBoolean(VoiceService.ECHO_CANCELLER_KEY, VoiceService.ECHO_CANCELLER_DEFAULT), "config echo-canceller ", "on", "off"));
+        rows.addView(clearChatsRow());
         rows.addView(picturesRow());
         rows.addView(licensesRow());
+    }
+
+    private View clearChatsRow() {
+        return row("Clear chat history", "Delete the conversations stored in PC Phone (Termux keeps its own)", view ->
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("Clear chat history?")
+                .setMessage("Deletes the stored conversations; sessions that are connected stay in the list.")
+                .setPositiveButton("Clear", (dialog, which) -> send("clear-chats"))
+                .setNegativeButton("Cancel", null)
+                .show());
     }
 
     private View licensesRow() {
