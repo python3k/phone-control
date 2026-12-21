@@ -416,14 +416,18 @@ public class ConversationActivity extends Activity {
         List<SessionDirectory.Session> sessions = VoiceService.sessionsNow;
         menuSessions.removeAllViews();
         SessionDirectory.Session selected = null;
+        boolean anyOpen = false;
         for (SessionDirectory.Session session : sessions) {
-            menuSessions.addView(sessionRow(session));
+            if (session.green) {
+                menuSessions.addView(sessionRow(session));
+                anyOpen = true;
+            }
             if (session.selected) {
                 selected = session;
             }
         }
-        if (sessions.isEmpty()) {
-            TextView none = text(VoiceService.running ? "No Claude session has connected yet." : "PC Phone is stopped.", 14, HINT);
+        if (!anyOpen) {
+            TextView none = text(VoiceService.running ? "No Termux tab with Claude is connected." : "PC Phone is stopped.", 14, HINT);
             none.setPadding(dp(20), dp(8), dp(20), dp(8));
             menuSessions.addView(none);
         }

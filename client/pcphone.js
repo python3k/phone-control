@@ -14,7 +14,7 @@ const PHOTO_CHOICES = ['more', 'small', 'medium', 'large', 'full', 'discard'];
 const SCREEN_COMMANDS = ['tap', 'swipe', 'back', 'home', 'recents', 'notifications', 'click', 'type', 'read', 'shot', 'current', 'apps', 'open'];
 
 const usage = [
-  'pcphone listen [--once] [--timeout SECONDS] [--name NAME]   print each phrase as a line of text',
+  'pcphone listen [--once] [--timeout SECONDS]   print each phrase as a line of text',
   'pcphone events [--timeout SECONDS]            print every event as JSON',
   'pcphone say TEXT...                           speak TEXT on the phone, wait until done',
   'pcphone stop-speaking                         stop the spoken answer',
@@ -55,6 +55,103 @@ function readToken() {
   }
 }
 
+// The conversation's entry is the Termux tab it runs in: the "bash -l" whose parent is the Termux app, found by
+// walking up the process parents. Its pid plus start time stay the same while the tab is open, so a Claude started
+// again in the same tab keeps the entry. Outside a Termux tab (for example a detached tmux) the session id is used.
+function termuxTab(sessionId) {
+  const fs = require('fs');
+  const statOf = (pid) => {
+    const text = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
+    return text.slice(text.lastIndexOf(')') + 2).split(' ');
+  };
+  try {
+    let pid = process.pid;
+    for (let depth = 0; depth < 40; depth++) {
+      const parent = statOf(pid)[1];
+      let parentCommand = '';
+      try {
+        parentCommand = fs.readFileSync('/proc/' + parent + '/cmdline', 'utf8').split('\0')[0];
+      } catch (unreadable) {
+        parentCommand = '';
+      }
+      if (parentCommand === 'com.termux') {
+        return 'tab-' + pid + '-' + statOf(pid)[19];
+      }
+      if (!parent || parent === '0' || parent === '1') {
+        break;
+      }
+      pid = parent;
+    }
+  } catch (gone) {
+    return sessionId;
+  }
+  return sessionId;
+}
+
+// The name shown in the app is the one Termux shows on the tab: the session's title from its Claude Code transcript
+// (customTitle, set with /rename; else the automatic aiTitle), the newest one, read backwards from the end of the
+// file; else the folder name.
+function sessionTitle(sessionId) {
+  const fs = require('fs');
+  const path = require('path');
+  const projects = path.join(require('os').homedir(), '.claude', 'projects');
+  const folder = path.basename(process.cwd());
+  let file = null;
+  try {
+    for (const project of fs.readdirSync(projects)) {
+      const candidate = path.join(projects, project, sessionId + '.jsonl');
+      if (fs.existsSync(candidate)) {
+        file = candidate;
+        break;
+      }
+    }
+  } catch (noProjects) {
+    return folder;
+  }
+  if (!file) {
+    return folder;
+  }
+  const CHUNK = 4 * 1024 * 1024;
+  const OVERLAP = 64 * 1024;
+  const custom = /"customTitle":"((?:[^"\\]|\\.)*)"/g;
+  const automatic = /"aiTitle":"((?:[^"\\]|\\.)*)"/g;
+  const lastMatch = (pattern, text) => {
+    let match;
+    let found = null;
+    pattern.lastIndex = 0;
+    while ((match = pattern.exec(text))) {
+      found = match[1];
+    }
+    return found === null ? null : JSON.parse('"' + found + '"');
+  };
+  let descriptor;
+  try {
+    descriptor = fs.openSync(file, 'r');
+    const size = fs.fstatSync(descriptor).size;
+    let newestAutomatic = null;
+    for (let end = size; end > 0; end -= CHUNK) {
+      const start = Math.max(0, end - CHUNK - OVERLAP);
+      const buffer = Buffer.alloc(end - start);
+      fs.readSync(descriptor, buffer, 0, buffer.length, start);
+      const text = buffer.toString('utf8');
+      const title = lastMatch(custom, text);
+      if (title) {
+        return title;
+      }
+      if (newestAutomatic === null) {
+        newestAutomatic = lastMatch(automatic, text);
+      }
+    }
+    return newestAutomatic || folder;
+  } catch (unreadable) {
+    return folder;
+  } finally {
+    if (descriptor !== undefined) {
+      fs.closeSync(descriptor);
+    }
+  }
+}
+
 function connect(onEvent, onClose, onError) {
   const socket = net.createConnection({ host: HOST, port: PORT });
   let buffer = '';
@@ -62,10 +159,8 @@ function connect(onEvent, onClose, onError) {
   socket.write('auth ' + readToken() + '\n');
   const sessionId = process.env.CLAUDE_CODE_SESSION_ID;
   if (sessionId) {
-    const given = optionValue('--name') || process.env.PCPHONE_SESSION_NAME;
-    const folder = require('path').basename(process.cwd());
-    const name = (given || (folder + ' ' + sessionId.slice(0, 4))).replace(/[\r\n]/g, ' ');
-    socket.write('hello ' + sessionId + ' ' + (given ? '1' : '0') + ' ' + name + '\n');
+    const name = sessionTitle(sessionId).replace(/[\r\n]/g, ' ');
+    socket.write('hello ' + termuxTab(sessionId) + ' 1 ' + name + '\n');
   }
   socket.on('data', (chunk) => {
     buffer += chunk;
