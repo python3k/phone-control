@@ -1,15 +1,20 @@
 package local.pcphone;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
+import android.text.Layout;
 import android.text.format.DateUtils;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -22,6 +27,8 @@ import java.util.function.Consumer;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
+import java.util.ArrayList;
 import java.util.List;
 
 public class ConversationActivity extends Activity {
@@ -61,6 +68,8 @@ public class ConversationActivity extends Activity {
     private PreviewFrame shownFrame;
     private final Consumer<PreviewFrame> cameraSink = this::showCameraFrame;
     private boolean canSend;
+    private SessionDirectory.Session shownSession;
+    private TypedHistory history;
     private int menuWidth;
     private boolean menuOpen;
     private boolean dragging;
@@ -228,6 +237,7 @@ public class ConversationActivity extends Activity {
         field.setColor(CLAUDE_BUBBLE);
         field.setCornerRadius(dp(22));
         input.setBackground(field);
+        input.setOnKeyListener((view, keyCode, event) -> event.getAction() == KeyEvent.ACTION_DOWN && browseHistory(keyCode));
         row.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout sendPill = new LinearLayout(this);
         sendPill.setOrientation(LinearLayout.HORIZONTAL);
@@ -451,6 +461,54 @@ public class ConversationActivity extends Activity {
         }
         send("chat-send " + text);
         input.setText("");
+        history = null;
+    }
+
+    private boolean browseHistory(int keyCode) {
+        boolean up = keyCode == KeyEvent.KEYCODE_DPAD_UP;
+        if ((!up && keyCode != KeyEvent.KEYCODE_DPAD_DOWN) || !canSend || !cursorOnEdgeLine(up)) {
+            return false;
+        }
+        if (history == null || !history.browsing()) {
+            List<String> typed = new ArrayList<>();
+            for (SessionDirectory.Message message : shownSession.messages) {
+                if (SessionDirectory.FROM_USER.equals(message.from) && message.typed) {
+                    typed.add(message.text);
+                }
+            }
+            history = new TypedHistory(typed);
+        }
+        String recalled = up ? history.older(input.getText().toString()) : history.newer();
+        if (recalled == null) {
+            return false;
+        }
+        input.setText(recalled);
+        input.setSelection(recalled.length());
+        return true;
+    }
+
+    private boolean cursorOnEdgeLine(boolean first) {
+        Layout layout = input.getLayout();
+        int cursor = input.getSelectionStart();
+        if (layout == null || cursor != input.getSelectionEnd()) {
+            return layout == null;
+        }
+        int line = layout.getLineForOffset(cursor);
+        return first ? line == 0 : line == layout.getLineCount() - 1;
+    }
+
+    private void showMessageMenu(View anchor, String text) {
+        PopupMenu popup = new PopupMenu(this, anchor);
+        popup.getMenu().add("Copy");
+        popup.setOnMenuItemClickListener(item -> {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(ClipData.newPlainText("message", text));
+            if (Build.VERSION.SDK_INT < 33) {
+                Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
+            }
+            return true;
+        });
+        popup.show();
     }
 
     private View menu() {
@@ -503,6 +561,10 @@ public class ConversationActivity extends Activity {
     }
 
     private void showConversation(SessionDirectory.Session session) {
+        if (shownSession == null || session == null || !shownSession.id.equals(session.id)) {
+            history = null;
+        }
+        shownSession = session;
         title.setText(session == null ? "No conversation selected" : session.name);
         canSend = session != null && session.green;
         input.setEnabled(canSend);
@@ -536,6 +598,10 @@ public class ConversationActivity extends Activity {
         shape.setColor(fromUser ? USER_BUBBLE : CLAUDE_BUBBLE);
         shape.setCornerRadius(dp(16));
         body.setBackground(shape);
+        body.setOnLongClickListener(view -> {
+            showMessageMenu(view, message.text);
+            return true;
+        });
         body.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.8f));
         holder.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         String note = DateUtils.formatDateTime(this, message.atMs, DateUtils.FORMAT_SHOW_TIME);
