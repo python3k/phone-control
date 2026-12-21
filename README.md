@@ -24,7 +24,6 @@ reviewed by a human.
 | `src/`, `res/`, `AndroidManifest.xml` | the PC Phone app: the voice service, the floating panel, screen and camera control |
 | `native/` | the bridge to whisper.cpp, built as a native library for the app |
 | `client/pcphone.js` | the `pcphone` command the assistant runs on the phone (`pcphone listen`, `say`, `read`, `tap`, ...) |
-| `phone-config/` | instructions and skills for the assistant on the phone, and how to start everything again after a restart |
 | `test/` | checks for the app's rules (listening, call handling, captions, stall detection) |
 
 How the app's components fit together, and how speech reaches the assistant: [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -71,15 +70,13 @@ adb shell am start -n local.pcphone/.MainActivity
 ```
 
 Then on the phone, switch PC Phone on under Settings, Accessibility, Installed apps, so it can read and operate
-the screen. Opening the app from its icon shows the settings; the app itself is a notification and a floating bubble. `phone-config/README.md`
-explains the bubble's buttons and how to start the assistant in Termux.
+the screen. Opening the app from its icon shows the settings; the app itself is a notification and a floating bubble.
 
 ## Using it with an AI assistant
 
 The assistant on the phone talks to the app through the `pcphone` command (`node client/pcphone.js` without a command
 lists every command). The app only offers the commands; the assistant also needs instructions on how and when to use them.
-`phone-config/.claude/` holds those instructions as Claude Code skills (`pc` for a voice call, `phone-control`
-for the screen, `phone-camera` for the camera); copy them to the assistant's own configuration folder on the phone.
+Those instructions are part of each assistant's own local setup on the phone and are not distributed with this repository.
 
 ## Checks
 
