@@ -58,6 +58,7 @@ final class SessionDirectory {
     private final Map<String, Session> sessions = new LinkedHashMap<>();
     private String selectedId;
     private String greyReported;
+    private boolean userMustPick;
 
     SessionDirectory(long leaseMs) {
         this.leaseMs = leaseMs;
@@ -121,13 +122,18 @@ final class SessionDirectory {
         }
         selectedId = session.id;
         greyReported = null;
+        userMustPick = false;
         return true;
     }
 
-    // The selection never moves by itself, so conversations cannot mix: the selected session going grey is reported
-    // once (the caller drops its waiting turns and ends listening) and stays selected until the user picks another.
-    // Only when nothing is selected yet does the newest green session become the selection.
+    // The selection never moves to another tab by itself, so conversations cannot mix: the selected tab going grey
+    // (closed, or its Claude ended) is reported once (the caller drops its waiting turns and turns the microphone
+    // off) and the selection is cleared until the user picks a tab. Only before any tab was selected, or after the
+    // user's own pick, does the newest green tab become the selection when nothing is selected.
     String refreshSelection(long now) {
+        if (selectedId == null && userMustPick) {
+            return null;
+        }
         if (selectedId == null) {
             Session newest = newestGreen(now);
             selectedId = newest == null ? null : newest.id;
@@ -138,11 +144,11 @@ final class SessionDirectory {
             greyReported = null;
             return null;
         }
-        if (selectedId.equals(greyReported)) {
-            return null;
-        }
-        greyReported = selectedId;
-        return selectedId;
+        String dropped = selectedId;
+        selectedId = null;
+        greyReported = null;
+        userMustPick = true;
+        return dropped;
     }
 
     boolean selectedReachable(long now) {
