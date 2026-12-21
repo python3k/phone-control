@@ -106,7 +106,8 @@ if (command === 'listen' || command === 'events') {
       if (command === 'events') {
         console.log(JSON.stringify(event));
       } else if (event.event === 'phrase') {
-        console.log(event.queued ? `[queued, ${event.parts} phrase(s), oldest ${event.age_s}s ago] ${event.text}` : event.text);
+        const typed = event.typed ? '[typed] ' : '';
+        console.log(event.queued ? `[queued, ${event.parts} phrase(s), oldest ${event.age_s}s ago] ${event.text}` : typed + event.text);
         socket.write('ack ' + event.id + '\n', () => {
           if (once) {
             process.exit(0);

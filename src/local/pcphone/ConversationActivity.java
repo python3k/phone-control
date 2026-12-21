@@ -13,6 +13,8 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -41,6 +43,9 @@ public class ConversationActivity extends Activity {
     private View titleDot;
     private LinearLayout messages;
     private ScrollView messagesScroll;
+    private EditText input;
+    private TextView sendButton;
+    private boolean canSend;
     private int menuWidth;
     private boolean menuOpen;
     private boolean dragging;
@@ -160,7 +165,50 @@ public class ConversationActivity extends Activity {
         messagesScroll = new ScrollView(this);
         messagesScroll.addView(messages);
         page.addView(messagesScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        page.addView(inputRow());
         return page;
+    }
+
+    private View inputRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(8), dp(8), dp(12));
+        input = new EditText(this);
+        input.setTextColor(TEXT);
+        input.setHintTextColor(HINT);
+        input.setTextSize(16);
+        input.setMaxLines(5);
+        input.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        input.setInputType(EditorInfo.TYPE_CLASS_TEXT | EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES | EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setPadding(dp(16), dp(10), dp(16), dp(10));
+        GradientDrawable field = new GradientDrawable();
+        field.setColor(CLAUDE_BUBBLE);
+        field.setCornerRadius(dp(22));
+        input.setBackground(field);
+        input.setOnEditorActionListener((view, action, event) -> {
+            if (action == EditorInfo.IME_ACTION_SEND) {
+                sendTyped();
+                return true;
+            }
+            return false;
+        });
+        row.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        sendButton = text("\u27A4", 22, GREEN);
+        sendButton.setPadding(dp(14), dp(8), dp(8), dp(8));
+        sendButton.setContentDescription("Send");
+        sendButton.setOnClickListener(view -> sendTyped());
+        row.addView(sendButton);
+        return row;
+    }
+
+    private void sendTyped() {
+        String text = input.getText().toString().replace('\n', ' ').trim();
+        if (text.isEmpty() || !canSend) {
+            return;
+        }
+        send("chat-send " + text);
+        input.setText("");
     }
 
     private View menu() {
@@ -210,6 +258,10 @@ public class ConversationActivity extends Activity {
 
     private void showConversation(SessionDirectory.Session session) {
         title.setText(session == null ? "No conversation selected" : session.name);
+        canSend = session != null && session.green;
+        input.setEnabled(canSend);
+        input.setHint(canSend ? "Message" : session == null ? "No conversation selected" : "Conversation offline");
+        sendButton.setAlpha(canSend ? 1f : 0.35f);
         setDotColor(titleDot, session != null && session.green ? GREEN : GREY);
         messages.removeAllViews();
         if (session == null) {

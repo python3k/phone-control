@@ -55,6 +55,7 @@
         <activity
             android:name=".ConversationActivity"
             android:exported="false"
+            android:windowSoftInputMode="adjustResize"
             android:label="PC Phone"
             android:launchMode="singleTask"
             android:theme="@android:style/Theme.Material.NoActionBar" />

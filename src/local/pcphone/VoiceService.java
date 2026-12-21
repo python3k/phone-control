@@ -796,6 +796,22 @@ public class VoiceService extends Service {
         giveBackAudioRoute();
     }
 
+    // A typed turn goes the same way as a spoken one, to the selected conversation only, and is marked typed. The
+    // microphone being muted or paused does not stop it; a grey or missing selection does.
+    private void sendTypedTurn(String text) {
+        refreshSessions();
+        String target = sessions.selected();
+        if (text.isEmpty() || target == null || !sessions.green(target, System.currentTimeMillis())) {
+            broadcast(event("error").put("where", "chat-send").put("message", "no active conversation"));
+            return;
+        }
+        long id = rememberUnreadPhrase("[typed] " + text, target);
+        sessions.addMessage(target, SessionDirectory.FROM_USER, text, true, id, false, System.currentTimeMillis());
+        publishSessions();
+        AppLog.info("typed turn handed to session id=" + target + " (" + text.length() + " chars)");
+        broadcastTo(event("phrase").put("text", text).put("id", id).put("typed", true), target);
+    }
+
     private void sayFrom(PrintWriter out, String sessionId, String text) {
         long now = System.currentTimeMillis();
         refreshSessions();
@@ -1064,6 +1080,8 @@ public class VoiceService extends Service {
             refreshAudioRoute();
             requestListening();
             broadcast(event(found ? "session_selected" : "error").put("where", "select").put("selected_session", selectedSessionName()));
+        } else if (trimmed.startsWith("chat-send ")) {
+            sendTypedTurn(trimmed.substring("chat-send ".length()).trim());
         } else if (trimmed.equals("clear-chats")) {
             sessions.clearHistory(System.currentTimeMillis());
             publishSessions();
