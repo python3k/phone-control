@@ -52,6 +52,7 @@ public class ConversationActivity extends Activity {
     private LinearLayout titleIcons;
     private FrameLayout cameraPane;
     private ImageView cameraView;
+    private GlyphView intervalIcon;
     private PreviewFrame shownFrame;
     private final Consumer<PreviewFrame> cameraSink = this::showCameraFrame;
     private boolean canSend;
@@ -290,12 +291,57 @@ public class ConversationActivity extends Activity {
             return true;
         });
         cameraPane.addView(cameraView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        cameraPane.addView(CameraSwitchButton.create(this, 44), CameraSwitchButton.atRightEdge(this, 44, 12));
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.VERTICAL);
+        buttons.setGravity(Gravity.CENTER_HORIZONTAL);
+        buttons.addView(CameraSwitchButton.create(this, 44), new LinearLayout.LayoutParams(dp(44), dp(44)));
+        GlyphView snapshotIcon = new GlyphView(this);
+        snapshotIcon.setGlyph(GlyphView.Glyph.SNAPSHOT);
+        View snapshot = roundButton(snapshotIcon, "Take a picture");
+        snapshot.setOnClickListener(view -> {
+            if (CameraService.modeOn()) {
+                startService(new Intent(this, VoiceService.class).setAction(VoiceService.ACTION_SNAPSHOT));
+            }
+        });
+        buttons.addView(snapshot, stacked());
+        intervalIcon = new GlyphView(this);
+        View interval = roundButton(intervalIcon, "Picture every few seconds");
+        interval.setOnClickListener(view -> {
+            CameraFrames frames = CameraFrames.current;
+            if (frames != null) {
+                frames.toggleInterval();
+            }
+        });
+        buttons.addView(interval, stacked());
+        FrameLayout.LayoutParams right = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        right.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+        right.setMarginEnd(dp(12));
+        cameraPane.addView(buttons, right);
         return cameraPane;
+    }
+
+    private View roundButton(GlyphView icon, String description) {
+        FrameLayout button = new FrameLayout(this);
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(BUTTON_RED);
+        circle.setStroke(dp(1), Color.WHITE);
+        button.setBackground(circle);
+        button.setContentDescription(description);
+        button.addView(icon, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+        return button;
+    }
+
+    private LinearLayout.LayoutParams stacked() {
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(44), dp(44));
+        place.setMargins(0, dp(12), 0, 0);
+        return place;
     }
 
     private void showCameraPane(boolean on) {
         cameraPane.setVisibility(on ? View.VISIBLE : View.GONE);
+        CameraFrames frames = CameraFrames.current;
+        intervalIcon.setGlyph(frames != null && frames.intervalOn() ? GlyphView.Glyph.INTERVAL : GlyphView.Glyph.INTERVAL_OFF);
         if (on) {
             CameraService.previewSinks.add(cameraSink);
         } else {
