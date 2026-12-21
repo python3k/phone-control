@@ -11,7 +11,7 @@ import android.view.animation.LinearInterpolator;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, WAVES, ROBOT, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, SHIELD_ON, SHIELD_OFF, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG }
+    enum Glyph { SPARK, WAVES, ROBOT, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG }
 
     private static final float GRID = 24f;
     private static final float[] WAVE_HEIGHTS = {0.30f, 0.60f, 0.90f, 0.55f, 0.28f};
@@ -129,10 +129,6 @@ final class GlyphView extends View {
             drawCaptions(canvas, true);
         } else if (glyph == Glyph.CAPTIONS_OFF) {
             drawCaptions(canvas, false);
-        } else if (glyph == Glyph.SHIELD_ON) {
-            drawShield(canvas, true);
-        } else if (glyph == Glyph.SHIELD_OFF) {
-            drawShield(canvas, false);
         }
         canvas.restore();
     }
@@ -307,30 +303,5 @@ final class GlyphView extends View {
         canvas.drawLine(9.5f, 4.5f, 14.5f, 4.5f, stroke);
         canvas.drawLine(14.5f, 4.5f, 16f, 7f, stroke);
         canvas.drawCircle(12f, 13.5f, 3.6f, fill);
-    }
-
-    private void drawShield(Canvas canvas, boolean protectedNow) {
-        Path outline = new Path();
-        outline.moveTo(12f, 3f);
-        outline.lineTo(19f, 5.8f);
-        outline.lineTo(19f, 11.2f);
-        outline.cubicTo(19f, 15.6f, 16.1f, 19.2f, 12f, 21f);
-        outline.cubicTo(7.9f, 19.2f, 5f, 15.6f, 5f, 11.2f);
-        outline.lineTo(5f, 5.8f);
-        outline.close();
-        stroke.setStrokeWidth(2f);
-        stroke.setStrokeJoin(Paint.Join.ROUND);
-        canvas.drawPath(outline, stroke);
-        if (protectedNow) {
-            Path tick = new Path();
-            tick.moveTo(8.6f, 12f);
-            tick.lineTo(11.1f, 14.5f);
-            tick.lineTo(15.5f, 9.7f);
-            stroke.setStrokeWidth(2.2f);
-            canvas.drawPath(tick, stroke);
-        } else {
-            stroke.setStrokeWidth(2.6f);
-            canvas.drawLine(5f, 4f, 19f, 20f, stroke);
-        }
     }
 }

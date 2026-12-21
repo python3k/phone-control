@@ -91,7 +91,6 @@ public class VoiceService extends Service {
     private static final long PROCESS_KILL_DELAY_MS = 500;
     static final String ACTION_STOP = "local.pcphone.STOP";
     static final String ACTION_TOGGLE_MUTE = "local.pcphone.TOGGLE_MUTE";
-    static final String ACTION_TOGGLE_CONNECTED_ONLY = "local.pcphone.TOGGLE_CONNECTED_ONLY";
     static final String ACTION_SNAPSHOT = "local.pcphone.SNAPSHOT";
     static final String ACTION_TOGGLE_CAPTIONS = "local.pcphone.TOGGLE_CAPTIONS";
     static final String ACTION_DIAGNOSE_TAP = "local.pcphone.DIAGNOSE_TAP";
@@ -105,7 +104,6 @@ public class VoiceService extends Service {
     static volatile boolean mutedNow = true;
     static volatile int ackSerial;
     static volatile boolean claudeConnectedNow;
-    static volatile boolean connectedOnlyNow = true;
     static volatile boolean bargeInNow;
     static volatile boolean running;
     static volatile boolean echoCancellerWanted = ECHO_CANCELLER_DEFAULT;
@@ -249,8 +247,6 @@ public class VoiceService extends Service {
             toggleMicrophoneAndRoute();
         } else if (ACTION_TOGGLE_MUTE.equals(action)) {
             toggleMute();
-        } else if (ACTION_TOGGLE_CONNECTED_ONLY.equals(action)) {
-            setConnectedOnly(connectedOnly ? "off" : "on");
         } else if (ACTION_SNAPSHOT.equals(action)) {
             cameraFrames.takeSnapshot();
         } else if (ACTION_TOGGLE_CAPTIONS.equals(action)) {
@@ -1462,7 +1458,7 @@ public class VoiceService extends Service {
         logIfChanged("transcribing", transcriptionLight.busy());
         logIfChanged("user_speaking", userSpeaking);
         boolean unchanged = speaking == speakingNow
-            && userMuted == mutedNow && connected == claudeConnectedNow && connectedOnly == connectedOnlyNow
+            && userMuted == mutedNow && connected == claudeConnectedNow
             && paneOn() == captionsNow
             && diagnoseTaps.fixArmed(SystemClock.elapsedRealtime()) == diagnoseFixArmedNow
             && transcriptionLight.busy() == transcribingNow;
@@ -1471,7 +1467,6 @@ public class VoiceService extends Service {
         }
         mutedNow = userMuted;
         claudeConnectedNow = connected;
-        connectedOnlyNow = connectedOnly;
         captionsNow = paneOn();
         diagnoseFixArmedNow = diagnoseTaps.fixArmed(SystemClock.elapsedRealtime());
         transcribingNow = transcriptionLight.busy();

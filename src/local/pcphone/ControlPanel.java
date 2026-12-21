@@ -59,7 +59,6 @@ final class ControlPanel {
     private final Context context;
     private final WindowManager windowManager;
     private final Runnable onMuteSwitch;
-    private final Runnable onConnectedOnlySwitch;
     private final Runnable onCameraEye;
     private final Runnable onCameraEyeLongPress;
     private final Runnable onSnapshot;
@@ -75,7 +74,6 @@ final class ControlPanel {
     private final FrameLayout bubble;
     private final GlyphView bubbleIcon;
     private final GlyphView muteIcon;
-    private final GlyphView connectedOnlyIcon;
     private final GlyphView eyeIcon;
     private final FrameLayout eye;
     private final GlyphView intervalIcon;
@@ -88,7 +86,6 @@ final class ControlPanel {
     private final GlyphView captionsIcon;
     private final FrameLayout settings;
     private final FrameLayout mute;
-    private final FrameLayout connectedOnlySwitch;
     private final View listeningDot;
     private final View transcriptionDot;
     private final ValueAnimator ackPulse = ValueAnimator.ofFloat(0f, 1f);
@@ -104,7 +101,6 @@ final class ControlPanel {
     private int lastAckSerial;
     private float ackBrightness;
     private boolean claudeConnected;
-    private boolean connectedOnly = true;
     private boolean cameraOn;
     private boolean cameraIntervalOn;
     private boolean captionsOn;
@@ -122,11 +118,10 @@ final class ControlPanel {
     private float lastRawY;
 
     ControlPanel(Context context, WindowManager windowManager, Runnable onMuteSwitch,
-                 Runnable onConnectedOnlySwitch, Runnable onCameraEye, Runnable onCameraEyeLongPress, Runnable onCameraInterval, Runnable onSnapshot, Runnable onOpenTermux, Runnable onToggleCaptions, Runnable onOpenSettings, Runnable onScreenshot, Runnable onDiagnose) {
+                 Runnable onCameraEye, Runnable onCameraEyeLongPress, Runnable onCameraInterval, Runnable onSnapshot, Runnable onOpenTermux, Runnable onToggleCaptions, Runnable onOpenSettings, Runnable onScreenshot, Runnable onDiagnose) {
         this.context = context;
         this.windowManager = windowManager;
         this.onMuteSwitch = onMuteSwitch;
-        this.onConnectedOnlySwitch = onConnectedOnlySwitch;
         this.onCameraEye = onCameraEye;
         this.onCameraEyeLongPress = onCameraEyeLongPress;
         this.onSnapshot = onSnapshot;
@@ -145,8 +140,6 @@ final class ControlPanel {
         bubble.addView(bubbleIcon, new FrameLayout.LayoutParams(dp(ICON_DP), dp(ICON_DP), Gravity.CENTER));
         muteIcon = new GlyphView(context);
         mute = option(muteIcon);
-        connectedOnlyIcon = new GlyphView(context);
-        connectedOnlySwitch = option(connectedOnlyIcon);
         eyeIcon = new GlyphView(context);
         eye = option(eyeIcon);
         intervalIcon = new GlyphView(context);
@@ -192,7 +185,6 @@ final class ControlPanel {
         bubble.setOnTouchListener((view, motion) -> onBubbleTouch(motion));
         root.setOnTouchListener((view, motion) -> onTouchAroundPanel(motion));
         mute.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onMuteSwitch));
-        connectedOnlySwitch.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onConnectedOnlySwitch));
         eye.setOnTouchListener((view, motion) -> onEyeTouch(view, motion));
         interval.setOnTouchListener((view, motion) -> onTapTouch(view, motion, cameraOn, onCameraInterval));
         snapshot.setOnTouchListener((view, motion) -> onTapTouch(view, motion, cameraOn, onSnapshot));
@@ -202,7 +194,6 @@ final class ControlPanel {
         screenshot.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onScreenshot));
         diagnose.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onDiagnose));
         root.addView(mute);
-        root.addView(connectedOnlySwitch);
         root.addView(eye);
         root.addView(interval);
         root.addView(snapshot);
@@ -260,13 +251,12 @@ final class ControlPanel {
         openFraction = 0f;
     }
 
-    void setState(boolean speaking, boolean muted, int ackSerial, boolean claudeConnected, boolean connectedOnly) {
+    void setState(boolean speaking, boolean muted, int ackSerial, boolean claudeConnected) {
         this.speaking = speaking;
         this.muted = muted;
         boolean received = ackSerial != lastAckSerial;
         lastAckSerial = ackSerial;
         this.claudeConnected = claudeConnected;
-        this.connectedOnly = connectedOnly;
         applyLook();
         relayout();
         if (received && claudeConnected && shown) {
@@ -316,7 +306,6 @@ final class ControlPanel {
         interval.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
         snapshot.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
         captionsIcon.setGlyph(captionsOn ? GlyphView.Glyph.CAPTIONS : GlyphView.Glyph.CAPTIONS_OFF);
-        connectedOnlyIcon.setGlyph(connectedOnly ? GlyphView.Glyph.SHIELD_ON : GlyphView.Glyph.SHIELD_OFF);
         GradientDrawable diagnoseShape = circle(RED);
         if (diagnoseFixArmed) {
             diagnoseShape.setStroke(dp(FIX_ARMED_RING_DP), FIX_ARMED_RING);
@@ -338,7 +327,6 @@ final class ControlPanel {
         }
         int visibility = showingPanel() ? View.VISIBLE : View.GONE;
         mute.setVisibility(visibility);
-        connectedOnlySwitch.setVisibility(visibility);
         eye.setVisibility(visibility);
         interval.setVisibility(visibility);
         snapshot.setVisibility(visibility);
@@ -348,7 +336,6 @@ final class ControlPanel {
         screenshot.setVisibility(visibility);
         diagnose.setVisibility(visibility);
         place(bubble, 0, 0, BUBBLE_DP);
-        place(connectedOnlySwitch, -NEAR_DP, 0, OPTION_DP);
         place(eye, 0, -NEAR_DP, OPTION_DP);
         place(interval, -NEAR_DP, -NEAR_DP, OPTION_DP);
         place(snapshot, NEAR_DP, -NEAR_DP, OPTION_DP);
