@@ -259,6 +259,12 @@ public class ConversationActivity extends Activity {
         }
         View led = dot(session.green ? GREEN : GREY);
         row.addView(led, new LinearLayout.LayoutParams(dp(10), dp(10)));
+        if (session.selected && session.green) {
+            TextView call = text("\u260E\uFE0E", 15, GREEN);
+            call.setPadding(dp(8), 0, 0, 0);
+            call.setContentDescription("Active call");
+            row.addView(call);
+        }
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.VERTICAL);
         labels.setPadding(dp(14), 0, 0, 0);
