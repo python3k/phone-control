@@ -20,6 +20,7 @@ const usage = [
   'pcphone stop-speaking                         stop the spoken answer',
   'pcphone sessions                             list the Claude sessions (green = connected, * = selected; voice goes only to the selected one)',
   'pcphone select ID|NAME                        select the session that receives your voice and may speak',
+  'pcphone camera lens [wide|ultrawide|tele]     show or switch the back camera lens while the camera is on (only when the user asks)',
   'pcphone clear-chats                           delete the stored conversations of sessions that are not connected',
   'pcphone config [wait SECONDS | audio auto|phone | barge-in on|off | call-guard on|off | echo on|off | model base|tiny (base by default) | languages auto|en,nl,...]   show the settings, choose the Whisper model, set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone); the microphone always listens only while an AI is attached; echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
   'pcphone audio                                 show which audio devices are connected and whether the car route is in use',
@@ -240,6 +241,18 @@ if (command === 'listen' || command === 'events') {
     }
   }, () => process.exit(0));
   socket.write('sessions\n');
+} else if (command === 'camera' && rest[0] === 'lens') {
+  const socket = connect((event) => {
+    if (event.event === 'camera_lens') {
+      console.log(event.lens || 'camera off');
+      process.exit(0);
+    }
+    if (event.event === 'error' && event.where === 'camera lens') {
+      console.log(event.message);
+      process.exit(1);
+    }
+  }, () => process.exit(0));
+  socket.write(('camera lens ' + rest.slice(1).join(' ')).trim() + '\n');
 } else if (command === 'select') {
   oneShot('select ' + rest.join(' '));
 } else if (command === 'clear-chats') {

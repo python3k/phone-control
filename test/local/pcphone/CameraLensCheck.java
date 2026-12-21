@@ -10,6 +10,12 @@ public final class CameraLensCheck {
     private static int failures;
 
     public static void main(String[] args) {
+        expect("wide by name", CameraLens.WIDE, CameraLens.named("wide"));
+        expect("ultra-wide with a hyphen", CameraLens.ULTRA_WIDE, CameraLens.named("Ultra-wide"));
+        expect("ultrawide in one word", CameraLens.ULTRA_WIDE, CameraLens.named("ultrawide"));
+        expect("tele", CameraLens.TELE, CameraLens.named("tele"));
+        expect("an unknown name names no lens", true, CameraLens.named("front") == null);
+        expect("ultra-wide reads back as ultrawide", "ultrawide", CameraLens.ULTRA_WIDE.plainName());
         List<CameraLens.BackCamera> s21 = Arrays.asList(new CameraLens.BackCamera("0", 5.4f), new CameraLens.BackCamera("2", 2.2f));
         expect("wide is the first back camera", "0", CameraLens.WIDE.cameraId(s21));
         expect("ultra-wide is the shortest focal length", "2", CameraLens.ULTRA_WIDE.cameraId(s21));

@@ -118,11 +118,24 @@ public class CameraService extends Service {
 
     // Every camera start opens the main lens; a switch lasts until the camera closes and is not remembered.
     void switchLens() {
+        switchLens(null);
+    }
+
+    // target null: the next lens, as the button does; otherwise that lens, as "pcphone camera lens NAME" asks.
+    void switchLens(CameraLens target) {
         mainHandler.post(() -> {
             if (current != this || live == null || capturing) {
                 return;
             }
-            lens = nextLens();
+            CameraLens wanted = target == null ? nextLens() : target;
+            if (wanted == lens) {
+                return;
+            }
+            if (target != null && !lensAvailable(target)) {
+                AppLog.info("camera lens " + target.label + " is not available on this phone");
+                return;
+            }
+            lens = wanted;
             AppLog.info("camera lens switched to " + lens.label);
             ready = false;
             LiveCamera old = live;
@@ -146,6 +159,16 @@ public class CameraService extends Service {
             });
             announceChange();
         });
+    }
+
+    private boolean lensAvailable(CameraLens wanted) {
+        try {
+            android.hardware.camera2.CameraManager manager = getSystemService(android.hardware.camera2.CameraManager.class);
+            java.util.List<CameraLens.BackCamera> backCameras = LiveCamera.backCameras(manager);
+            return wanted.available(backCameras, LiveCamera.maxZoom(manager, CameraLens.WIDE.cameraId(backCameras)));
+        } catch (android.hardware.camera2.CameraAccessException | RuntimeException e) {
+            return false;
+        }
     }
 
     private CameraLens nextLens() {

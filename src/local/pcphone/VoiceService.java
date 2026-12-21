@@ -834,6 +834,27 @@ public class VoiceService extends Service {
 
     // A typed turn goes the same way as a spoken one, to the selected conversation only, and is marked typed. The
     // microphone being muted or paused does not stop it; a grey or missing selection does.
+    // Claude switches the lens only when the user asks; the app applies it exactly as the lens button does.
+    private void cameraLens(String name) {
+        CameraService camera = CameraService.current;
+        if (name.isEmpty()) {
+            broadcast(event("camera_lens").put("lens", camera == null ? "" : CameraService.lens.plainName()));
+            return;
+        }
+        CameraLens wanted = CameraLens.named(name);
+        if (wanted == null) {
+            broadcast(event("error").put("where", "camera lens").put("message", "say wide, ultrawide or tele"));
+            return;
+        }
+        if (camera == null) {
+            broadcast(event("error").put("where", "camera lens").put("message", "the camera is off: the user switches it on"));
+            return;
+        }
+        AppLog.info("camera lens asked by Claude: " + wanted.label);
+        camera.switchLens(wanted);
+        broadcast(event("camera_lens").put("lens", wanted.plainName()));
+    }
+
     private void sendTypedTurn(String text) {
         refreshSessions();
         String target = sessions.selected();
@@ -1112,6 +1133,8 @@ public class VoiceService extends Service {
         } else if (trimmed.startsWith("say ")) {
             mainHandler.post(this::markClaudeSeen);
             speak(trimmed.substring(4));
+        } else if (trimmed.equals("camera lens") || trimmed.startsWith("camera lens ")) {
+            cameraLens(trimmed.substring("camera lens".length()).trim());
         } else if (trimmed.startsWith("select ")) {
             String previous = sessions.selected();
             boolean found = sessions.select(trimmed.substring("select ".length()).trim());
@@ -1774,6 +1797,7 @@ public class VoiceService extends Service {
         builder.put("camera_mode", CameraService.modeOn());
         builder.put("camera_interval_s", cameraFrames.intervalSeconds());
         builder.put("camera_interval_on", cameraFrames.intervalOn());
+        builder.put("camera_lens", CameraService.modeOn() ? CameraService.lens.plainName() : "");
         builder.put("camera_frames", cameraFrames.frameCount());
         builder.put("camera_last_failure", cameraFrames.lastFailure());
         builder.put("camera_start_error", CameraService.lastStartError);

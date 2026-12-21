@@ -27,6 +27,27 @@ enum CameraLens {
 
     // The next lens the phone can offer, wrapping around: ultra-wide needs a second back camera with a shorter focal
     // length, tele needs the main camera to zoom to TELE_ZOOM.
+    // The name Claude uses in "pcphone camera lens NAME"; null when it names no lens.
+    static CameraLens named(String name) {
+        String plain = name == null ? "" : name.trim().toLowerCase(java.util.Locale.ROOT).replace("-", "").replace("_", "").replace(" ", "");
+        switch (plain) {
+            case "wide":
+            case "main":
+                return WIDE;
+            case "ultrawide":
+                return ULTRA_WIDE;
+            case "tele":
+            case "telephoto":
+                return TELE;
+            default:
+                return null;
+        }
+    }
+
+    String plainName() {
+        return this == ULTRA_WIDE ? "ultrawide" : name().toLowerCase(java.util.Locale.ROOT);
+    }
+
     CameraLens next(List<BackCamera> backCameras, float mainMaxZoom) {
         CameraLens candidate = this;
         for (int i = 0; i < values().length; i++) {
