@@ -29,6 +29,7 @@ public class ConversationActivity extends Activity {
     private static final int HINT = Color.parseColor("#8A8AA8");
     private static final int GREEN = Color.parseColor("#43D17A");
     private static final int GREY = Color.parseColor("#6B6B80");
+    private static final int BUTTON_RED = 0xFFC62828;
     private static final int USER_BUBBLE = Color.parseColor("#2E4A7A");
     private static final int CLAUDE_BUBBLE = Color.parseColor("#2A2A3A");
     private static final int EDGE_DP = 16;
@@ -186,11 +187,17 @@ public class ConversationActivity extends Activity {
         field.setCornerRadius(dp(22));
         input.setBackground(field);
         row.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        sendButton = text("\u27A4", 22, GREEN);
-        sendButton.setPadding(dp(14), dp(8), dp(8), dp(8));
+        sendButton = text("\u27A4", 20, TEXT);
+        sendButton.setGravity(Gravity.CENTER);
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(BUTTON_RED);
+        sendButton.setBackground(circle);
         sendButton.setContentDescription("Send");
         sendButton.setOnClickListener(view -> sendTyped());
-        row.addView(sendButton);
+        LinearLayout.LayoutParams round = new LinearLayout.LayoutParams(dp(44), dp(44));
+        round.setMargins(dp(8), 0, 0, 0);
+        row.addView(sendButton, round);
         return row;
     }
 
