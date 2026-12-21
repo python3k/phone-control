@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Handler;
@@ -19,6 +20,10 @@ public class CameraService extends Service {
     static volatile String lastStartError = "";
     static final java.util.Set<Consumer<PreviewFrame>> previewSinks = new java.util.concurrent.CopyOnWriteArraySet<>();
     static volatile CameraLens lens = CameraLens.WIDE;
+    // One camera, two places to show it: the floating pane (the panel's eye) and the conversation page's pane. Each
+    // place opens and closes only its own view; the camera runs while either view is wanted.
+    static volatile boolean floatingView;
+    static volatile boolean pageView;
 
     private static final String CHANNEL_ID = "pcphone_camera";
     private static final int NOTIFICATION_ID = 2;
@@ -65,6 +70,8 @@ public class CameraService extends Service {
         AppLog.info("camera service is stopping");
         current = null;
         ready = false;
+        floatingView = false;
+        pageView = false;
         if (live != null) {
             live.close();
         }
@@ -132,6 +139,31 @@ public class CameraService extends Service {
             AppLog.info("camera lens switch failed: " + e.getClass().getSimpleName());
             return lens;
         }
+    }
+
+    static void showIn(Context context, boolean page, boolean on) {
+        if (page) {
+            pageView = on;
+        } else {
+            floatingView = on;
+        }
+        AppLog.info("camera view " + (page ? "page" : "floating") + (on ? " on" : " off"));
+        if (floatingView || pageView) {
+            if (current == null && on) {
+                context.startForegroundService(new Intent(context, CameraService.class));
+            }
+        } else if (current != null) {
+            context.stopService(new Intent(context, CameraService.class));
+        }
+        context.sendBroadcast(new Intent(VoiceService.ACTION_MODE_CHANGED).setPackage(context.getPackageName()));
+    }
+
+    static boolean floatingShown() {
+        return current != null && floatingView;
+    }
+
+    static boolean pageShown() {
+        return current != null && pageView;
     }
 
     static boolean modeOn() {

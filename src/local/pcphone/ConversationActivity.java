@@ -279,7 +279,7 @@ public class ConversationActivity extends Activity {
     private void showCallList(View anchor) {
         PopupMenu list = new PopupMenu(this, anchor);
         list.getMenu().add(VoiceService.mutedNow ? "Microphone on" : "Microphone off");
-        list.getMenu().add(CameraService.modeOn() ? "Camera off" : "Camera on");
+        list.getMenu().add(CameraService.pageShown() ? "Camera off" : "Camera on");
         list.setOnMenuItemClickListener(item -> {
             String label = item.getTitle().toString();
             if (label.equals("Microphone on")) {
@@ -289,7 +289,7 @@ public class ConversationActivity extends Activity {
             } else if (label.endsWith("Camera on")) {
                 turnCameraOn();
             } else if (label.endsWith("Camera off")) {
-                stopService(new Intent(this, CameraService.class));
+                CameraService.showIn(this, true, false);
             }
             return true;
         });
@@ -303,7 +303,7 @@ public class ConversationActivity extends Activity {
         if (green && !VoiceService.mutedNow) {
             holder.addView(stateIcon(GlyphView.Glyph.MICROPHONE, "Microphone on"));
         }
-        if (CameraService.modeOn()) {
+        if (CameraService.pageShown()) {
             holder.addView(stateIcon(GlyphView.Glyph.SNAPSHOT, "Camera on"));
         }
     }
@@ -319,11 +319,12 @@ public class ConversationActivity extends Activity {
 
     private void turnCameraOn() {
         if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            CameraService.pageView = true;
             startActivity(new Intent(this, CameraModeActivity.class));
             return;
         }
         try {
-            startForegroundService(new Intent(this, CameraService.class));
+            CameraService.showIn(this, true, true);
         } catch (RuntimeException refused) {
             AppLog.info("conversation page: camera refused " + refused.getClass().getSimpleName());
         }
@@ -345,7 +346,7 @@ public class ConversationActivity extends Activity {
         LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.VERTICAL);
         buttons.setGravity(Gravity.CENTER_HORIZONTAL);
-        lensButton = CameraSwitchButton.create(this, 44);
+        lensButton = CameraSwitchButton.create(this, 44, true);
         buttons.addView(lensButton, new LinearLayout.LayoutParams(dp(44), dp(44)));
         GlyphView snapshotIcon = new GlyphView(this);
         snapshotIcon.setGlyph(GlyphView.Glyph.SNAPSHOT);
@@ -376,9 +377,9 @@ public class ConversationActivity extends Activity {
         FrameLayout button = new FrameLayout(this);
         GradientDrawable circle = new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(BUTTON_RED);
-        circle.setStroke(dp(1), Color.WHITE);
+        circle.setColor(CameraSwitchButton.SEE_THROUGH);
         button.setBackground(circle);
+        icon.setBackdrop(CameraSwitchButton.SEE_THROUGH);
         button.setContentDescription(description);
         button.addView(icon, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
         return button;
@@ -492,7 +493,7 @@ public class ConversationActivity extends Activity {
         sendButton.setAlpha(canSend ? 1f : 0.35f);
         addStateIcons(titleIcons, session != null && session.green);
         showPresence(session);
-        showCameraPane(CameraService.modeOn());
+        showCameraPane(CameraService.pageShown());
         setDotColor(titleDot, session != null && session.green ? GREEN : GREY);
         messages.removeAllViews();
         if (session == null) {
@@ -500,7 +501,7 @@ public class ConversationActivity extends Activity {
             return;
         }
         for (SessionDirectory.Message message : session.messages) {
-            messages.addView(bubble(message));
+            messages.addView(bubble(message), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         messagesScroll.post(() -> messagesScroll.fullScroll(View.FOCUS_DOWN));
     }

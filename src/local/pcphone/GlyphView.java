@@ -51,6 +51,13 @@ final class GlyphView extends View {
         });
     }
 
+    // The colour behind the icon, used for the gap a crossed-out icon cuts around its slash.
+    void setBackdrop(int colour) {
+        cut.setColor(colour);
+        cutFill.setColor(colour);
+        invalidate();
+    }
+
     void setColour(int colour) {
         fill.setColor(colour);
         stroke.setColor(colour);

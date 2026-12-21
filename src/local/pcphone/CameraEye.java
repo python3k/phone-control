@@ -51,10 +51,15 @@ final class CameraEye {
     }
 
     void toggle() {
-        if (CameraService.modeOn()) {
+        if (CameraService.floatingShown()) {
             turnOff();
             return;
         }
+        if (CameraService.modeOn()) {
+            CameraService.showIn(context, false, true);
+            return;
+        }
+        CameraService.floatingView = true;
         if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             report("Camera permission needed: tap Allow on the next screen");
             askForCameraPermission();
@@ -100,7 +105,7 @@ final class CameraEye {
     }
 
     private void turnOff() {
-        context.stopService(new Intent(context, CameraService.class));
+        CameraService.showIn(context, false, false);
         hideStrip();
         report(route + ": camera view turned off with the eye");
     }

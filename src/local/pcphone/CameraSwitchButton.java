@@ -10,6 +10,7 @@ import android.widget.FrameLayout;
 final class CameraSwitchButton {
 
     private static final int RED = 0xFFC62828;
+    static final int SEE_THROUGH = 0x66000000;
 
     private CameraSwitchButton() {
     }
@@ -17,14 +18,24 @@ final class CameraSwitchButton {
     // One red round button that moves the shared camera to the next back lens (wide, ultra-wide, tele, wide...). It
     // shows the icon of the lens in use, never a number.
     static FrameLayout create(Context context, int sizeDp) {
+        return create(context, sizeDp, false);
+    }
+
+    // seeThrough: a dark see-through circle laid over the picture (the conversation page), instead of the panel's red.
+    static FrameLayout create(Context context, int sizeDp, boolean seeThrough) {
         float density = context.getResources().getDisplayMetrics().density;
         FrameLayout button = new FrameLayout(context);
         GradientDrawable circle = new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(RED);
-        circle.setStroke(Math.max(1, (int) density), Color.WHITE);
+        circle.setColor(seeThrough ? SEE_THROUGH : RED);
+        if (!seeThrough) {
+            circle.setStroke(Math.max(1, (int) density), Color.WHITE);
+        }
         button.setBackground(circle);
         GlyphView icon = new GlyphView(context);
+        if (seeThrough) {
+            icon.setBackdrop(SEE_THROUGH);
+        }
         int iconSize = (int) (sizeDp * 0.6f * density);
         button.addView(icon, new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER));
         button.setTag(icon);

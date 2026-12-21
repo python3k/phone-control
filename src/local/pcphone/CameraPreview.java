@@ -67,7 +67,7 @@ final class CameraPreview {
     }
 
     void showWhileCameraIsOn() {
-        if (!CameraService.modeOn()) {
+        if (!CameraService.floatingShown()) {
             hide();
             return;
         }

@@ -39,7 +39,9 @@ public class KeyService extends AccessibilityService {
             }
             refreshPanel();
             if (CameraFrames.ACTION_FRAME_TAKEN.equals(intent.getAction())) {
-                cameraPreview.flashShutter();
+                if (CameraService.floatingShown()) {
+                    cameraPreview.flashShutter();
+                }
             }
         }
     };
@@ -189,7 +191,7 @@ public class KeyService extends AccessibilityService {
     private void refreshPanel() {
         boolean speaking = VoiceService.speakingNow;
         CameraFrames frames = CameraFrames.current;
-        panel.setCameraState(CameraService.modeOn(), frames != null && frames.intervalOn());
+        panel.setCameraState(CameraService.floatingShown(), frames != null && frames.intervalOn());
         cameraEye.syncStrip();
         cameraPreview.showWhileCameraIsOn();
         panel.setPaneState(VoiceService.captionsNow);
