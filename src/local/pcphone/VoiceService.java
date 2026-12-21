@@ -744,6 +744,12 @@ public class VoiceService extends Service {
         return (subscriberCount > 0 || recentlySeen) && sessions.selectedReachable(System.currentTimeMillis());
     }
 
+    // The voice call is implicit for now: the selected conversation is connected and the app is not paused. A reply
+    // outside the call is text only, in the chat.
+    private boolean voiceCallOn() {
+        return claudeConnected();
+    }
+
     private boolean claudeConnected() {
         return !paused && claudeAttached();
     }
@@ -819,6 +825,13 @@ public class VoiceService extends Service {
             sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, false, now);
             publishSessions();
             sendTo(out, event("not_spoken").put("reason", "not_selected").json);
+            return;
+        }
+        if (!voiceCallOn()) {
+            sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, false, now);
+            publishSessions();
+            markClaudeSeen();
+            sendTo(out, event("not_spoken").put("reason", "no_voice_call").json);
             return;
         }
         sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, true, now);

@@ -130,7 +130,7 @@ if (command === 'listen' || command === 'events') {
       process.exit(0);
     }
     if (event.event === 'not_spoken') {
-      console.log('not spoken (not the selected session)');
+      console.log(event.reason === 'no_voice_call' ? 'shown in the chat only (no voice call)' : 'not spoken (not the selected session)');
       process.exit(0);
     }
   }, () => process.exit(0));
