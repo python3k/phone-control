@@ -1,5 +1,13 @@
 package local.pcphone;
 
+import java.util.List;
+
+import java.util.ArrayList;
+
+import android.util.Range;
+
+import android.os.Build;
+
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -46,6 +54,7 @@ final class LiveCamera {
     private final Context context;
     private final Consumer<PreviewFrame> onPreview;
     private final Consumer<String> onLost;
+    private final CameraLens lens;
     private final HandlerThread thread = new HandlerThread("pcphone-camera");
     private final Runnable refreshOrientation = this::readOrientationAgain;
     private final Runnable resumeContinuousFocus = this::returnToContinuousFocus;
@@ -68,10 +77,33 @@ final class LiveCamera {
     private volatile TapFocus tapFocus;
     private FocusScan scan;
 
-    LiveCamera(Context context, Consumer<PreviewFrame> onPreview, Consumer<String> onLost) {
+    LiveCamera(Context context, CameraLens lens, Consumer<PreviewFrame> onPreview, Consumer<String> onLost) {
         this.context = context;
+        this.lens = lens;
         this.onPreview = onPreview;
         this.onLost = onLost;
+    }
+
+    static List<CameraLens.BackCamera> backCameras(CameraManager manager) throws CameraAccessException {
+        List<CameraLens.BackCamera> cameras = new ArrayList<>();
+        for (String id : manager.getCameraIdList()) {
+            CameraCharacteristics characteristics = manager.getCameraCharacteristics(id);
+            Integer facing = characteristics.get(CameraCharacteristics.LENS_FACING);
+            if (facing == null || facing != CameraCharacteristics.LENS_FACING_BACK) {
+                continue;
+            }
+            float[] focal = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+            cameras.add(new CameraLens.BackCamera(id, focal == null || focal.length == 0 ? 0f : focal[0]));
+        }
+        return cameras;
+    }
+
+    static float maxZoom(CameraManager manager, String cameraId) throws CameraAccessException {
+        if (cameraId == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return 1f;
+        }
+        Range<Float> range = manager.getCameraCharacteristics(cameraId).get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+        return range == null ? 1f : range.getUpper();
     }
 
     void open(Runnable onReady, Consumer<String> onFailure) {
@@ -127,7 +159,7 @@ final class LiveCamera {
     private void openBackCamera(Runnable onReady, Consumer<String> onFailure) {
         CameraManager manager = context.getSystemService(CameraManager.class);
         try {
-            String cameraId = backCameraId(manager);
+            String cameraId = lens.cameraId(backCameras(manager));
             if (cameraId == null) {
                 failOpen("no back camera found", onFailure);
                 return;
@@ -196,6 +228,7 @@ final class LiveCamera {
         CaptureRequest.Builder preview = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
         preview.addTarget(previewReader.getSurface());
         tapFocus.applyTo(preview);
+        applyZoom(preview);
         return preview;
     }
 
@@ -255,6 +288,7 @@ final class LiveCamera {
             CaptureRequest.Builder still = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
             still.addTarget(jpegReader.getSurface());
             tapFocus.applyTo(still);
+            applyZoom(still);
             still.set(CaptureRequest.JPEG_QUALITY, CAPTURE_JPEG_QUALITY);
             session.capture(still.build(), null, handler);
         } catch (CameraAccessException | IllegalStateException e) {
@@ -408,14 +442,10 @@ final class LiveCamera {
         thread.quitSafely();
     }
 
-    private static String backCameraId(CameraManager manager) throws CameraAccessException {
-        for (String id : manager.getCameraIdList()) {
-            Integer facing = manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
-            if (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) {
-                return id;
-            }
+    private void applyZoom(CaptureRequest.Builder request) {
+        if (lens.zoom() != 1f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            request.set(CaptureRequest.CONTROL_ZOOM_RATIO, lens.zoom());
         }
-        return null;
     }
 
     private static Size largestFourByThree(Size[] sizes) {

@@ -16,6 +16,9 @@ import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.PopupMenu;
+import java.util.function.Consumer;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -46,6 +49,11 @@ public class ConversationActivity extends Activity {
     private ScrollView messagesScroll;
     private EditText input;
     private TextView sendButton;
+    private TextView titleCall;
+    private FrameLayout cameraPane;
+    private ImageView cameraView;
+    private PreviewFrame shownFrame;
+    private final Consumer<PreviewFrame> cameraSink = this::showCameraFrame;
     private boolean canSend;
     private int menuWidth;
     private boolean menuOpen;
@@ -89,6 +97,7 @@ public class ConversationActivity extends Activity {
 
     @Override
     protected void onPause() {
+        CameraService.previewSinks.remove(cameraSink);
         unregisterReceiver(changes);
         super.onPause();
     }
@@ -159,7 +168,14 @@ public class ConversationActivity extends Activity {
         title = text("", 18, TEXT);
         title.setPadding(dp(10), 0, 0, 0);
         bar.addView(title);
+        titleCall = text("\u260E\uFE0E", 16, GREEN);
+        titleCall.setPadding(dp(10), 0, 0, 0);
+        titleCall.setContentDescription("Voice call on");
+        titleCall.setVisibility(View.GONE);
+        bar.addView(titleCall);
         page.addView(bar);
+        page.addView(cameraPane(), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            getResources().getDisplayMetrics().heightPixels / 2));
         messages = new LinearLayout(this);
         messages.setOrientation(LinearLayout.VERTICAL);
         messages.setPadding(dp(12), dp(8), dp(12), dp(16));
@@ -187,18 +203,119 @@ public class ConversationActivity extends Activity {
         field.setCornerRadius(dp(22));
         input.setBackground(field);
         row.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        sendButton = text("\u27A4", 20, TEXT);
-        sendButton.setGravity(Gravity.CENTER);
+        FrameLayout sendCircle = new FrameLayout(this);
         GradientDrawable circle = new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
         circle.setColor(BUTTON_RED);
-        sendButton.setBackground(circle);
+        sendCircle.setBackground(circle);
+        sendButton = text("\u27A4", 20, TEXT);
+        sendButton.setGravity(Gravity.CENTER);
         sendButton.setContentDescription("Send");
         sendButton.setOnClickListener(view -> sendTyped());
-        LinearLayout.LayoutParams round = new LinearLayout.LayoutParams(dp(44), dp(44));
+        sendCircle.addView(sendButton, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView more = text("\u25BE", 12, TEXT);
+        more.setGravity(Gravity.CENTER);
+        more.setContentDescription("Call and camera");
+        more.setOnClickListener(this::showCallList);
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(dp(48), dp(16));
+        corner.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        sendCircle.addView(more, corner);
+        LinearLayout.LayoutParams round = new LinearLayout.LayoutParams(dp(48), dp(48));
         round.setMargins(dp(8), 0, 0, 0);
-        row.addView(sendButton, round);
+        row.addView(sendCircle, round);
         return row;
+    }
+
+    private void showCallList(View anchor) {
+        PopupMenu list = new PopupMenu(this, anchor);
+        boolean callOn = VoiceService.callOnNow;
+        if (callOn) {
+            list.getMenu().add(VoiceService.mutedNow ? "\uD83C\uDF99 Unmute" : "\uD83D\uDD07 Mute");
+            list.getMenu().add("\u260E Hang up");
+        } else {
+            list.getMenu().add("\uD83C\uDF99 Voice call");
+        }
+        list.getMenu().add(CameraService.modeOn() ? "\uD83D\uDCF7 Camera off" : "\uD83D\uDCF7 Camera on");
+        list.setOnMenuItemClickListener(item -> {
+            String label = item.getTitle().toString();
+            if (label.endsWith("Voice call")) {
+                send("call start");
+            } else if (label.endsWith("Hang up")) {
+                send("call hangup");
+            } else if (label.endsWith("Unmute")) {
+                send("call unmute");
+            } else if (label.endsWith("Mute")) {
+                send("call mute");
+            } else if (label.endsWith("Camera on")) {
+                turnCameraOn();
+            } else if (label.endsWith("Camera off")) {
+                stopService(new Intent(this, CameraService.class));
+            }
+            return true;
+        });
+        list.show();
+    }
+
+    private void turnCameraOn() {
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            startActivity(new Intent(this, CameraModeActivity.class));
+            return;
+        }
+        try {
+            startForegroundService(new Intent(this, CameraService.class));
+        } catch (RuntimeException refused) {
+            AppLog.info("conversation page: camera refused " + refused.getClass().getSimpleName());
+        }
+    }
+
+    private View cameraPane() {
+        cameraPane = new FrameLayout(this);
+        cameraPane.setBackgroundColor(Color.BLACK);
+        cameraPane.setVisibility(View.GONE);
+        cameraView = new ImageView(this);
+        cameraView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        cameraView.setOnTouchListener((view, motion) -> {
+            if (motion.getActionMasked() == MotionEvent.ACTION_UP && motion.getEventTime() - motion.getDownTime() < 500) {
+                focusAt(motion.getX(), motion.getY());
+            }
+            return true;
+        });
+        cameraPane.addView(cameraView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        cameraPane.addView(CameraSwitchButton.create(this, 44), CameraSwitchButton.atRightEdge(this, 44, 12));
+        return cameraPane;
+    }
+
+    private void showCameraPane(boolean on) {
+        cameraPane.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (on) {
+            CameraService.previewSinks.add(cameraSink);
+        } else {
+            CameraService.previewSinks.remove(cameraSink);
+            cameraView.setImageDrawable(null);
+            shownFrame = null;
+        }
+    }
+
+    private void showCameraFrame(PreviewFrame frame) {
+        cameraView.post(() -> {
+            if (cameraPane.getVisibility() == View.VISIBLE) {
+                cameraView.setImageBitmap(frame.picture);
+                shownFrame = frame;
+            }
+        });
+    }
+
+    private void focusAt(float x, float y) {
+        PreviewFrame frame = shownFrame;
+        CameraService service = CameraService.current;
+        if (frame == null || service == null) {
+            return;
+        }
+        FocusSpot spot = FocusSpot.underTouch(x, y, cameraView.getWidth(), cameraView.getHeight(), 0,
+            frame.picture.getWidth(), frame.picture.getHeight(), frame.rotation);
+        if (spot != null && service.focusOn(spot)) {
+            FocusRing.showOn(cameraView, x, y, getResources().getDisplayMetrics().density);
+        }
     }
 
     private void sendTyped() {
@@ -261,6 +378,8 @@ public class ConversationActivity extends Activity {
         input.setEnabled(canSend);
         input.setHint(canSend ? "Message" : session == null ? "No conversation selected" : "Conversation offline");
         sendButton.setAlpha(canSend ? 1f : 0.35f);
+        titleCall.setVisibility(VoiceService.callOnNow && session != null && session.green ? View.VISIBLE : View.GONE);
+        showCameraPane(CameraService.modeOn());
         setDotColor(titleDot, session != null && session.green ? GREEN : GREY);
         messages.removeAllViews();
         if (session == null) {
@@ -310,7 +429,7 @@ public class ConversationActivity extends Activity {
         }
         View led = dot(session.green ? GREEN : GREY);
         row.addView(led, new LinearLayout.LayoutParams(dp(10), dp(10)));
-        if (session.selected && session.green) {
+        if (session.selected && session.green && VoiceService.callOnNow) {
             TextView call = text("\u260E\uFE0E", 15, GREEN);
             call.setPadding(dp(8), 0, 0, 0);
             call.setContentDescription("Active call");

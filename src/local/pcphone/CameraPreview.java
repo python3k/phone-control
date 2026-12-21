@@ -38,7 +38,9 @@ final class CameraPreview {
     private final IntSupplier panelCenterY;
     private final IntSupplier panelTopEdge;
     private final IntSupplier panelCenterX;
-    private ImageView view;
+    private final java.util.function.Consumer<PreviewFrame> sink = this::showFrame;
+    private android.widget.FrameLayout view;
+    private ImageView image;
     private WindowManager.LayoutParams layout;
     private int rememberedX = Integer.MIN_VALUE;
     private int rememberedY;
@@ -71,7 +73,7 @@ final class CameraPreview {
         if (view == null) {
             addView();
         }
-        CameraService.previewSink = this::showFrame;
+        CameraService.previewSinks.add(sink);
     }
 
     void flashShutter() {
@@ -80,7 +82,7 @@ final class CameraPreview {
             if (temporary) {
                 addView();
             }
-            ImageView flashed = view;
+            ImageView flashed = image;
             ColorDrawable white = new ColorDrawable(Color.WHITE);
             flashed.setForeground(white);
             ValueAnimator fade = ValueAnimator.ofInt(FLASH_PEAK_ALPHA, 0);
@@ -104,7 +106,7 @@ final class CameraPreview {
     }
 
     void hide() {
-        CameraService.previewSink = null;
+        CameraService.previewSinks.remove(sink);
         if (view == null) {
             return;
         }
@@ -112,6 +114,7 @@ final class CameraPreview {
         rememberedY = layout.y;
         windowManager.removeView(view);
         view = null;
+        image = null;
         shownFrame = null;
     }
 
@@ -119,7 +122,7 @@ final class CameraPreview {
         mainHandler.post(() -> {
             if (view != null) {
                 matchWindowToFrame(frame.picture);
-                view.setImageBitmap(frame.picture);
+                image.setImageBitmap(frame.picture);
                 shownFrame = frame;
             }
         });
@@ -133,13 +136,14 @@ final class CameraPreview {
             layout.width = width;
             layout.height = height;
             placeAroundPanel(landscape);
-            FocusRing.removeFrom(view);
+            FocusRing.removeFrom(image);
             windowManager.updateViewLayout(view, layout);
         }
     }
 
     private void addView() {
-        ImageView image = new ImageView(context);
+        ImageView picture = new ImageView(context);
+        ImageView image = picture;
         image.setBackgroundColor(RED);
         image.setImageDrawable(new android.graphics.drawable.ColorDrawable(Color.BLACK));
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -161,8 +165,12 @@ final class CameraPreview {
             layout.y = rememberedY;
         }
         image.setOnTouchListener((touched, motion) -> onTouch(motion));
-        windowManager.addView(image, layout);
-        view = image;
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(context);
+        frame.addView(image, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        frame.addView(CameraSwitchButton.create(context, 28), CameraSwitchButton.atRightEdge(context, 28, 4));
+        windowManager.addView(frame, layout);
+        view = frame;
+        this.image = picture;
     }
 
     private void placeAroundPanel(boolean landscape) {
@@ -214,14 +222,14 @@ final class CameraPreview {
         if (view == null || shownFrame == null) {
             return null;
         }
-        return FocusSpot.underTouch(x, y, view.getWidth(), view.getHeight(), borderPixels(),
+        return FocusSpot.underTouch(x, y, image.getWidth(), image.getHeight(), borderPixels(),
             shownFrame.picture.getWidth(), shownFrame.picture.getHeight(), shownFrame.rotation);
     }
 
     private void focusOnPressedSpot() {
         CameraService service = CameraService.current;
         if (view != null && pressedSpot != null && service != null && service.focusOn(pressedSpot)) {
-            FocusRing.showOn(view, pressedX, pressedY, density);
+            FocusRing.showOn(image, pressedX, pressedY, density);
         }
     }
 

@@ -17,7 +17,8 @@ public class CameraService extends Service {
 
     static volatile CameraService current;
     static volatile String lastStartError = "";
-    static volatile Consumer<PreviewFrame> previewSink;
+    static final java.util.Set<Consumer<PreviewFrame>> previewSinks = new java.util.concurrent.CopyOnWriteArraySet<>();
+    static volatile CameraLens lens = CameraLens.WIDE;
 
     private static final String CHANNEL_ID = "pcphone_camera";
     private static final int NOTIFICATION_ID = 2;
@@ -35,6 +36,7 @@ public class CameraService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        lens = CameraLens.WIDE;
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL_ID, "PC Phone camera", NotificationManager.IMPORTANCE_LOW));
         try {
@@ -52,7 +54,7 @@ public class CameraService extends Service {
         lastStartError = "";
         current = this;
         AppLog.info("camera service started, camera is opening");
-        live = new LiveCamera(this, this::showPreview, this::cameraLost);
+        live = new LiveCamera(this, lens, this::showPreview, this::cameraLost);
         live.open(this::cameraIsReady, this::cameraFailedToOpen);
         announceChange();
         return START_NOT_STICKY;
@@ -105,6 +107,33 @@ public class CameraService extends Service {
         });
     }
 
+    // Every camera start opens the main lens; a switch lasts until the camera closes and is not remembered.
+    void switchLens() {
+        mainHandler.post(() -> {
+            if (current != this || live == null || capturing) {
+                return;
+            }
+            lens = nextLens();
+            AppLog.info("camera lens switched to " + lens.label);
+            live.close();
+            ready = false;
+            live = new LiveCamera(this, lens, this::showPreview, this::cameraLost);
+            live.open(this::cameraIsReady, this::cameraFailedToOpen);
+            announceChange();
+        });
+    }
+
+    private CameraLens nextLens() {
+        try {
+            android.hardware.camera2.CameraManager manager = getSystemService(android.hardware.camera2.CameraManager.class);
+            java.util.List<CameraLens.BackCamera> backCameras = LiveCamera.backCameras(manager);
+            return lens.next(backCameras, LiveCamera.maxZoom(manager, CameraLens.WIDE.cameraId(backCameras)));
+        } catch (android.hardware.camera2.CameraAccessException | RuntimeException e) {
+            AppLog.info("camera lens switch failed: " + e.getClass().getSimpleName());
+            return lens;
+        }
+    }
+
     static boolean modeOn() {
         return current != null;
     }
@@ -115,8 +144,7 @@ public class CameraService extends Service {
     }
 
     private void showPreview(PreviewFrame frame) {
-        Consumer<PreviewFrame> sink = previewSink;
-        if (sink != null) {
+        for (Consumer<PreviewFrame> sink : previewSinks) {
             sink.accept(frame);
         }
     }
