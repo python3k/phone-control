@@ -69,9 +69,25 @@ public class ConversationActivity extends Activity {
     private final BroadcastReceiver changes = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+            if (CameraFrames.ACTION_FRAME_TAKEN.equals(intent.getAction())) {
+                if (CameraService.pageShown() && cameraPane.getVisibility() == View.VISIBLE) {
+                    flashShutter();
+                }
+                return;
+            }
             refresh();
         }
     };
+
+    // The same white flash as the floating camera pane, so a picture taken is seen in either place.
+    private void flashShutter() {
+        android.graphics.drawable.ColorDrawable white = new android.graphics.drawable.ColorDrawable(Color.WHITE);
+        cameraView.setForeground(white);
+        android.animation.ValueAnimator fade = android.animation.ValueAnimator.ofInt(CameraPreview.FLASH_PEAK_ALPHA, 0);
+        fade.setDuration(CameraPreview.FLASH_MS);
+        fade.addUpdateListener(animation -> white.setAlpha((int) animation.getAnimatedValue()));
+        fade.start();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -97,6 +113,7 @@ public class ConversationActivity extends Activity {
         super.onResume();
         IntentFilter filter = new IntentFilter(VoiceService.ACTION_SESSIONS_CHANGED);
         filter.addAction(VoiceService.ACTION_MODE_CHANGED);
+        filter.addAction(CameraFrames.ACTION_FRAME_TAKEN);
         registerReceiver(changes, filter, Context.RECEIVER_NOT_EXPORTED);
         refresh();
     }

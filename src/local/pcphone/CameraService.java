@@ -33,6 +33,8 @@ public class CameraService extends Service {
     private boolean capturing;
     private volatile boolean ready;
     private LiveCamera live;
+    private boolean switching;
+    private static final long SWITCH_CLOSE_WAIT_MS = 1500;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -122,10 +124,26 @@ public class CameraService extends Service {
             }
             lens = nextLens();
             AppLog.info("camera lens switched to " + lens.label);
-            live.close();
             ready = false;
-            live = new LiveCamera(this, lens, this::showPreview, this::cameraLost);
-            live.open(this::cameraIsReady, this::cameraFailedToOpen);
+            LiveCamera old = live;
+            live = null;
+            switching = true;
+            Runnable openNext = () -> {
+                if (current != this || live != null) {
+                    return;
+                }
+                live = new LiveCamera(this, lens, this::showPreview, this::cameraLost);
+                live.open(() -> {
+                    switching = false;
+                    cameraIsReady();
+                }, this::lensFailedToOpen);
+                announceChange();
+            };
+            mainHandler.postDelayed(openNext, SWITCH_CLOSE_WAIT_MS);
+            old.close(() -> {
+                mainHandler.removeCallbacks(openNext);
+                openNext.run();
+            });
             announceChange();
         });
     }
@@ -179,6 +197,32 @@ public class CameraService extends Service {
         for (Consumer<PreviewFrame> sink : previewSinks) {
             sink.accept(frame);
         }
+    }
+
+    // A lens that fails to open falls back to the main lens once, so a switch never closes the camera view.
+    private void lensFailedToOpen(String reason) {
+        mainHandler.post(() -> {
+            if (current != this) {
+                return;
+            }
+            if (lens == CameraLens.WIDE) {
+                switching = false;
+                cameraFailedToOpen(reason);
+                return;
+            }
+            AppLog.info("camera lens " + lens.label + " did not open (" + reason + "), back to the main lens");
+            lens = CameraLens.WIDE;
+            LiveCamera failed = live;
+            live = null;
+            failed.close(() -> {
+                live = new LiveCamera(this, lens, this::showPreview, this::cameraLost);
+                live.open(() -> {
+                    switching = false;
+                    cameraIsReady();
+                }, this::cameraFailedToOpen);
+                announceChange();
+            });
+        });
     }
 
     private void cameraFailedToOpen(String reason) {

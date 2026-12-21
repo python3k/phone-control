@@ -25,8 +25,8 @@ final class CameraPreview {
     private static final int SIDE_DP = 12;
     private static final int BORDER_DP = 2;
     private static final int RED = 0xFFC62828;
-    private static final int FLASH_MS = 350;
-    private static final int FLASH_PEAK_ALPHA = 230;
+    static final int FLASH_MS = 350;
+    static final int FLASH_PEAK_ALPHA = 230;
     private static final int TEMPORARY_VIEW_MS = 650;
 
     private final Context context;

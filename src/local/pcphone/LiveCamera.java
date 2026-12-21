@@ -76,6 +76,7 @@ final class LiveCamera {
     private boolean stillWaitsForScan;
     private volatile TapFocus tapFocus;
     private FocusScan scan;
+    private volatile Runnable whenClosed;
 
     LiveCamera(Context context, CameraLens lens, Consumer<PreviewFrame> onPreview, Consumer<String> onLost) {
         this.context = context;
@@ -150,10 +151,26 @@ final class LiveCamera {
     }
 
     void close() {
+        close(null);
+    }
+
+    // afterClosed runs on the main thread once Android has really let go of the camera (onClosed), so another
+    // camera can be opened without "camera in use"; without an open device it runs at once.
+    void close(Runnable afterClosed) {
+        whenClosed = afterClosed;
         if (handler == null) {
+            runWhenClosed();
             return;
         }
         handler.post(this::release);
+    }
+
+    private void runWhenClosed() {
+        Runnable next = whenClosed;
+        whenClosed = null;
+        if (next != null) {
+            new Handler(android.os.Looper.getMainLooper()).post(next);
+        }
     }
 
     private void openBackCamera(Runnable onReady, Consumer<String> onFailure) {
@@ -179,6 +196,11 @@ final class LiveCamera {
                 public void onOpened(CameraDevice opened) {
                     device = opened;
                     createSession(onReady, onFailure);
+                }
+
+                @Override
+                public void onClosed(CameraDevice camera) {
+                    runWhenClosed();
                 }
 
                 @Override
@@ -432,6 +454,8 @@ final class LiveCamera {
         }
         if (device != null) {
             device.close();
+        } else {
+            runWhenClosed();
         }
         if (previewReader != null) {
             previewReader.close();
