@@ -12,16 +12,16 @@ final class EngineRouteRule {
         return audioRouteAuto;
     }
 
-    static boolean voiceOnPhoneSpeaker(boolean whisperEngine, boolean communicationRouteTaken) {
-        return whisperEngine && !communicationRouteTaken;
+    static boolean voiceOnPhoneSpeaker(boolean communicationRouteTaken) {
+        return !communicationRouteTaken;
     }
 
     static String carBlockedBy(boolean audioRouteAuto) {
         return audioRouteAuto ? CAR_ALLOWED : BLOCKED_BY_AUDIO_SETTING;
     }
 
-    static boolean carLinkHealthy(boolean deviceIsCar, boolean modeHeld, String link, boolean inputLive) {
-        return deviceIsCar && modeHeld && inputLive
+    static boolean carLinkHealthy(boolean deviceIsCar, boolean modeHeld, String link) {
+        return deviceIsCar && modeHeld
             && !link.equals("voice_channel_closed") && !link.equals("hands_free_disconnected");
     }
 }

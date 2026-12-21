@@ -11,7 +11,7 @@ import android.view.animation.LinearInterpolator;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, WAVES, ROBOT, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, STOP, PAUSE, PLAY, SHIELD_ON, SHIELD_OFF, TERMINAL, CAPTIONS, CAPTIONS_OFF, TRANSLATE, TRANSLATE_OFF, SCREENSHOT, WRENCH, COG }
+    enum Glyph { SPARK, WAVES, ROBOT, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, SHIELD_ON, SHIELD_OFF, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG }
 
     private static final float GRID = 24f;
     private static final float[] WAVE_HEIGHTS = {0.30f, 0.60f, 0.90f, 0.55f, 0.28f};
@@ -125,24 +125,14 @@ final class GlyphView extends View {
             drawWrench(canvas);
         } else if (glyph == Glyph.COG) {
             drawCog(canvas);
-        } else if (glyph == Glyph.TRANSLATE) {
-            drawTranslate(canvas, true);
-        } else if (glyph == Glyph.TRANSLATE_OFF) {
-            drawTranslate(canvas, false);
         } else if (glyph == Glyph.CAPTIONS) {
             drawCaptions(canvas, true);
         } else if (glyph == Glyph.CAPTIONS_OFF) {
             drawCaptions(canvas, false);
-        } else if (glyph == Glyph.STOP) {
-            drawStop(canvas);
         } else if (glyph == Glyph.SHIELD_ON) {
             drawShield(canvas, true);
         } else if (glyph == Glyph.SHIELD_OFF) {
             drawShield(canvas, false);
-        } else if (glyph == Glyph.PAUSE) {
-            drawPause(canvas);
-        } else {
-            drawPlay(canvas);
         }
         canvas.restore();
     }
@@ -273,21 +263,6 @@ final class GlyphView extends View {
         }
     }
 
-    private void drawTranslate(Canvas canvas, boolean on) {
-        fill.setColor(0xFFFFFFFF);
-        fill.setTextAlign(Paint.Align.CENTER);
-        fill.setTextSize(11f);
-        canvas.drawText("\u6587", 8f, 11.5f, fill);
-        fill.setTextSize(12f);
-        canvas.drawText("A", 16.5f, 20.5f, fill);
-        if (!on) {
-            cut.setStrokeWidth(5.2f);
-            canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, cut);
-            stroke.setStrokeWidth(2.4f);
-            canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, stroke);
-        }
-    }
-
     private void drawCaptions(Canvas canvas, boolean on) {
         stroke.setStrokeWidth(2f);
         stroke.setStrokeJoin(Paint.Join.ROUND);
@@ -357,26 +332,5 @@ final class GlyphView extends View {
             stroke.setStrokeWidth(2.6f);
             canvas.drawLine(5f, 4f, 19f, 20f, stroke);
         }
-    }
-
-    private void drawStop(Canvas canvas) {
-        rect.set(6f, 6f, 18f, 18f);
-        canvas.drawRoundRect(rect, 2f, 2f, fill);
-    }
-
-    private void drawPause(Canvas canvas) {
-        rect.set(6.5f, 5f, 10.5f, 19f);
-        canvas.drawRoundRect(rect, 1.5f, 1.5f, fill);
-        rect.set(13.5f, 5f, 17.5f, 19f);
-        canvas.drawRoundRect(rect, 1.5f, 1.5f, fill);
-    }
-
-    private void drawPlay(Canvas canvas) {
-        android.graphics.Path triangle = new android.graphics.Path();
-        triangle.moveTo(7f, 5f);
-        triangle.lineTo(7f, 19f);
-        triangle.lineTo(19f, 12f);
-        triangle.close();
-        canvas.drawPath(triangle, fill);
     }
 }

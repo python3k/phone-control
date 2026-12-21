@@ -66,8 +66,6 @@ public class KeyService extends AccessibilityService {
             this,
             windowManager,
             () -> sendToVoiceService(VoiceService.ACTION_TOGGLE_MUTE),
-            () -> sendToVoiceService(VoiceService.ACTION_TOGGLE_SPEECH_PAUSE),
-            () -> sendToVoiceService(VoiceService.ACTION_SKIP_SPEECH),
             () -> sendToVoiceService(VoiceService.ACTION_TOGGLE_CONNECTED_ONLY),
             cameraEye::toggle,
             cameraEye::cycleRoute,
@@ -75,7 +73,6 @@ public class KeyService extends AccessibilityService {
             cameraEye::snapshot,
             this::openTermux,
             () -> sendToVoiceService(VoiceService.ACTION_TOGGLE_CAPTIONS),
-            () -> sendToVoiceService(VoiceService.ACTION_TOGGLE_TRANSLATION),
             this::openSettings,
             this::takeScreenshotWithoutOverlays,
             () -> sendToVoiceService(VoiceService.ACTION_DIAGNOSE_TAP));
@@ -192,16 +189,15 @@ public class KeyService extends AccessibilityService {
 
     private void refreshPanel() {
         boolean speaking = VoiceService.speakingNow;
-        boolean speechPaused = VoiceService.speechPausedNow;
         CameraFrames frames = CameraFrames.current;
         panel.setCameraState(CameraService.modeOn(), frames != null && frames.intervalOn());
         cameraEye.syncStrip();
         cameraPreview.showWhileCameraIsOn();
-        panel.setPaneState(VoiceService.captionsNow, VoiceService.translationNow);
+        panel.setPaneState(VoiceService.captionsNow);
         panel.setDiagnoseState(VoiceService.diagnoseFixArmedNow);
         panel.setTranscriptionState(VoiceService.transcribingNow);
         captionPane.setVisible(VoiceService.captionsNow);
-        panel.setState(speaking, speechPaused, VoiceService.mutedNow, VoiceService.ackSerial, VoiceService.claudeConnectedNow, VoiceService.connectedOnlyNow, VoiceService.whisperEngineNow);
+        panel.setState(speaking, VoiceService.mutedNow, VoiceService.ackSerial, VoiceService.claudeConnectedNow, VoiceService.connectedOnlyNow);
         if (VoiceService.panelWanted) {
             panel.show();
         } else {

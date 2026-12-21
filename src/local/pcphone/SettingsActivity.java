@@ -73,7 +73,6 @@ public class SettingsActivity extends Activity {
 
     private void showRows() {
         SharedPreferences stored = settings();
-        String engine = stored.getString(VoiceService.ENGINE_KEY, VoiceService.ENGINE_WHISPER);
         String model = stored.getString(VoiceService.MODEL_KEY, WhisperListening.DEFAULT_MODEL);
         String savedLanguages = LanguageAllowList.normalize(stored.getString(VoiceService.LANGUAGES_KEY, LanguageAllowList.AUTO));
         languages = savedLanguages == null ? LanguageAllowList.AUTO : savedLanguages;
@@ -87,7 +86,6 @@ public class SettingsActivity extends Activity {
             rows.addView(licensesRow());
             return;
         }
-        rows.addView(choiceRow("Listening engine", engine, new String[] {"whisper", "system"}, "config engine "));
         rows.addView(choiceRow("Whisper model", model, new String[] {"base", "tiny"}, "config model "));
         rows.addView(row("Whisper languages", describeLanguages(languages), view -> showLanguageList(false)));
         rows.addView(choiceRow("Wait before sending (seconds)", seconds(waitMs), WAIT_CHOICES, "config wait "));

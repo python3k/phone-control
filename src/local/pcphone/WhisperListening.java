@@ -155,7 +155,7 @@ final class WhisperListening {
             throw new IllegalStateException("the microphone is not recording with the Whisper engine");
         }
         if (VoiceService.captionsNow) {
-            throw new IllegalStateException("captions or translation is on: only call mode can be captured");
+            throw new IllegalStateException("captions are on: only call mode can be captured");
         }
         SampleRequest request = new SampleRequest(new SoundSample(seconds, stats.frames), whenDone);
         if (!sampleRequest.compareAndSet(null, request)) {

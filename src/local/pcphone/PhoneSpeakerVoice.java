@@ -43,7 +43,6 @@ final class PhoneSpeakerVoice {
     private boolean[] ready = new boolean[0];
     private int playing = -1;
     private int generation;
-    private boolean paused;
     private MediaPlayer player;
     private AudioDeviceInfo speaker;
 
@@ -68,7 +67,6 @@ final class PhoneSpeakerVoice {
         sentences = SpeechSentences.split(text, from);
         ready = new boolean[sentences.size()];
         playing = 0;
-        paused = false;
         if (sentences.isEmpty()) {
             int emptyGeneration = generation;
             mainHandler.post(() -> finishIfCurrent(emptyGeneration));
@@ -98,33 +96,14 @@ final class PhoneSpeakerVoice {
             return;
         }
         ready[index] = true;
-        if (index == playing && player == null && !paused) {
+        if (index == playing && player == null) {
             play(index);
-        }
-    }
-
-    void pause() {
-        paused = true;
-        if (player != null && player.isPlaying()) {
-            player.pause();
-        }
-    }
-
-    void resume() {
-        paused = false;
-        if (player != null) {
-            player.start();
-            return;
-        }
-        if (playing >= 0 && playing < ready.length && ready[playing]) {
-            play(playing);
         }
     }
 
     void stop() {
         generation++;
         utteranceId = null;
-        paused = false;
         playing = -1;
         releasePlayer();
         deleteFiles();
@@ -186,7 +165,7 @@ final class PhoneSpeakerVoice {
             finishIfCurrent(playGeneration);
             return;
         }
-        if (ready[playing] && !paused) {
+        if (ready[playing]) {
             play(playing);
         }
     }

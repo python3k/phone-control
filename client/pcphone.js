@@ -18,13 +18,10 @@ const usage = [
   'pcphone events [--timeout SECONDS]            print every event as JSON',
   'pcphone say TEXT...                           speak TEXT on the phone, wait until done',
   'pcphone stop-speaking                         stop the spoken answer',
-  'pcphone pause-speech | resume-speech          pause the spoken answer and continue it later',
-  'pcphone config [wait SECONDS | audio auto|phone | connected-only on|off | barge-in on|off | call-guard on|off | echo on|off | engine system|whisper | model base|tiny (base by default) | languages auto|en,nl,...]   show the settings, choose the listening engine (whisper, the default built-in Whisper model, or system), set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone), or whether the microphone listens only while an AI is attached (on, the default); echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
+  'pcphone config [wait SECONDS | audio auto|phone | connected-only on|off | barge-in on|off | call-guard on|off | echo on|off | model base|tiny (base by default) | languages auto|en,nl,...]   show the settings, choose the Whisper model, set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone), or whether the microphone listens only while an AI is attached (on, the default); echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
   'pcphone audio                                 show which audio devices are connected and whether the car route is in use',
   'pcphone pause | resume | status | quit',
   'pcphone received                              the AI tells the app it got the request: the green dot pulses for 5 seconds',
-  'pcphone translate-watch [--timeout SECONDS]   translation mode: print one JSON line per phrase to translate (id, language, target, text)',
-  'pcphone translation ID TEXT                   translation mode: send the translated TEXT for phrase ID, shown in the pane',
   'pcphone tap X Y | swipe X1 Y1 X2 Y2 [MS]     tap or swipe at screen pixels',
   'pcphone back | home | recents | notifications',
   'pcphone click TEXT | type TEXT                click the item named TEXT, type into the focused field',
@@ -92,22 +89,7 @@ function exitAfter(seconds) {
   }
 }
 
-if (command === 'translate-watch') {
-  const attach = () => {
-    const socket = connect((event) => {
-      if (event.event === 'translate') {
-        console.log(JSON.stringify({ id: event.id, language: event.language, target: event.target, text: event.text }));
-      }
-    }, () => setTimeout(attach, RECONNECT_DELAY_MS), () => {});
-    socket.write('subscribe\n');
-  };
-  attach();
-  exitAfter(optionValue('--timeout'));
-} else if (command === 'translation') {
-  const id = rest[0];
-  const text = rest.slice(1).join(' ');
-  oneShot('translation ' + id + ' ' + text);
-} else if (command === 'listen' || command === 'events') {
+if (command === 'listen' || command === 'events') {
   const once = rest.includes('--once');
   const attach = () => {
     const socket = connect((event) => {
@@ -143,7 +125,7 @@ if (command === 'translate-watch') {
 } else if (command === 'quit') {
   clearCameraFrames(CAMERA_DIR);
   oneShot(command);
-} else if (command === 'pause-speech' || command === 'resume-speech' || command === 'pause' || command === 'resume' || command === 'received') {
+} else if (command === 'pause' || command === 'resume' || command === 'received') {
   oneShot(command);
 } else if (command === 'audio') {
   const socket = connect((event) => {

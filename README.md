@@ -8,7 +8,7 @@ An Android app, **PC Phone**, that gives an AI assistant running on the phone it
 Termux) a voice, ears, eyes and hands on that phone. The assistant can:
 
 - listen to you and speak its answers, also through a car or headset over Bluetooth,
-- show live captions and translations of what is said,
+- show live captions of what is said,
 - read the screen, tap, swipe and type,
 - take screenshots and, when you allow it, camera pictures.
 

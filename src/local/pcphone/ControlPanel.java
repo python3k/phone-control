@@ -59,15 +59,12 @@ final class ControlPanel {
     private final Context context;
     private final WindowManager windowManager;
     private final Runnable onMuteSwitch;
-    private final Runnable onSpeechPause;
-    private final Runnable onSpeechStop;
     private final Runnable onConnectedOnlySwitch;
     private final Runnable onCameraEye;
     private final Runnable onCameraEyeLongPress;
     private final Runnable onSnapshot;
     private final Runnable onOpenTermux;
     private final Runnable onToggleCaptions;
-    private final Runnable onToggleTranslation;
     private final Runnable onOpenSettings;
     private final Runnable onCameraInterval;
     private final Runnable onScreenshot;
@@ -79,7 +76,6 @@ final class ControlPanel {
     private final GlyphView bubbleIcon;
     private final GlyphView muteIcon;
     private final GlyphView connectedOnlyIcon;
-    private final GlyphView speechPauseIcon;
     private final GlyphView eyeIcon;
     private final FrameLayout eye;
     private final GlyphView intervalIcon;
@@ -90,13 +86,9 @@ final class ControlPanel {
     private final FrameLayout termux;
     private final FrameLayout captions;
     private final GlyphView captionsIcon;
-    private final FrameLayout translation;
-    private final GlyphView translationIcon;
     private final FrameLayout settings;
     private final FrameLayout mute;
     private final FrameLayout connectedOnlySwitch;
-    private final FrameLayout speechPause;
-    private final FrameLayout speechStop;
     private final View listeningDot;
     private final View transcriptionDot;
     private final ValueAnimator ackPulse = ValueAnimator.ofFloat(0f, 1f);
@@ -108,17 +100,14 @@ final class ControlPanel {
     private ValueAnimator openAnimation;
     private final Map<View, int[]> optionOffsets = new HashMap<>();
     private boolean speaking;
-    private boolean speechPaused;
     private boolean muted;
     private int lastAckSerial;
     private float ackBrightness;
     private boolean claudeConnected;
     private boolean connectedOnly = true;
-    private boolean whisperEngine;
     private boolean cameraOn;
     private boolean cameraIntervalOn;
     private boolean captionsOn;
-    private boolean translationOn;
     private boolean diagnoseFixArmed;
     private boolean transcribing;
     private boolean eyeLongPressFired;
@@ -132,20 +121,17 @@ final class ControlPanel {
     private float lastRawX;
     private float lastRawY;
 
-    ControlPanel(Context context, WindowManager windowManager, Runnable onMuteSwitch, Runnable onSpeechPause,
-                 Runnable onSpeechStop, Runnable onConnectedOnlySwitch, Runnable onCameraEye, Runnable onCameraEyeLongPress, Runnable onCameraInterval, Runnable onSnapshot, Runnable onOpenTermux, Runnable onToggleCaptions, Runnable onToggleTranslation, Runnable onOpenSettings, Runnable onScreenshot, Runnable onDiagnose) {
+    ControlPanel(Context context, WindowManager windowManager, Runnable onMuteSwitch,
+                 Runnable onConnectedOnlySwitch, Runnable onCameraEye, Runnable onCameraEyeLongPress, Runnable onCameraInterval, Runnable onSnapshot, Runnable onOpenTermux, Runnable onToggleCaptions, Runnable onOpenSettings, Runnable onScreenshot, Runnable onDiagnose) {
         this.context = context;
         this.windowManager = windowManager;
         this.onMuteSwitch = onMuteSwitch;
-        this.onSpeechPause = onSpeechPause;
-        this.onSpeechStop = onSpeechStop;
         this.onConnectedOnlySwitch = onConnectedOnlySwitch;
         this.onCameraEye = onCameraEye;
         this.onCameraEyeLongPress = onCameraEyeLongPress;
         this.onSnapshot = onSnapshot;
         this.onOpenTermux = onOpenTermux;
         this.onToggleCaptions = onToggleCaptions;
-        this.onToggleTranslation = onToggleTranslation;
         this.onOpenSettings = onOpenSettings;
         this.onCameraInterval = onCameraInterval;
         this.onScreenshot = onScreenshot;
@@ -161,8 +147,6 @@ final class ControlPanel {
         mute = option(muteIcon);
         connectedOnlyIcon = new GlyphView(context);
         connectedOnlySwitch = option(connectedOnlyIcon);
-        speechPauseIcon = new GlyphView(context);
-        speechPause = option(speechPauseIcon);
         eyeIcon = new GlyphView(context);
         eye = option(eyeIcon);
         intervalIcon = new GlyphView(context);
@@ -175,8 +159,6 @@ final class ControlPanel {
         termux = option(termuxIcon);
         captionsIcon = new GlyphView(context);
         captions = option(captionsIcon);
-        translationIcon = new GlyphView(context);
-        translation = option(translationIcon);
         GlyphView settingsIcon = new GlyphView(context);
         settingsIcon.setGlyph(GlyphView.Glyph.COG);
         settings = option(settingsIcon);
@@ -186,9 +168,6 @@ final class ControlPanel {
         GlyphView diagnoseIcon = new GlyphView(context);
         diagnoseIcon.setGlyph(GlyphView.Glyph.WRENCH);
         diagnose = option(diagnoseIcon);
-        GlyphView speechStopIcon = new GlyphView(context);
-        speechStopIcon.setGlyph(GlyphView.Glyph.STOP);
-        speechStop = option(speechStopIcon);
         listeningDot = new View(context);
         FrameLayout.LayoutParams dotLayout = new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         dotLayout.bottomMargin = dp(DOT_BOTTOM_MARGIN_DP);
@@ -214,27 +193,21 @@ final class ControlPanel {
         root.setOnTouchListener((view, motion) -> onTouchAroundPanel(motion));
         mute.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onMuteSwitch));
         connectedOnlySwitch.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onConnectedOnlySwitch));
-        speechPause.setOnTouchListener((view, motion) -> onTapTouch(view, motion, speaking, onSpeechPause));
-        speechStop.setOnTouchListener((view, motion) -> onTapTouch(view, motion, speaking, onSpeechStop));
         eye.setOnTouchListener((view, motion) -> onEyeTouch(view, motion));
         interval.setOnTouchListener((view, motion) -> onTapTouch(view, motion, cameraOn, onCameraInterval));
         snapshot.setOnTouchListener((view, motion) -> onTapTouch(view, motion, cameraOn, onSnapshot));
         termux.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onOpenTermux));
         captions.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onToggleCaptions));
-        translation.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onToggleTranslation));
         settings.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onOpenSettings));
         screenshot.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onScreenshot));
         diagnose.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onDiagnose));
         root.addView(mute);
         root.addView(connectedOnlySwitch);
-        root.addView(speechPause);
-        root.addView(speechStop);
         root.addView(eye);
         root.addView(interval);
         root.addView(snapshot);
         root.addView(termux);
         root.addView(captions);
-        root.addView(translation);
         root.addView(settings);
         root.addView(screenshot);
         root.addView(diagnose);
@@ -287,15 +260,13 @@ final class ControlPanel {
         openFraction = 0f;
     }
 
-    void setState(boolean speaking, boolean speechPaused, boolean muted, int ackSerial, boolean claudeConnected, boolean connectedOnly, boolean whisperEngine) {
+    void setState(boolean speaking, boolean muted, int ackSerial, boolean claudeConnected, boolean connectedOnly) {
         this.speaking = speaking;
-        this.speechPaused = speechPaused;
         this.muted = muted;
         boolean received = ackSerial != lastAckSerial;
         lastAckSerial = ackSerial;
         this.claudeConnected = claudeConnected;
         this.connectedOnly = connectedOnly;
-        this.whisperEngine = whisperEngine;
         applyLook();
         relayout();
         if (received && claudeConnected && shown) {
@@ -304,9 +275,8 @@ final class ControlPanel {
         }
     }
 
-    void setPaneState(boolean captionsShown, boolean translating) {
-        captionsOn = captionsShown && !translating;
-        translationOn = translating;
+    void setPaneState(boolean captionsShown) {
+        captionsOn = captionsShown;
         applyLook();
     }
 
@@ -338,19 +308,14 @@ final class ControlPanel {
     private void applyLook() {
         GradientDrawable bubbleShape = circle(RED);
         bubble.setBackground(bubbleShape);
-        boolean narrating = speaking && !speechPaused;
-        bubbleIcon.setGlyph(narrating ? GlyphView.Glyph.WAVES : GlyphView.Glyph.ROBOT);
-        bubbleIcon.setAnimated(narrating);
-        speechPauseIcon.setGlyph(speechPaused ? GlyphView.Glyph.PLAY : GlyphView.Glyph.PAUSE);
+        bubbleIcon.setGlyph(speaking ? GlyphView.Glyph.WAVES : GlyphView.Glyph.ROBOT);
+        bubbleIcon.setAnimated(speaking);
         muteIcon.setGlyph(muted ? GlyphView.Glyph.MICROPHONE_OFF : GlyphView.Glyph.MICROPHONE);
         eyeIcon.setGlyph(cameraOn ? GlyphView.Glyph.EYE : GlyphView.Glyph.EYE_OFF);
         intervalIcon.setGlyph(cameraIntervalOn ? GlyphView.Glyph.INTERVAL : GlyphView.Glyph.INTERVAL_OFF);
         interval.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
         snapshot.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
         captionsIcon.setGlyph(captionsOn ? GlyphView.Glyph.CAPTIONS : GlyphView.Glyph.CAPTIONS_OFF);
-        translationIcon.setGlyph(translationOn ? GlyphView.Glyph.TRANSLATE : GlyphView.Glyph.TRANSLATE_OFF);
-        captions.setAlpha(whisperEngine ? 1f : DISABLED_ALPHA);
-        translation.setAlpha(whisperEngine ? 1f : DISABLED_ALPHA);
         connectedOnlyIcon.setGlyph(connectedOnly ? GlyphView.Glyph.SHIELD_ON : GlyphView.Glyph.SHIELD_OFF);
         GradientDrawable diagnoseShape = circle(RED);
         if (diagnoseFixArmed) {
@@ -358,8 +323,6 @@ final class ControlPanel {
         }
         diagnose.setBackground(diagnoseShape);
         applyDot();
-        speechPause.setAlpha(speaking ? 1f : DISABLED_ALPHA);
-        speechStop.setAlpha(speaking ? 1f : DISABLED_ALPHA);
     }
 
     private void applyDot() {
@@ -376,14 +339,11 @@ final class ControlPanel {
         int visibility = showingPanel() ? View.VISIBLE : View.GONE;
         mute.setVisibility(visibility);
         connectedOnlySwitch.setVisibility(visibility);
-        speechPause.setVisibility(visibility);
-        speechStop.setVisibility(visibility);
         eye.setVisibility(visibility);
         interval.setVisibility(visibility);
         snapshot.setVisibility(visibility);
         termux.setVisibility(visibility);
         captions.setVisibility(visibility);
-        translation.setVisibility(visibility);
         settings.setVisibility(visibility);
         screenshot.setVisibility(visibility);
         diagnose.setVisibility(visibility);
@@ -393,11 +353,8 @@ final class ControlPanel {
         place(interval, -NEAR_DP, -NEAR_DP, OPTION_DP);
         place(snapshot, NEAR_DP, -NEAR_DP, OPTION_DP);
         place(mute, 0, NEAR_DP, OPTION_DP);
-        place(speechPause, -NEAR_DP, NEAR_DP, OPTION_DP);
-        place(speechStop, NEAR_DP, NEAR_DP, OPTION_DP);
         place(termux, 0, 2 * NEAR_DP, OPTION_DP);
         place(captions, NEAR_DP, 2 * NEAR_DP, OPTION_DP);
-        place(translation, -NEAR_DP, 2 * NEAR_DP, OPTION_DP);
         place(settings, 0, 3 * NEAR_DP, OPTION_DP);
         place(screenshot, -NEAR_DP, 3 * NEAR_DP, OPTION_DP);
         place(diagnose, NEAR_DP, 3 * NEAR_DP, OPTION_DP);

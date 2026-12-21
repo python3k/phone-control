@@ -24,9 +24,6 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
-import android.speech.RecognitionListener;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.widget.Toast;
@@ -56,9 +53,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class VoiceService extends Service {
 
     private static final String[] LOGGED_STATES = {
-        "muted_by_user", "paused", "listening", "speaking", "speech_paused", "transcribing", "captions_on", "translation_on",
+        "muted_by_user", "paused", "listening", "speaking", "transcribing", "captions_on",
         "audio_route", "car_route", "car_route_blocked_by", "voice_output", "voice_output_reason", "microphone_silent", "phone_microphone_muted",
-        "claude_connected", "connected_only", "barge_in", "call_guard", "call_active", "engine", "whisper_model", "whisper_languages", "wait_s",
+        "claude_connected", "connected_only", "barge_in", "call_guard", "call_active", "whisper_model", "whisper_languages", "wait_s",
         "camera_mode", "camera_interval_on", "camera_interval_s"
     };
     private static final int PORT = 47321;
@@ -88,13 +85,10 @@ public class VoiceService extends Service {
     static final String CONNECTED_ONLY_KEY = "connected_only";
     static final String BARGE_IN_KEY = "barge_in";
     static final String CALL_GUARD_KEY = "call_guard";
-    static final String ENGINE_KEY = "engine";
     static final String MODEL_KEY = "whisper_model";
     static final String LANGUAGES_KEY = "whisper_languages";
     static final String ECHO_CANCELLER_KEY = "echo_canceller";
     static final boolean ECHO_CANCELLER_DEFAULT = true;
-    static final String ENGINE_SYSTEM = "system";
-    static final String ENGINE_WHISPER = "whisper";
     private static final long REJECTED_CONNECTION_DELAY_MS = 1000;
     static final String ACTION_TOGGLE_MICROPHONE = "local.pcphone.TOGGLE_MICROPHONE";
     private static final long PROCESS_KILL_DELAY_MS = 500;
@@ -102,19 +96,15 @@ public class VoiceService extends Service {
     static final String ACTION_TOGGLE_MUTE = "local.pcphone.TOGGLE_MUTE";
     static final String ACTION_TOGGLE_CONNECTED_ONLY = "local.pcphone.TOGGLE_CONNECTED_ONLY";
     static final String ACTION_SNAPSHOT = "local.pcphone.SNAPSHOT";
-    static final String ACTION_SKIP_SPEECH = "local.pcphone.SKIP_SPEECH";
     static final String ACTION_TOGGLE_CAPTIONS = "local.pcphone.TOGGLE_CAPTIONS";
-    static final String ACTION_TOGGLE_TRANSLATION = "local.pcphone.TOGGLE_TRANSLATION";
     static final String ACTION_DIAGNOSE_TAP = "local.pcphone.DIAGNOSE_TAP";
     static final String ACTION_CONFIG = "local.pcphone.CONFIG";
     static final String EXTRA_CONFIG_LINE = "line";
-    private static final String TARGET_LANGUAGE = "en";
     static final String ACTION_CAPTION_TEXT = "local.pcphone.CAPTION_TEXT";
     static final String EXTRA_TEXT = "text";
     static volatile boolean panelWanted;
     static volatile boolean speakingNow;
     static volatile boolean callModeOnPhoneNow;
-    static volatile boolean speechPausedNow;
     static volatile boolean mutedNow = true;
     static volatile int ackSerial;
     static volatile boolean claudeConnectedNow;
@@ -122,12 +112,9 @@ public class VoiceService extends Service {
     static volatile boolean bargeInNow;
     static volatile boolean running;
     static volatile boolean echoCancellerWanted = ECHO_CANCELLER_DEFAULT;
-    static volatile boolean whisperEngineNow;
     static volatile boolean captionsNow;
-    static volatile boolean translationNow;
     static volatile boolean diagnoseFixArmedNow;
     static volatile boolean transcribingNow;
-    static final String ACTION_TOGGLE_SPEECH_PAUSE = "local.pcphone.TOGGLE_SPEECH_PAUSE";
     static final String ACTION_MODE_CHANGED = "local.pcphone.MODE_CHANGED";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -150,7 +137,7 @@ public class VoiceService extends Service {
     private final SelfWordFilter selfWords = new SelfWordFilter();
     private final StringBuilder pendingPhrase = new StringBuilder();
 
-    private SpeechRecognizer recognizer;
+    private boolean started;
     private TextToSpeech textToSpeech;
     private PhoneSpeakerVoice phoneSpeakerVoice;
     private String voiceOutput = "none";
@@ -158,21 +145,15 @@ public class VoiceService extends Service {
     private boolean textToSpeechReady;
     private boolean listening;
     private boolean speaking;
-    private boolean speechPaused;
     private String speechText = "";
     private int speechOffset;
-    private int lastWordOffset;
     private long utteranceCounter;
     private String currentUtteranceId;
     private boolean userMuted = true;
     private boolean captionsOn;
-    private boolean translationOn;
-    private int translateSerial;
     private boolean paused;
     private boolean userSpeaking;
     private final TranscriptionLight transcriptionLight = new TranscriptionLight();
-    private boolean systemRecognizerAwaitingResult;
-    private boolean sessionOverlappedSpeech;
     private int subscriberCount;
     private long lastSubscriberAtMs;
     private final List<UnreadPhrase> unreadPhrases = new ArrayList<>();
@@ -188,7 +169,6 @@ public class VoiceService extends Service {
     private boolean callActiveApplied;
     private volatile boolean ownCommunicationMode;
     private CallWatcher callWatcher;
-    private String engine = ENGINE_WHISPER;
     private String queuedSpeech;
     private long waitMs = DEFAULT_WAIT_MS;
     private AudioManager audioManager;
@@ -198,7 +178,6 @@ public class VoiceService extends Service {
     private int captureRouteRetries;
     private long lastCaptureRestartAtMs;
     private boolean echoExperiment;
-    private int echoPartials;
     private boolean microphoneSilent;
     private float lastRmsDb;
     private long digitalSilenceSinceMs;
@@ -232,7 +211,8 @@ public class VoiceService extends Service {
         }
         startInForeground();
         running = true;
-        if (recognizer == null) {
+        if (!started) {
+            started = true;
             SharedPreferences settings = getSharedPreferences(SETTINGS, MODE_PRIVATE);
             waitMs = settings.getLong(WAIT_KEY, DEFAULT_WAIT_MS);
             cameraFrames.setIntervalSeconds(settings.getInt(CAMERA_INTERVAL_KEY, CameraFrames.DEFAULT_INTERVAL_S));
@@ -242,7 +222,6 @@ public class VoiceService extends Service {
             audioRouteAuto = settings.getBoolean(AUDIO_ROUTE_AUTO_KEY, true);
             connectedOnly = settings.getBoolean(CONNECTED_ONLY_KEY, true);
             bargeInNow = settings.getBoolean(BARGE_IN_KEY, false);
-            engine = settings.getString(ENGINE_KEY, ENGINE_WHISPER);
             whisperListening.useModel(settings.getString(MODEL_KEY, WhisperListening.DEFAULT_MODEL));
             String savedLanguages = LanguageAllowList.normalize(settings.getString(LANGUAGES_KEY, LanguageAllowList.AUTO));
             whisperListening.useLanguages(savedLanguages == null ? LanguageAllowList.AUTO : savedLanguages);
@@ -254,7 +233,6 @@ public class VoiceService extends Service {
             if (callGuard) {
                 callWatcher.start();
             }
-            createRecognizer();
             createTextToSpeech();
             audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler);
             refreshAudioRoute();
@@ -279,14 +257,8 @@ public class VoiceService extends Service {
             setConnectedOnly(connectedOnly ? "off" : "on");
         } else if (ACTION_SNAPSHOT.equals(action)) {
             cameraFrames.takeSnapshot();
-        } else if (ACTION_SKIP_SPEECH.equals(action)) {
-            skipSpeech();
-        } else if (ACTION_TOGGLE_SPEECH_PAUSE.equals(action)) {
-            toggleSpeechPause();
         } else if (ACTION_TOGGLE_CAPTIONS.equals(action)) {
             toggleCaptions();
-        } else if (ACTION_TOGGLE_TRANSLATION.equals(action)) {
-            toggleTranslation();
         } else if (ACTION_DIAGNOSE_TAP.equals(action)) {
             requestDiagnose();
         }
@@ -302,7 +274,6 @@ public class VoiceService extends Service {
         AppLog.info("voice service is stopping");
         running = false;
         captionsNow = false;
-        translationNow = false;
         if (audioManager != null) {
             audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
             mainHandler.removeCallbacks(routeAndMicrophoneCheckTask);
@@ -317,9 +288,6 @@ public class VoiceService extends Service {
         whisperListening.close();
         if (cameraReceiverRegistered) {
             unregisterReceiver(cameraModeReceiver);
-        }
-        if (recognizer != null) {
-            recognizer.destroy();
         }
         if (phoneSpeakerVoice != null) {
             phoneSpeakerVoice.stop();
@@ -380,11 +348,6 @@ public class VoiceService extends Service {
         refreshAudioRoute();
         updateNotification();
         broadcast(event("state"));
-    }
-
-    private void createRecognizer() {
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this);
-        recognizer.setRecognitionListener(new PhraseListener());
     }
 
     private void createTextToSpeech() {
@@ -456,36 +419,13 @@ public class VoiceService extends Service {
         if (listening || !wantsToListen()) {
             return;
         }
-        if (engineIsWhisper()) {
-            beginWhisperListening();
-            return;
-        }
-        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US");
-        intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
-        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, waitMs);
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, waitMs);
-        listening = true;
-        sessionOverlappedSpeech = speaking;
-        recognizer.startListening(intent);
-        AppLog.info("delegate to system recognizer: listen");
-        broadcast(event("state"));
+        beginWhisperListening();
     }
 
     private void stopListeningNow() {
         listening = false;
         userSpeaking = false;
-        if (engineIsWhisper()) {
-            whisperListening.stop();
-        } else {
-            recognizer.cancel();
-        }
-    }
-
-    private boolean engineIsWhisper() {
-        return ENGINE_WHISPER.equals(engine);
+        whisperListening.stop();
     }
 
     private String carRouteBlockedBy() {
@@ -494,7 +434,6 @@ public class VoiceService extends Service {
 
     private void beginWhisperListening() {
         listening = true;
-        sessionOverlappedSpeech = false;
         whisperListening.start();
         mainHandler.removeCallbacks(watchdogTask);
         mainHandler.postDelayed(watchdogTask, WATCHDOG_MS);
@@ -503,9 +442,6 @@ public class VoiceService extends Service {
 
     private void watchWhisper() {
         mainHandler.removeCallbacks(watchdogTask);
-        if (!engineIsWhisper()) {
-            return;
-        }
         long now = SystemClock.elapsedRealtime();
         if (StallDetector.captureStalled(listening, now, whisperListening.lastFrameAtMs())) {
             stalls++;
@@ -571,34 +507,6 @@ public class VoiceService extends Service {
         broadcast(event("state"));
     }
 
-    private void setEngine(String value) {
-        if (!value.equals(ENGINE_SYSTEM) && !value.equals(ENGINE_WHISPER)) {
-            broadcast(event("error").put("where", "config").put("message", "engine must be system or whisper"));
-            return;
-        }
-        if (value.equals(engine)) {
-            return;
-        }
-        sendPendingPhrase();
-        stopListeningNow();
-        engine = value;
-        refreshAudioRoute();
-        if (!engineIsWhisper() && paneOn()) {
-            captionsOn = false;
-            translationOn = false;
-            broadcast(event("captions").put("on", false));
-            broadcast(event("translation").put("on", false).put("target", TARGET_LANGUAGE));
-            enforceClaudeConnection();
-        }
-        getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putString(ENGINE_KEY, engine).apply();
-        publishPanelState();
-        if (!engineIsWhisper()) {
-            whisperListening.unloadModel();
-        }
-        requestListening();
-        publishPanelState();
-    }
-
     void whisperSpeechStarted() {
         mainHandler.removeCallbacks(sendPendingPhraseTask);
         userSpeaking = true;
@@ -644,15 +552,7 @@ public class VoiceService extends Service {
 
     void transcriptionsAbandoned() {
         transcriptionLight.reset();
-        systemRecognizerAwaitingResult = false;
         publishPanelState();
-    }
-
-    private void systemRecognizerFinished() {
-        if (systemRecognizerAwaitingResult) {
-            systemRecognizerAwaitingResult = false;
-            transcriptionFinished();
-        }
     }
 
     void whisperSegmentEnded(boolean stillSpeaking) {
@@ -686,8 +586,6 @@ public class VoiceService extends Service {
         boolean wanted = !paused && (!connectedOnly || claudeAttached());
         if (captionsOn && rejectedBecause == null) {
             showCaption(text);
-        } else if (translationOn && rejectedBecause == null) {
-            translateOrShow(text, language);
         } else if (wanted && rejectedBecause == null) {
             appendPendingPhrase(text);
         }
@@ -850,48 +748,18 @@ public class VoiceService extends Service {
     }
 
     private boolean paneOn() {
-        return captionsOn || translationOn;
+        return captionsOn;
     }
 
     private void reopenMicrophoneForEchoSetting() {
-        if (listening && engineIsWhisper()) {
+        if (listening) {
             whisperListening.start();
         }
     }
 
-    private void toggleTranslation() {
-        if (!translationOn && !engineIsWhisper()) {
-            setEngine(ENGINE_WHISPER);
-        }
-        sendPendingPhrase();
-        translationOn = !translationOn;
-        captionsOn = false;
-        if (translationOn) {
-            requestListening();
-        } else {
-            enforceClaudeConnection();
-        }
-        broadcast(event("translation").put("on", translationOn).put("target", TARGET_LANGUAGE));
-        publishPanelState();
-        reopenMicrophoneForEchoSetting();
-    }
-
-    private void translateOrShow(String text, String language) {
-        if (TARGET_LANGUAGE.equals(language)) {
-            showCaption(text);
-            return;
-        }
-        translateSerial++;
-        broadcast(event("translate").put("id", translateSerial).put("text", text).put("language", language).put("target", TARGET_LANGUAGE));
-    }
-
     private void toggleCaptions() {
-        if (!captionsOn && !engineIsWhisper()) {
-            setEngine(ENGINE_WHISPER);
-        }
         sendPendingPhrase();
         captionsOn = !captionsOn;
-        translationOn = false;
         if (captionsOn) {
             requestListening();
         } else {
@@ -900,12 +768,6 @@ public class VoiceService extends Service {
         broadcast(event("captions").put("on", captionsOn));
         publishPanelState();
         reopenMicrophoneForEchoSetting();
-    }
-
-    private void showTranslation(String text) {
-        if (translationOn && !text.isEmpty()) {
-            showCaption(text);
-        }
     }
 
     private void showCaption(String text) {
@@ -1018,8 +880,6 @@ public class VoiceService extends Service {
             setWhisperLanguages(trimmed.substring("config languages ".length()));
         } else if (trimmed.startsWith("config model ")) {
             setWhisperModel(trimmed.substring("config model ".length()).trim());
-        } else if (trimmed.startsWith("config engine ")) {
-            setEngine(trimmed.substring("config engine ".length()).trim());
         } else if (trimmed.startsWith("config echo ")) {
             setEchoExperiment(trimmed.substring("config echo ".length()).trim());
         } else if (trimmed.startsWith("config call-guard ")) {
@@ -1038,25 +898,12 @@ public class VoiceService extends Service {
         } else if (trimmed.startsWith("say ")) {
             mainHandler.post(this::markClaudeSeen);
             speak(trimmed.substring(4));
-        } else if (trimmed.startsWith("translation ")) {
-            String translated = trimmed.substring("translation ".length());
-            int space = translated.indexOf(' ');
-            String text = space < 0 ? "" : translated.substring(space + 1).trim();
-            mainHandler.post(() -> showTranslation(text));
         } else if (trimmed.equals("received")) {
             ackSerial++;
             sendBroadcast(new Intent(ACTION_MODE_CHANGED).setPackage(getPackageName()));
             broadcast(event("received"));
         } else if (trimmed.equals("stop")) {
             stopSpeaking();
-        } else if (trimmed.equals("pause-speech")) {
-            if (!speechPaused) {
-                toggleSpeechPause();
-            }
-        } else if (trimmed.equals("resume-speech")) {
-            if (speechPaused) {
-                toggleSpeechPause();
-            }
         } else if (trimmed.equals("pause")) {
             setPaused(true);
         } else if (trimmed.equals("resume")) {
@@ -1157,11 +1004,6 @@ public class VoiceService extends Service {
             lastRmsMoveAtMs = now;
             digitalSilenceSinceMs = 0;
             broadcast(event("microphone_silent").put("seconds", SILENT_MICROPHONE_MS / 1000).put("dead_car_input", deadCarInput));
-            if (deadCarInput && !engineIsWhisper()) {
-                giveBackAudioRoute();
-                refreshAudioRoute();
-                broadcast(event("route").put("state", "renegotiated").put("reason", "dead_car_input"));
-            }
             stopListeningNow();
             requestListening();
         }
@@ -1174,7 +1016,7 @@ public class VoiceService extends Service {
         boolean modeHeld = audioManager.getMode() == AudioManager.MODE_IN_COMMUNICATION;
         String link = deviceIsCar ? carLinkCheck.linkState(device.getAddress()) : "not_the_car";
         boolean inputLive = digitalSilenceSinceMs == 0 || now - digitalSilenceSinceMs < DEAD_CAR_INPUT_MS;
-        boolean healthy = EngineRouteRule.carLinkHealthy(deviceIsCar, modeHeld, link, inputLive || engineIsWhisper());
+        boolean healthy = EngineRouteRule.carLinkHealthy(deviceIsCar, modeHeld, link);
         broadcast(event("car_check")
             .put("link", link)
             .put("device", device == null ? "none" : describe(device))
@@ -1191,9 +1033,6 @@ public class VoiceService extends Service {
     }
 
     private void ensureCaptureFollowsRoute() {
-        if (!engineIsWhisper()) {
-            return;
-        }
         boolean wantHandsFree = communicationRouteTaken && routeIsCar;
         long now = SystemClock.elapsedRealtime();
         boolean restart = CaptureRouteRule.shouldRestart(listening, wantHandsFree, whisperListening.routedInputHandsFree(), now, lastCaptureRestartAtMs, captureRouteRetries);
@@ -1295,7 +1134,7 @@ public class VoiceService extends Service {
         echoCancellerWanted = value.equals("on");
         getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putBoolean(ECHO_CANCELLER_KEY, echoCancellerWanted).apply();
         broadcast(event("echo_canceller").put("wanted", echoCancellerWanted));
-        if (listening && engineIsWhisper()) {
+        if (listening) {
             whisperListening.start();
         }
     }
@@ -1309,7 +1148,7 @@ public class VoiceService extends Service {
         refreshAudioRoute();
         callModeOnPhoneNow = echoExperiment;
         AppLog.info("state call_mode_on_phone: " + echoExperiment);
-        if (listening && engineIsWhisper()) {
+        if (listening) {
             whisperListening.start();
         }
     }
@@ -1549,12 +1388,8 @@ public class VoiceService extends Service {
     private void startSpeaking(String text) {
         AppLog.info("speech is about to start chars=" + text.length());
         speaking = true;
-        speechPaused = false;
-        echoPartials = 0;
         speechText = text;
-        lastWordOffset = 0;
         selfWords.setSpoken(wordsOf(text));
-        sessionOverlappedSpeech = listening;
         requestListening();
         textToSpeech.setLanguage(Locale.US);
         speakFrom(0);
@@ -1569,7 +1404,6 @@ public class VoiceService extends Service {
         phoneSpeakerVoice.stop();
         textToSpeech.stop();
         speaking = false;
-        speechPaused = false;
         broadcast(event("stopped").put("by", by));
         requestListening();
     }
@@ -1577,7 +1411,7 @@ public class VoiceService extends Service {
     private void speakFrom(int offset) {
         speechOffset = offset;
         currentUtteranceId = "pcphone-" + (++utteranceCounter);
-        if (EngineRouteRule.voiceOnPhoneSpeaker(engineIsWhisper(), communicationRouteTaken)) {
+        if (EngineRouteRule.voiceOnPhoneSpeaker(communicationRouteTaken)) {
             String refused = phoneSpeakerVoice.start(textToSpeech, speechText, offset, currentUtteranceId);
             if (refused == null) {
                 noteVoiceOutput(PhoneSpeakerVoice.OUTPUT_PHONE_SPEAKER, PhoneSpeakerVoice.REASON_WHISPER_ENGINE);
@@ -1585,7 +1419,7 @@ public class VoiceService extends Service {
             }
             noteVoiceOutput(PhoneSpeakerVoice.OUTPUT_MEDIA_FALLBACK, refused);
         } else {
-            noteVoiceOutput(communicationRouteTaken ? "communication_route" : "media", communicationRouteTaken && routeIsCar ? "car_route" : engine);
+            noteVoiceOutput(communicationRouteTaken ? "communication_route" : "media", communicationRouteTaken && routeIsCar ? "car_route" : "whisper");
         }
         speakWithTextToSpeech(offset);
     }
@@ -1599,32 +1433,6 @@ public class VoiceService extends Service {
     private void noteVoiceOutput(String output, String reason) {
         voiceOutput = output;
         voiceOutputReason = reason;
-    }
-
-    private void toggleSpeechPause() {
-        if (!speaking) {
-            return;
-        }
-        if (phoneSpeakerVoice.active()) {
-            speechPaused = !speechPaused;
-            if (speechPaused) {
-                phoneSpeakerVoice.pause();
-            } else {
-                phoneSpeakerVoice.resume();
-            }
-            broadcast(event(speechPaused ? "speech_paused" : "speech_resumed"));
-            return;
-        }
-        if (speechPaused) {
-            speechPaused = false;
-            speakFrom(lastWordOffset);
-            broadcast(event("speech_resumed"));
-        } else {
-            speechPaused = true;
-            currentUtteranceId = null;
-            textToSpeech.stop();
-            broadcast(event("speech_paused"));
-        }
     }
 
     private void stopSpeaking() {
@@ -1646,17 +1454,9 @@ public class VoiceService extends Service {
         }
     }
 
-    private void skipSpeech() {
-        if (!speaking) {
-            return;
-        }
-        interruptSpeech("button");
-    }
-
     private void publishPanelVisibility(boolean wanted) {
         panelWanted = wanted;
         speakingNow = false;
-        speechPausedNow = false;
         Intent changed = new Intent(ACTION_MODE_CHANGED).setPackage(getPackageName());
         sendBroadcast(changed);
     }
@@ -1664,7 +1464,6 @@ public class VoiceService extends Service {
     private void speakingEnded(String eventName) {
         speechEndedAtMs = SystemClock.elapsedRealtime();
         speaking = false;
-        speechPaused = false;
         broadcast(event(eventName));
         requestListening();
     }
@@ -1675,9 +1474,9 @@ public class VoiceService extends Service {
         logIfChanged("speaking", speaking);
         logIfChanged("transcribing", transcriptionLight.busy());
         logIfChanged("user_speaking", userSpeaking);
-        boolean unchanged = speaking == speakingNow && speechPaused == speechPausedNow
+        boolean unchanged = speaking == speakingNow
             && userMuted == mutedNow && connected == claudeConnectedNow && connectedOnly == connectedOnlyNow
-            && engineIsWhisper() == whisperEngineNow && paneOn() == captionsNow && translationOn == translationNow
+            && paneOn() == captionsNow
             && diagnoseTaps.fixArmed(SystemClock.elapsedRealtime()) == diagnoseFixArmedNow
             && transcriptionLight.busy() == transcribingNow;
         if (unchanged) {
@@ -1686,13 +1485,10 @@ public class VoiceService extends Service {
         mutedNow = userMuted;
         claudeConnectedNow = connected;
         connectedOnlyNow = connectedOnly;
-        whisperEngineNow = engineIsWhisper();
         captionsNow = paneOn();
-        translationNow = translationOn;
         diagnoseFixArmedNow = diagnoseTaps.fixArmed(SystemClock.elapsedRealtime());
         transcribingNow = transcriptionLight.busy();
         speakingNow = speaking;
-        speechPausedNow = speechPaused;
         Intent changed = new Intent(ACTION_MODE_CHANGED).setPackage(getPackageName());
         sendBroadcast(changed);
     }
@@ -1704,10 +1500,8 @@ public class VoiceService extends Service {
     private void broadcast(JSONObjectBuilder builder) {
         builder.put("muted_by_user", userMuted);
         builder.put("captions_on", captionsOn);
-        builder.put("translation_on", translationOn);
         builder.put("listening", listening);
         builder.put("speaking", speaking);
-        builder.put("speech_paused", speechPaused);
         builder.put("paused", paused);
         builder.put("wait_s", waitMs / 1000.0);
         builder.put("audio_route", audioRouteAuto ? "auto" : "phone");
@@ -1716,7 +1510,6 @@ public class VoiceService extends Service {
         builder.put("voice_output", voiceOutput);
         builder.put("voice_output_reason", voiceOutputReason);
         builder.put("echo_experiment", echoExperiment);
-        builder.put("echo_partials", echoPartials);
         builder.put("microphone_silent", microphoneSilent);
         builder.put("phone_microphone_muted", audioManager != null && audioManager.isMicrophoneMute());
         builder.put("claude_connected", claudeConnected());
@@ -1725,7 +1518,6 @@ public class VoiceService extends Service {
         builder.put("call_guard", callGuard);
         builder.put("call_active", callActive());
         builder.put("build_version", BuildVersion.of(this));
-        builder.put("engine", engine);
         builder.put("whisper_model", whisperListening.model());
         builder.put("whisper_languages", whisperListening.languages());
         builder.put("echo_canceller", whisperListening.echoCancellerState());
@@ -1794,129 +1586,10 @@ public class VoiceService extends Service {
         }
     }
 
-    private final class PhraseListener implements RecognitionListener {
-
-        @Override
-        public void onResults(Bundle results) {
-            AppLog.info("back from system recognizer: results");
-            systemRecognizerFinished();
-            listening = false;
-            userSpeaking = false;
-            boolean overlapped = speaking || sessionOverlappedSpeech;
-            sessionOverlappedSpeech = false;
-            ArrayList<String> candidates = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-            String heard = candidates == null || candidates.isEmpty() ? "" : candidates.get(0);
-            if (!heard.isEmpty() && overlapped) {
-                List<String> userWords = selfWords.userWords(wordsOf(heard));
-                boolean user = !userWords.isEmpty();
-                broadcast(event("heard_while_speaking").put("text", heard).put("final", true).put("user", user));
-                if (user) {
-                    if (speaking && bargeInNow) {
-                        interruptSpeech("voice");
-                    }
-                    heard = String.join(" ", userWords);
-                } else {
-                    broadcast(event("echo_ignored").put("text", heard));
-                    heard = "";
-                }
-            }
-            appendPendingPhrase(heard);
-            schedulePendingPhrase();
-            trySpeakQueued();
-            publishPanelState();
-            requestListening();
-        }
-
-        @Override
-        public void onError(int error) {
-            AppLog.info("back from system recognizer: error " + error);
-            systemRecognizerFinished();
-            listening = false;
-            userSpeaking = false;
-            sessionOverlappedSpeech = false;
-            publishPanelState();
-            boolean ordinary = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
-            if (!ordinary) {
-                broadcast(event("error").put("where", "recognizer").put("code", error));
-            }
-            schedulePendingPhrase();
-            boolean busy = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY;
-            long delay = busy ? BUSY_RESTART_DELAY_MS : RESTART_DELAY_MS;
-            trySpeakQueued();
-            mainHandler.removeCallbacks(beginListeningTask);
-            mainHandler.postDelayed(beginListeningTask, delay);
-        }
-
-        @Override
-        public void onReadyForSpeech(Bundle params) {
-        }
-
-        @Override
-        public void onBeginningOfSpeech() {
-            mainHandler.removeCallbacks(sendPendingPhraseTask);
-            if (!speaking) {
-                userSpeaking = true;
-            }
-            publishPanelState();
-        }
-
-        @Override
-        public void onRmsChanged(float rmsdB) {
-            noteMicrophoneLevel(rmsdB);
-        }
-
-        @Override
-        public void onBufferReceived(byte[] buffer) {
-        }
-
-        @Override
-        public void onEndOfSpeech() {
-        }
-
-        @Override
-        public void onPartialResults(Bundle partialResults) {
-            ArrayList<String> partial = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-            boolean recognisedText = partial != null && !partial.isEmpty() && !partial.get(0).trim().isEmpty();
-            if (recognisedText && !systemRecognizerAwaitingResult) {
-                systemRecognizerAwaitingResult = true;
-                transcriptionDispatched();
-            }
-            if (!speaking) {
-                return;
-            }
-            if (partial == null || partial.isEmpty()) {
-                return;
-            }
-            echoPartials++;
-            String heard = partial.get(0);
-            boolean user = selfWords.isUser(wordsOf(heard));
-            if (user) {
-                broadcast(event("heard_while_speaking").put("text", heard).put("final", false).put("user", true));
-            }
-            if (!user || !bargeInNow) {
-                return;
-            }
-            interruptSpeech("voice");
-            userSpeaking = true;
-            publishPanelState();
-        }
-
-        @Override
-        public void onEvent(int eventType, Bundle params) {
-        }
-    }
-
     private final class SpeechEndListener extends UtteranceProgressListener {
 
         @Override
         public void onStart(String utteranceId) {
-        }
-
-        @Override
-        public void onRangeStart(String utteranceId, int start, int end, int frame) {
-            if (utteranceId.equals(currentUtteranceId)) {
-                lastWordOffset = speechOffset + start;
-            }
         }
 
         @Override
