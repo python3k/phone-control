@@ -18,14 +18,11 @@ import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.AudioRecordingConfiguration;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
-import android.speech.tts.TextToSpeech;
-import android.speech.tts.UtteranceProgressListener;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -138,11 +135,10 @@ public class VoiceService extends Service {
     private final StringBuilder pendingPhrase = new StringBuilder();
 
     private boolean started;
-    private TextToSpeech textToSpeech;
+    private SpeechSynthesizer textToSpeech;
     private PhoneSpeakerVoice phoneSpeakerVoice;
     private String voiceOutput = "none";
     private String voiceOutputReason = "none";
-    private boolean textToSpeechReady;
     private boolean listening;
     private boolean speaking;
     private String speechText = "";
@@ -351,11 +347,7 @@ public class VoiceService extends Service {
     }
 
     private void createTextToSpeech() {
-        textToSpeech = new TextToSpeech(this, status -> {
-            textToSpeechReady = status == TextToSpeech.SUCCESS;
-            AppLog.info("text to speech started ready=" + textToSpeechReady);
-        });
-        textToSpeech.setOnUtteranceProgressListener(new SpeechEndListener());
+        textToSpeech = new AndroidSpeechSynthesizer(this, new SpeechEndListener());
         phoneSpeakerVoice = new PhoneSpeakerVoice(this, mainHandler, new PhoneVoiceEvents());
     }
 
@@ -1091,11 +1083,7 @@ public class VoiceService extends Service {
         if (textToSpeech == null) {
             return;
         }
-        AudioAttributes attributes = new AudioAttributes.Builder()
-            .setUsage(usage)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build();
-        textToSpeech.setAudioAttributes(attributes);
+        textToSpeech.useAudioUsage(usage);
     }
 
     static boolean isHandsFreeType(int type) {
@@ -1352,7 +1340,7 @@ public class VoiceService extends Service {
     }
 
     private void speak(String text) {
-        if (!textToSpeechReady) {
+        if (textToSpeech == null || !textToSpeech.ready()) {
             broadcast(event("error").put("where", "tts").put("message", "not ready"));
             return;
         }
@@ -1391,7 +1379,7 @@ public class VoiceService extends Service {
         speechText = text;
         selfWords.setSpoken(wordsOf(text));
         requestListening();
-        textToSpeech.setLanguage(Locale.US);
+        textToSpeech.useLanguage(Locale.US);
         speakFrom(0);
     }
 
@@ -1426,8 +1414,7 @@ public class VoiceService extends Service {
 
     private void speakWithTextToSpeech(int offset) {
         AppLog.info("delegate to text to speech, output=" + voiceOutput);
-        Bundle params = new Bundle();
-        textToSpeech.speak(speechText.substring(offset), TextToSpeech.QUEUE_FLUSH, params, currentUtteranceId);
+        textToSpeech.speak(speechText.substring(offset), currentUtteranceId);
     }
 
     private void noteVoiceOutput(String output, String reason) {
@@ -1586,14 +1573,10 @@ public class VoiceService extends Service {
         }
     }
 
-    private final class SpeechEndListener extends UtteranceProgressListener {
+    private final class SpeechEndListener implements SpeechSynthesizer.Listener {
 
         @Override
-        public void onStart(String utteranceId) {
-        }
-
-        @Override
-        public void onDone(String utteranceId) {
+        public void done(String utteranceId) {
             if (utteranceId.startsWith(PhoneSpeakerVoice.FILE_PREFIX)) {
                 mainHandler.post(() -> phoneSpeakerVoice.fileDone(utteranceId, true));
                 return;
@@ -1603,7 +1586,7 @@ public class VoiceService extends Service {
         }
 
         @Override
-        public void onError(String utteranceId) {
+        public void failed(String utteranceId) {
             if (utteranceId.startsWith(PhoneSpeakerVoice.FILE_PREFIX)) {
                 mainHandler.post(() -> phoneSpeakerVoice.fileDone(utteranceId, false));
                 return;

@@ -12,7 +12,7 @@ pcphone (client/pcphone.js) ---- TCP 127.0.0.1:47321, token ----> VoiceService
                                                                    |
                          PC Phone app, one process                 |
    +---------------------------------------------------------------+
-   | VoiceService   microphone, Whisper or the phone's recognition, speaking, car route
+   | VoiceService   microphone, Whisper, speaking, car route
    | KeyService     accessibility service: the floating panel, reading and operating the screen
    | CameraService  camera view and pictures
    | MainActivity, CameraModeActivity   screens
@@ -23,7 +23,7 @@ pcphone (client/pcphone.js) ---- TCP 127.0.0.1:47321, token ----> VoiceService
 
 | Component | Android type | What it does |
 |---|---|---|
-| `VoiceService` | foreground service (`microphone`) | Listens (built-in Whisper or the phone's speech recognition), speaks, picks the audio route (phone or a Bluetooth hands-free device such as a car), and serves the `pcphone` commands on a local socket |
+| `VoiceService` | foreground service (`microphone`) | Listens (built-in Whisper), speaks through a `SpeechSynthesizer` (today `AndroidSpeechSynthesizer`, Android text to speech), picks the audio route (phone or a Bluetooth hands-free device such as a car), and serves the `pcphone` commands on a local socket |
 | `KeyService` | accessibility service | Draws the floating panel (bubble and buttons) and reads and operates the screen (`read`, `tap`, `swipe`, `type`, ...) |
 | `CameraService` | foreground service (`camera`) | The camera view and the pictures for the assistant. A tap in the view focuses on that spot, also for pictures; automatic focus returns after 20 s. Pictures taken with the camera button are kept as files in the app's private storage (`SavedPictures`) until the user deletes them in the settings |
 | `MainActivity` | activity (launcher) | Opened by the app icon: starts the app and shows the settings (`SettingsActivity`) |

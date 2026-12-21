@@ -6,9 +6,7 @@ import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.Handler;
-import android.speech.tts.TextToSpeech;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -36,7 +34,7 @@ final class PhoneSpeakerVoice {
     private final Context context;
     private final Handler mainHandler;
     private final Listener listener;
-    private TextToSpeech textToSpeech;
+    private SpeechSynthesizer textToSpeech;
     private String text;
     private String utteranceId;
     private List<int[]> sentences = new ArrayList<>();
@@ -52,7 +50,7 @@ final class PhoneSpeakerVoice {
         this.listener = listener;
     }
 
-    String start(TextToSpeech textToSpeech, String text, int from, String utteranceId) {
+    String start(SpeechSynthesizer textToSpeech, String text, int from, String utteranceId) {
         stop();
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             return REASON_ANDROID_TOO_OLD;
@@ -115,9 +113,9 @@ final class PhoneSpeakerVoice {
         }
         int[] range = sentences.get(index);
         String sentence = text.substring(range[0], range[1]);
-        int result = textToSpeech.synthesizeToFile(sentence, new Bundle(), fileFor(index), FILE_PREFIX + generation + "-" + index);
-        AppLog.info("delegate to text to speech: sentence " + index + " accepted=" + (result == TextToSpeech.SUCCESS));
-        return result == TextToSpeech.SUCCESS;
+        boolean accepted = textToSpeech.synthesizeToFile(sentence, fileFor(index), FILE_PREFIX + generation + "-" + index);
+        AppLog.info("delegate to text to speech: sentence " + index + " accepted=" + accepted);
+        return accepted;
     }
 
     private void play(int index) {
