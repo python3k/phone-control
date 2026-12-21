@@ -335,7 +335,7 @@ public class ConversationActivity extends Activity {
         cameraPane.setBackgroundColor(Color.BLACK);
         cameraPane.setVisibility(View.GONE);
         cameraView = new ImageView(this);
-        cameraView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        cameraView.setScaleType(ImageView.ScaleType.CENTER_CROP);
         cameraView.setOnTouchListener((view, motion) -> {
             if (motion.getActionMasked() == MotionEvent.ACTION_UP && motion.getEventTime() - motion.getDownTime() < 500) {
                 focusAt(motion.getX(), motion.getY());
@@ -421,7 +421,7 @@ public class ConversationActivity extends Activity {
             return;
         }
         FocusSpot spot = FocusSpot.underTouch(x, y, cameraView.getWidth(), cameraView.getHeight(), 0,
-            frame.picture.getWidth(), frame.picture.getHeight(), frame.rotation);
+            frame.picture.getWidth(), frame.picture.getHeight(), frame.rotation, true);
         if (spot != null && service.focusOn(spot)) {
             FocusRing.showOn(cameraView, x, y, getResources().getDisplayMetrics().density);
         }

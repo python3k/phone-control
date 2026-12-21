@@ -18,12 +18,18 @@ final class FocusSpot {
     }
 
     static FocusSpot underTouch(float touchX, float touchY, int viewWidth, int viewHeight, int border, int pictureWidth, int pictureHeight, int rotation) {
+        return underTouch(touchX, touchY, viewWidth, viewHeight, border, pictureWidth, pictureHeight, rotation, false);
+    }
+
+    // cropped: the picture fills the view and its overflow is cut off (centre crop) instead of fitting inside it.
+    static FocusSpot underTouch(float touchX, float touchY, int viewWidth, int viewHeight, int border, int pictureWidth, int pictureHeight, int rotation, boolean cropped) {
         float roomWidth = viewWidth - 2f * border;
         float roomHeight = viewHeight - 2f * border;
         if (roomWidth <= 0 || roomHeight <= 0 || pictureWidth <= 0 || pictureHeight <= 0) {
             return null;
         }
-        float scale = Math.min(roomWidth / pictureWidth, roomHeight / pictureHeight);
+        float scale = cropped ? Math.max(roomWidth / pictureWidth, roomHeight / pictureHeight)
+            : Math.min(roomWidth / pictureWidth, roomHeight / pictureHeight);
         float shownWidth = pictureWidth * scale;
         float shownHeight = pictureHeight * scale;
         float across = (touchX - border - (roomWidth - shownWidth) / 2) / shownWidth;
