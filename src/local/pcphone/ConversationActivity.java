@@ -179,20 +179,12 @@ public class ConversationActivity extends Activity {
         input.setHintTextColor(HINT);
         input.setTextSize(16);
         input.setMaxLines(5);
-        input.setImeOptions(EditorInfo.IME_ACTION_SEND);
         input.setInputType(EditorInfo.TYPE_CLASS_TEXT | EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES | EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE);
         input.setPadding(dp(16), dp(10), dp(16), dp(10));
         GradientDrawable field = new GradientDrawable();
         field.setColor(CLAUDE_BUBBLE);
         field.setCornerRadius(dp(22));
         input.setBackground(field);
-        input.setOnEditorActionListener((view, action, event) -> {
-            if (action == EditorInfo.IME_ACTION_SEND) {
-                sendTyped();
-                return true;
-            }
-            return false;
-        });
         row.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         sendButton = text("\u27A4", 22, GREEN);
         sendButton.setPadding(dp(14), dp(8), dp(8), dp(8));
@@ -203,7 +195,7 @@ public class ConversationActivity extends Activity {
     }
 
     private void sendTyped() {
-        String text = input.getText().toString().replace('\n', ' ').trim();
+        String text = input.getText().toString().trim();
         if (text.isEmpty() || !canSend) {
             return;
         }
