@@ -11,7 +11,7 @@ import android.view.animation.LinearInterpolator;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, WAVES, ROBOT, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG }
+    enum Glyph { SPARK, WAVES, ROBOT, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_ULTRA_WIDE, LENS_TELE }
 
     private static final float GRID = 24f;
     private static final float[] WAVE_HEIGHTS = {0.30f, 0.60f, 0.90f, 0.55f, 0.28f};
@@ -109,6 +109,10 @@ final class GlyphView extends View {
             drawWaves(canvas);
         } else if (glyph == Glyph.ROBOT) {
             drawRobot(canvas);
+        } else if (glyph == Glyph.LENS_TELE) {
+            drawTele(canvas);
+        } else if (glyph == Glyph.LENS_ULTRA_WIDE) {
+            drawUltraWide(canvas);
         } else if (glyph == Glyph.MICROPHONE) {
             drawMicrophone(canvas);
         } else if (glyph == Glyph.MICROPHONE_OFF) {
@@ -298,6 +302,42 @@ final class GlyphView extends View {
             stroke.setStrokeWidth(2.4f);
             canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, stroke);
         }
+    }
+
+    // A smaller camera over a wide two-headed arrow that bends under it, both ends turning up.
+    private void drawUltraWide(Canvas canvas) {
+        stroke.setStrokeWidth(1.8f);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        rect.set(6f, 4.5f, 18f, 13.5f);
+        canvas.drawRoundRect(rect, 2f, 2f, stroke);
+        canvas.drawLine(9.5f, 4.5f, 10.5f, 2.8f, stroke);
+        canvas.drawLine(10.5f, 2.8f, 13.5f, 2.8f, stroke);
+        canvas.drawLine(13.5f, 2.8f, 14.5f, 4.5f, stroke);
+        canvas.drawCircle(12f, 9f, 2.4f, fill);
+        android.graphics.Path arc = new android.graphics.Path();
+        arc.moveTo(2.5f, 15f);
+        arc.quadTo(12f, 25f, 21.5f, 15f);
+        canvas.drawPath(arc, stroke);
+        canvas.drawLine(2.5f, 15f, 2.6f, 18.2f, stroke);
+        canvas.drawLine(2.5f, 15f, 5.6f, 15.6f, stroke);
+        canvas.drawLine(21.5f, 15f, 21.4f, 18.2f, stroke);
+        canvas.drawLine(21.5f, 15f, 18.4f, 15.6f, stroke);
+    }
+
+    // A camera body with a long lens barrel sticking out to the right, like a telephoto lens.
+    private void drawTele(Canvas canvas) {
+        stroke.setStrokeWidth(1.8f);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        rect.set(1.5f, 7.5f, 11.5f, 18f);
+        canvas.drawRoundRect(rect, 2f, 2f, stroke);
+        canvas.drawLine(3.5f, 7.5f, 4.5f, 5.5f, stroke);
+        canvas.drawLine(4.5f, 5.5f, 7.5f, 5.5f, stroke);
+        canvas.drawLine(7.5f, 5.5f, 8.5f, 7.5f, stroke);
+        rect.set(11.5f, 9f, 16.5f, 16.5f);
+        canvas.drawRect(rect, stroke);
+        rect.set(16.5f, 8f, 22.5f, 17.5f);
+        canvas.drawRoundRect(rect, 1f, 1f, stroke);
+        canvas.drawLine(19.5f, 8f, 19.5f, 17.5f, stroke);
     }
 
     private void drawSnapshot(Canvas canvas) {

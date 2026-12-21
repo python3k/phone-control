@@ -53,6 +53,7 @@ public class ConversationActivity extends Activity {
     private FrameLayout cameraPane;
     private ImageView cameraView;
     private GlyphView intervalIcon;
+    private View lensButton;
     private PreviewFrame shownFrame;
     private final Consumer<PreviewFrame> cameraSink = this::showCameraFrame;
     private boolean canSend;
@@ -294,7 +295,8 @@ public class ConversationActivity extends Activity {
         LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.VERTICAL);
         buttons.setGravity(Gravity.CENTER_HORIZONTAL);
-        buttons.addView(CameraSwitchButton.create(this, 44), new LinearLayout.LayoutParams(dp(44), dp(44)));
+        lensButton = CameraSwitchButton.create(this, 44);
+        buttons.addView(lensButton, new LinearLayout.LayoutParams(dp(44), dp(44)));
         GlyphView snapshotIcon = new GlyphView(this);
         snapshotIcon.setGlyph(GlyphView.Glyph.SNAPSHOT);
         View snapshot = roundButton(snapshotIcon, "Take a picture");
@@ -340,6 +342,7 @@ public class ConversationActivity extends Activity {
 
     private void showCameraPane(boolean on) {
         cameraPane.setVisibility(on ? View.VISIBLE : View.GONE);
+        CameraSwitchButton.show(lensButton);
         CameraFrames frames = CameraFrames.current;
         intervalIcon.setGlyph(frames != null && frames.intervalOn() ? GlyphView.Glyph.INTERVAL : GlyphView.Glyph.INTERVAL_OFF);
         if (on) {

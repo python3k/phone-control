@@ -41,6 +41,7 @@ final class CameraPreview {
     private final java.util.function.Consumer<PreviewFrame> sink = this::showFrame;
     private android.widget.FrameLayout view;
     private ImageView image;
+    private View lensButton;
     private WindowManager.LayoutParams layout;
     private int rememberedX = Integer.MIN_VALUE;
     private int rememberedY;
@@ -74,6 +75,7 @@ final class CameraPreview {
             addView();
         }
         CameraService.previewSinks.add(sink);
+        CameraSwitchButton.show(lensButton);
     }
 
     void flashShutter() {
@@ -167,7 +169,8 @@ final class CameraPreview {
         image.setOnTouchListener((touched, motion) -> onTouch(motion));
         android.widget.FrameLayout frame = new android.widget.FrameLayout(context);
         frame.addView(image, new android.widget.FrameLayout.LayoutParams(-1, -1));
-        frame.addView(CameraSwitchButton.create(context, 28), CameraSwitchButton.atRightEdge(context, 28, 4));
+        lensButton = CameraSwitchButton.create(context, 28);
+        frame.addView(lensButton, CameraSwitchButton.atRightEdge(context, 28, 4));
         windowManager.addView(frame, layout);
         view = frame;
         this.image = picture;

@@ -4,8 +4,8 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.TextView;
 
 final class CameraSwitchButton {
 
@@ -14,19 +14,21 @@ final class CameraSwitchButton {
     private CameraSwitchButton() {
     }
 
-    // One red round button that moves the shared camera to the next back lens (wide, ultra-wide, tele, wide...).
-    static TextView create(Context context, int sizeDp) {
-        TextView button = new TextView(context);
-        button.setText("\u21BB");
-        button.setTextColor(Color.WHITE);
-        button.setTextSize(sizeDp * 0.5f);
-        button.setGravity(Gravity.CENTER);
+    // One red round button that moves the shared camera to the next back lens (wide, ultra-wide, tele, wide...). It
+    // shows the icon of the lens in use, never a number.
+    static FrameLayout create(Context context, int sizeDp) {
+        float density = context.getResources().getDisplayMetrics().density;
+        FrameLayout button = new FrameLayout(context);
         GradientDrawable circle = new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
         circle.setColor(RED);
-        circle.setStroke(Math.max(1, (int) context.getResources().getDisplayMetrics().density), Color.WHITE);
+        circle.setStroke(Math.max(1, (int) density), Color.WHITE);
         button.setBackground(circle);
-        button.setContentDescription("Switch camera");
+        GlyphView icon = new GlyphView(context);
+        int iconSize = (int) (sizeDp * 0.6f * density);
+        button.addView(icon, new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER));
+        button.setTag(icon);
+        show(button);
         button.setOnClickListener(view -> {
             CameraService service = CameraService.current;
             if (service != null) {
@@ -34,6 +36,17 @@ final class CameraSwitchButton {
             }
         });
         return button;
+    }
+
+    static void show(View button) {
+        if (button == null || !(button.getTag() instanceof GlyphView)) {
+            return;
+        }
+        CameraLens lens = CameraService.lens;
+        GlyphView icon = (GlyphView) button.getTag();
+        icon.setGlyph(lens == CameraLens.ULTRA_WIDE ? GlyphView.Glyph.LENS_ULTRA_WIDE
+            : lens == CameraLens.TELE ? GlyphView.Glyph.LENS_TELE : GlyphView.Glyph.SNAPSHOT);
+        button.setContentDescription("Camera lens: " + lens.label + ". Tap for the next lens");
     }
 
     static FrameLayout.LayoutParams atRightEdge(Context context, int sizeDp, int marginDp) {
