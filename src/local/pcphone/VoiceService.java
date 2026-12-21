@@ -638,6 +638,8 @@ public class VoiceService extends Service {
     private void serveClient(Socket socket) {
         AtomicBoolean subscribed = new AtomicBoolean();
         AtomicReference<String> sessionId = new AtomicReference<>(SessionDirectory.UNNAMED);
+        AtomicReference<String> sessionName = new AtomicReference<>(SessionDirectory.UNNAMED);
+        AtomicBoolean explicitName = new AtomicBoolean();
         AtomicBoolean sessionOpened = new AtomicBoolean();
         try (Socket open = socket;
              BufferedReader reader = new BufferedReader(new InputStreamReader(open.getInputStream(), StandardCharsets.UTF_8));
@@ -660,27 +662,27 @@ public class VoiceService extends Service {
                 if (!AppLogCommand.handles(command.trim())) {
                     AppLog.info("received command: " + LoggableCommand.describe(command));
                 }
-                if (command.trim().startsWith("hello ") && sessionOpened.compareAndSet(false, true)) {
+                if (command.trim().startsWith("hello ")) {
                     String[] parts = command.trim().split(" ", 4);
                     String id = parts.length > 1 ? parts[1] : SessionDirectory.UNNAMED;
-                    boolean explicit = parts.length > 2 && parts[2].equals("1");
-                    String name = parts.length > 3 ? parts[3] : SessionDirectory.defaultName(null, id);
                     sessionId.set(id);
+                    explicitName.set(parts.length > 2 && parts[2].equals("1"));
+                    sessionName.set(parts.length > 3 ? parts[3] : SessionDirectory.defaultName(null, id));
                     clientSessions.put(out, id);
-                    mainHandler.post(() -> sessionConnectionOpened(id, name, explicit));
                     line = reader.readLine();
                     continue;
                 }
                 if (command.trim().equals("subscribe") && subscribed.compareAndSet(false, true)) {
                     if (sessionOpened.compareAndSet(false, true)) {
-                        mainHandler.post(() -> sessionConnectionOpened(SessionDirectory.UNNAMED, SessionDirectory.UNNAMED, false));
+                        String id = sessionId.get();
+                        String name = sessionName.get();
+                        boolean explicit = explicitName.get();
+                        mainHandler.post(() -> sessionConnectionOpened(id, name, explicit));
                     }
                     mainHandler.post(() -> changeSubscribers(1));
                 }
                 String sid = sessionId.get();
-                if (sessionOpened.get()) {
-                    mainHandler.post(() -> sessionSeen(sid));
-                }
+                mainHandler.post(() -> sessionSeen(sid));
                 if (command.trim().startsWith("say ")) {
                     String text = command.trim().substring(4);
                     mainHandler.post(() -> sayFrom(out, sid, text));
@@ -758,6 +760,9 @@ public class VoiceService extends Service {
     }
 
     private void sessionSeen(String id) {
+        if (!sessions.known(id)) {
+            return;
+        }
         sessions.seen(id, System.currentTimeMillis());
         mainHandler.removeCallbacks(refreshSessionsTask);
         mainHandler.postDelayed(refreshSessionsTask, CLAUDE_LEASE_MS + 100);
@@ -1437,7 +1442,7 @@ public class VoiceService extends Service {
             refreshSessions();
             String target = sessions.selected();
             long id = rememberUnreadPhrase(text, target);
-            sessions.addMessage(target == null ? SessionDirectory.UNNAMED : target, SessionDirectory.FROM_USER, text, false, id, false, System.currentTimeMillis());
+            sessions.addMessage(target, SessionDirectory.FROM_USER, text, false, id, false, System.currentTimeMillis());
             publishSessions();
             broadcastTo(event("phrase").put("text", text).put("id", id), target);
         }

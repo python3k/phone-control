@@ -138,8 +138,16 @@ final class SessionDirectory {
         return selectedId == null || selectedId.equals(id);
     }
 
+    boolean known(String id) {
+        return id != null && sessions.containsKey(id);
+    }
+
+    // Only sessions that listen exist; a message for any other id has no conversation to go to.
     void addMessage(String id, String from, String text, boolean typed, long phraseId, boolean spoken, long now) {
-        Session session = sessionFor(id, UNNAMED.equals(id) ? UNNAMED : defaultName(null, id), now);
+        Session session = id == null ? null : sessions.get(id);
+        if (session == null) {
+            return;
+        }
         boolean delivered = !FROM_USER.equals(from);
         session.messages.add(new Message(now, from, text, typed, phraseId, delivered, spoken));
         while (session.messages.size() > MAX_MESSAGES) {

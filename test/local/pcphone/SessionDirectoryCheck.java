@@ -87,6 +87,14 @@ public final class SessionDirectoryCheck {
         expect("clearing keeps only green sessions", 1, cleared.size());
         expect("clearing empties their messages", 0, cleared.get(0).messages.size());
 
+        SessionDirectory fresh = new SessionDirectory(LEASE);
+        fresh.seen("cccc3333", 1000);
+        fresh.addMessage("cccc3333", SessionDirectory.FROM_CLAUDE, "hi", false, -1, true, 1000);
+        expect("a one-shot command does not create a session", 0, fresh.newestFirst(1000).size());
+        expect("unknown session", false, fresh.known("cccc3333"));
+        fresh.refreshSelection(1000);
+        expect("so it cannot take the selection", null, fresh.selected());
+
         expect("default name", "workspace abcd", SessionDirectory.defaultName("workspace", "abcd1234"));
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
