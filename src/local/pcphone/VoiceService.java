@@ -52,7 +52,7 @@ public class VoiceService extends Service {
     private static final String[] LOGGED_STATES = {
         "muted_by_user", "paused", "listening", "speaking", "transcribing", "captions_on",
         "audio_route", "car_route", "car_route_blocked_by", "voice_output", "voice_output_reason", "microphone_silent", "phone_microphone_muted",
-        "claude_connected", "connected_only", "barge_in", "call_guard", "call_active", "whisper_model", "whisper_languages", "wait_s",
+        "claude_connected", "barge_in", "call_guard", "call_active", "whisper_model", "whisper_languages", "wait_s",
         "camera_mode", "camera_interval_on", "camera_interval_s"
     };
     private static final int PORT = 47321;
@@ -79,7 +79,6 @@ public class VoiceService extends Service {
     static final String WAIT_KEY = "wait_ms";
     private static final String CAMERA_INTERVAL_KEY = "camera_interval_s";
     static final String AUDIO_ROUTE_AUTO_KEY = "audio_route_auto";
-    static final String CONNECTED_ONLY_KEY = "connected_only";
     static final String BARGE_IN_KEY = "barge_in";
     static final String CALL_GUARD_KEY = "call_guard";
     static final String MODEL_KEY = "whisper_model";
@@ -158,7 +157,6 @@ public class VoiceService extends Service {
     private final Runnable refreshClaudeTask = this::enforceClaudeConnection;
     private final Runnable watchdogTask = this::watchWhisper;
     private int stalls;
-    private boolean connectedOnly = true;
     private boolean callGuard = true;
     private boolean callActiveApplied;
     private volatile boolean ownCommunicationMode;
@@ -214,7 +212,6 @@ public class VoiceService extends Service {
             registerReceiver(cameraModeReceiver, new IntentFilter(ACTION_MODE_CHANGED), Context.RECEIVER_NOT_EXPORTED);
             cameraReceiverRegistered = true;
             audioRouteAuto = settings.getBoolean(AUDIO_ROUTE_AUTO_KEY, true);
-            connectedOnly = settings.getBoolean(CONNECTED_ONLY_KEY, true);
             bargeInNow = settings.getBoolean(BARGE_IN_KEY, false);
             whisperListening.useModel(settings.getString(MODEL_KEY, WhisperListening.DEFAULT_MODEL));
             String savedLanguages = LanguageAllowList.normalize(settings.getString(LANGUAGES_KEY, LanguageAllowList.AUTO));
@@ -348,7 +345,7 @@ public class VoiceService extends Service {
     }
 
     private boolean wantsToListen() {
-        return ListeningRule.wantsToListen(userMuted, paused, connectedOnly, claudeAttached(), callActive(), paneOn());
+        return ListeningRule.wantsToListen(userMuted, paused, claudeAttached(), callActive(), paneOn());
     }
 
     private boolean callActive() {
@@ -571,7 +568,7 @@ public class VoiceService extends Service {
             .put("accepted", rejectedBecause == null)
             .put("rejected_because", rejectedBecause == null ? "" : rejectedBecause)
             .put("rejected_text", rejectedBecause == null ? "" : text));
-        boolean wanted = !paused && (!connectedOnly || claudeAttached());
+        boolean wanted = !paused && claudeAttached();
         if (captionsOn && rejectedBecause == null) {
             showCaption(text);
         } else if (wanted && rejectedBecause == null) {
@@ -698,7 +695,7 @@ public class VoiceService extends Service {
 
     private void enforceClaudeConnection() {
         publishPanelState();
-        if (!connectedOnly || claudeAttached() || paneOn()) {
+        if (claudeAttached() || paneOn()) {
             return;
         }
         mainHandler.removeCallbacks(sendPendingPhraseTask);
@@ -718,21 +715,6 @@ public class VoiceService extends Service {
         bargeInNow = value.equals("on");
         getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putBoolean(BARGE_IN_KEY, bargeInNow).apply();
         broadcast(event("state"));
-    }
-
-    private void setConnectedOnly(String value) {
-        if (!value.equals("on") && !value.equals("off")) {
-            broadcast(event("error").put("where", "config").put("message", "connected-only must be on or off"));
-            return;
-        }
-        connectedOnly = value.equals("on");
-        getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putBoolean(CONNECTED_ONLY_KEY, connectedOnly).apply();
-        if (connectedOnly) {
-            enforceClaudeConnection();
-        } else {
-            requestListening();
-        }
-        publishPanelState();
     }
 
     private boolean paneOn() {
@@ -874,8 +856,6 @@ public class VoiceService extends Service {
             setCallGuard(trimmed.substring("config call-guard ".length()).trim());
         } else if (trimmed.startsWith("config barge-in ")) {
             setBargeIn(trimmed.substring("config barge-in ".length()).trim());
-        } else if (trimmed.startsWith("config connected-only ")) {
-            setConnectedOnly(trimmed.substring("config connected-only ".length()).trim());
         } else if (trimmed.startsWith("config echo-canceller ")) {
             String value = trimmed.substring("config echo-canceller ".length()).trim();
             mainHandler.post(() -> setEchoCanceller(value));
@@ -1495,7 +1475,6 @@ public class VoiceService extends Service {
         builder.put("microphone_silent", microphoneSilent);
         builder.put("phone_microphone_muted", audioManager != null && audioManager.isMicrophoneMute());
         builder.put("claude_connected", claudeConnected());
-        builder.put("connected_only", connectedOnly);
         builder.put("barge_in", bargeInNow);
         builder.put("call_guard", callGuard);
         builder.put("call_active", callActive());

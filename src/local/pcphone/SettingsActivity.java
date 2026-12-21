@@ -90,7 +90,6 @@ public class SettingsActivity extends Activity {
         rows.addView(row("Whisper languages", describeLanguages(languages), view -> showLanguageList(false)));
         rows.addView(choiceRow("Wait before sending (seconds)", seconds(waitMs), WAIT_CHOICES, "config wait "));
         rows.addView(switchRow("Use the car or headset audio", stored.getBoolean(VoiceService.AUDIO_ROUTE_AUTO_KEY, true), "config audio ", "auto", "phone"));
-        rows.addView(switchRow("Listen only while the AI is attached", stored.getBoolean(VoiceService.CONNECTED_ONLY_KEY, true), "config connected-only ", "on", "off"));
         rows.addView(switchRow("Talk over the AI to interrupt it (barge-in)", stored.getBoolean(VoiceService.BARGE_IN_KEY, false), "config barge-in ", "on", "off"));
         rows.addView(switchRow("Pause listening during calls", stored.getBoolean(VoiceService.CALL_GUARD_KEY, true), "config call-guard ", "on", "off"));
         rows.addView(switchRow("Echo canceller (phone microphone)", stored.getBoolean(VoiceService.ECHO_CANCELLER_KEY, VoiceService.ECHO_CANCELLER_DEFAULT), "config echo-canceller ", "on", "off"));

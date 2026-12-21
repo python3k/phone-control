@@ -18,7 +18,7 @@ const usage = [
   'pcphone events [--timeout SECONDS]            print every event as JSON',
   'pcphone say TEXT...                           speak TEXT on the phone, wait until done',
   'pcphone stop-speaking                         stop the spoken answer',
-  'pcphone config [wait SECONDS | audio auto|phone | connected-only on|off | barge-in on|off | call-guard on|off | echo on|off | model base|tiny (base by default) | languages auto|en,nl,...]   show the settings, choose the Whisper model, set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone), or whether the microphone listens only while an AI is attached (on, the default); echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
+  'pcphone config [wait SECONDS | audio auto|phone | barge-in on|off | call-guard on|off | echo on|off | model base|tiny (base by default) | languages auto|en,nl,...]   show the settings, choose the Whisper model, set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone); the microphone always listens only while an AI is attached; echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
   'pcphone audio                                 show which audio devices are connected and whether the car route is in use',
   'pcphone pause | resume | status | quit',
   'pcphone received                              the AI tells the app it got the request: the green dot pulses for 5 seconds',
