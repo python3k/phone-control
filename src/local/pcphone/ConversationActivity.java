@@ -357,7 +357,7 @@ public class ConversationActivity extends Activity {
         menu.addView(separator, line);
         menu.addView(menuItem("\u2699  Settings", view -> {
             slideMenu(false);
-            startActivity(SettingsActivity.opening(this));
+            startActivity(new Intent(this, SettingsActivity.class));
         }));
         menu.addView(menuItem("\u23FB  Exit", view -> exitApp()));
         return menu;

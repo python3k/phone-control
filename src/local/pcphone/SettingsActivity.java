@@ -55,7 +55,34 @@ public class SettingsActivity extends Activity {
         int padding = dp(20);
         rows.setPadding(padding, padding, padding, padding);
         scroll.addView(rows);
-        setContentView(scroll);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(BACKGROUND);
+        page.addView(titleBar());
+        page.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentView(page);
+    }
+
+    private View titleBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(16), dp(28), dp(16), dp(8));
+        TextView back = text("\u2190", 24, TEXT);
+        back.setPadding(dp(12), dp(4), dp(16), dp(4));
+        back.setContentDescription("Back");
+        back.setOnClickListener(view -> goBack());
+        bar.addView(back);
+        bar.addView(text("Settings", 20, TEXT));
+        return bar;
+    }
+
+    // Back to the conversation page: the page it was opened from, or a new one when Settings was opened on its own.
+    private void goBack() {
+        if (isTaskRoot()) {
+            startActivity(new Intent(this, ConversationActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
+        finish();
     }
 
     @Override
