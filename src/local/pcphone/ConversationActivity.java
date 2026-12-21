@@ -50,6 +50,10 @@ public class ConversationActivity extends Activity {
     private EditText input;
     private TextView sendButton;
     private LinearLayout titleIcons;
+    private TextView presence;
+    private android.animation.ObjectAnimator pulse;
+    private static final long WORKING_LIMIT_MS = 3 * 60 * 1000;
+    private final Runnable refreshTask = this::refresh;
     private FrameLayout cameraPane;
     private ImageView cameraView;
     private GlyphView intervalIcon;
@@ -167,9 +171,14 @@ public class ConversationActivity extends Activity {
         bar.addView(menuButton);
         titleDot = dot(GREY);
         bar.addView(titleDot, new LinearLayout.LayoutParams(dp(10), dp(10)));
+        LinearLayout names = new LinearLayout(this);
+        names.setOrientation(LinearLayout.VERTICAL);
+        names.setPadding(dp(10), 0, 0, 0);
         title = text("", 18, TEXT);
-        title.setPadding(dp(10), 0, 0, 0);
-        bar.addView(title);
+        names.addView(title);
+        presence = text("", 12, HINT);
+        names.addView(presence);
+        bar.addView(names);
         titleIcons = new LinearLayout(this);
         titleIcons.setPadding(dp(6), 0, 0, 0);
         bar.addView(titleIcons);
@@ -228,6 +237,43 @@ public class ConversationActivity extends Activity {
         round.setMargins(dp(8), 0, 0, 0);
         row.addView(sendPill, round);
         return row;
+    }
+
+    // "Working..." while the last message in the chat is the user's and no reply has come yet, at most 3 minutes, so
+    // it never sticks; taken from the chat itself, so no extra signal from Claude is needed.
+    private void showPresence(SessionDirectory.Session session) {
+        messagesScroll.removeCallbacks(refreshTask);
+        String label;
+        boolean working = false;
+        if (session == null) {
+            label = "";
+        } else if (!session.green) {
+            label = "Offline";
+        } else {
+            label = "Connected";
+            if (!session.messages.isEmpty()) {
+                SessionDirectory.Message last = session.messages.get(session.messages.size() - 1);
+                long age = System.currentTimeMillis() - last.atMs;
+                if (SessionDirectory.FROM_USER.equals(last.from) && age < WORKING_LIMIT_MS) {
+                    working = true;
+                    label = "Working\u2026";
+                    messagesScroll.postDelayed(refreshTask, WORKING_LIMIT_MS - age + 100);
+                }
+            }
+        }
+        presence.setText(label);
+        presence.setTextColor(working ? GREEN : HINT);
+        if (working && pulse == null) {
+            pulse = android.animation.ObjectAnimator.ofFloat(presence, "alpha", 1f, 0.35f);
+            pulse.setDuration(700);
+            pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+            pulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            pulse.start();
+        } else if (!working && pulse != null) {
+            pulse.cancel();
+            pulse = null;
+            presence.setAlpha(1f);
+        }
     }
 
     private void showCallList(View anchor) {
@@ -445,6 +491,7 @@ public class ConversationActivity extends Activity {
         input.setHint(canSend ? "Message" : session == null ? "No conversation selected" : "Conversation offline");
         sendButton.setAlpha(canSend ? 1f : 0.35f);
         addStateIcons(titleIcons, session != null && session.green);
+        showPresence(session);
         showCameraPane(CameraService.modeOn());
         setDotColor(titleDot, session != null && session.green ? GREEN : GREY);
         messages.removeAllViews();
