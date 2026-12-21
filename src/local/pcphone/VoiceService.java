@@ -108,7 +108,6 @@ public class VoiceService extends Service {
     static volatile boolean speakingNow;
     static volatile boolean callModeOnPhoneNow;
     static volatile boolean mutedNow = true;
-    static volatile boolean callOnNow;
     static volatile int ackSerial;
     static volatile boolean claudeConnectedNow;
     static volatile boolean bargeInNow;
@@ -155,7 +154,6 @@ public class VoiceService extends Service {
     private long utteranceCounter;
     private String currentUtteranceId;
     private boolean userMuted = true;
-    private boolean callOn;
     private boolean captionsOn;
     private boolean paused;
     private boolean userSpeaking;
@@ -367,7 +365,7 @@ public class VoiceService extends Service {
     }
 
     private boolean wantsToListen() {
-        return ListeningRule.wantsToListen(userMuted, paused, callOn && claudeAttached(), callActive(), paneOn());
+        return ListeningRule.wantsToListen(userMuted, paused, claudeAttached(), callActive(), paneOn());
     }
 
     private boolean callActive() {
@@ -748,50 +746,35 @@ public class VoiceService extends Service {
 
     // The voice call is implicit for now: the selected conversation is connected and the app is not paused. A reply
     // outside the call is text only, in the chat.
+    // provisional (not yet the user's answer): replies are spoken only while the microphone is on, text only otherwise
     private boolean voiceCallOn() {
-        return callOn && claudeConnected();
+        return !userMuted && claudeConnected();
     }
 
-    // A voice call starts only when the user taps Voice call, and belongs to the selected conversation: it ends on
-    // Hang up, on a switch to another conversation and when the selected conversation goes grey.
-    private void startCall() {
-        refreshSessions();
-        String target = sessions.selected();
-        if (target == null || !sessions.green(target, System.currentTimeMillis())) {
-            broadcast(event("error").put("where", "call").put("message", "no active conversation"));
+    // The microphone switch is the app's own state, shown both in the conversation page's list and on the floating
+    // panel (userMuted). A switch to another conversation, or the selected one going grey, turns it off.
+    private void setMicrophone(boolean on, String why) {
+        if (on == !userMuted) {
             return;
         }
-        callOn = true;
-        AppLog.info("voice call started by the user id=" + target);
-        if (userMuted) {
-            toggleMute();
+        if (on) {
+            refreshSessions();
+            String target = sessions.selected();
+            if (target == null || !sessions.green(target, System.currentTimeMillis())) {
+                broadcast(event("error").put("where", "microphone").put("message", "no active conversation"));
+                return;
+            }
         }
+        AppLog.info("microphone " + (on ? "on" : "off") + ": " + why);
+        if (!on) {
+            mainHandler.removeCallbacks(sendPendingPhraseTask);
+            pendingPhrase.setLength(0);
+            if (speaking || queuedSpeech != null) {
+                stopSpeaking();
+            }
+        }
+        toggleMute();
         refreshAudioRoute();
-        requestListening();
-        publishCallState();
-    }
-
-    private void endCall(String why) {
-        if (!callOn) {
-            return;
-        }
-        callOn = false;
-        AppLog.info("voice call ended: " + why);
-        mainHandler.removeCallbacks(sendPendingPhraseTask);
-        pendingPhrase.setLength(0);
-        if (speaking || queuedSpeech != null) {
-            stopSpeaking();
-        }
-        if (listening) {
-            stopListeningNow();
-        }
-        refreshAudioRoute();
-        publishCallState();
-    }
-
-    private void publishCallState() {
-        broadcast(event("call").put("call_on", callOn));
-        publishPanelState();
         publishSessions();
     }
 
@@ -825,7 +808,7 @@ public class VoiceService extends Service {
     private void refreshSessions() {
         String dropped = sessions.refreshSelection(System.currentTimeMillis());
         if (dropped != null) {
-            endCall("the selected conversation went offline");
+            setMicrophone(false, "the selected conversation went offline");
             unreadPhrases.removeIf(phrase -> dropped.equals(phrase.sessionId));
             AppLog.info("selected session went grey: its waiting turns dropped, listening ends until it returns or another is selected id=" + dropped);
         }
@@ -836,7 +819,7 @@ public class VoiceService extends Service {
     // unfinished and waiting turns, the microphone and the car call) before the new conversation's call starts.
     private void closeCallOf(String sessionId) {
         AppLog.info("conversation switched: the call of the previous one is closed id=" + sessionId);
-        endCall("switched to another conversation");
+        setMicrophone(false, "switched to another conversation");
         mainHandler.removeCallbacks(sendPendingPhraseTask);
         pendingPhrase.setLength(0);
         unreadPhrases.removeIf(phrase -> sessionId.equals(phrase.sessionId));
@@ -1140,14 +1123,8 @@ public class VoiceService extends Service {
             refreshAudioRoute();
             requestListening();
             broadcast(event(found ? "session_selected" : "error").put("where", "select").put("selected_session", selectedSessionName()));
-        } else if (trimmed.equals("call start")) {
-            startCall();
-        } else if (trimmed.equals("call hangup")) {
-            endCall("hung up by the user");
-        } else if (trimmed.equals("call mute") || trimmed.equals("call unmute")) {
-            if (callOn && userMuted != trimmed.equals("call mute")) {
-                toggleMute();
-            }
+        } else if (trimmed.equals("microphone on") || trimmed.equals("microphone off")) {
+            setMicrophone(trimmed.endsWith("on"), "switched in the conversation page");
         } else if (trimmed.startsWith("chat-send ")) {
             sendTypedTurn(trimmed.substring("chat-send ".length()).trim());
         } else if (trimmed.equals("clear-chats")) {
@@ -1185,7 +1162,9 @@ public class VoiceService extends Service {
         if (callActive()) {
             return;
         }
-        boolean voiceCallOn = (callOn && claudeAttached()) || paneOn();
+        // provisional (M1_CAR_LINK_WHILE_MIC_ON, not yet the user's answer): the car call link is open only while the
+        // microphone is on for a connected conversation
+        boolean voiceCallOn = (!userMuted && claudeAttached()) || paneOn();
         boolean wanted = (audioRouteAuto || echoExperiment) && !paused && voiceCallOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
         boolean carAllowed = EngineRouteRule.mayUseCar(audioRouteAuto);
         AudioDeviceInfo handsFree = wanted && carAllowed ? findCommunicationDevice(true) : null;
@@ -1742,7 +1721,7 @@ public class VoiceService extends Service {
         logIfChanged("transcribing", transcriptionLight.busy());
         logIfChanged("user_speaking", userSpeaking);
         boolean unchanged = speaking == speakingNow
-            && userMuted == mutedNow && connected == claudeConnectedNow && callOn == callOnNow
+            && userMuted == mutedNow && connected == claudeConnectedNow
             && paneOn() == captionsNow
             && diagnoseTaps.fixArmed(SystemClock.elapsedRealtime()) == diagnoseFixArmedNow
             && transcriptionLight.busy() == transcribingNow;
@@ -1750,7 +1729,6 @@ public class VoiceService extends Service {
             return;
         }
         mutedNow = userMuted;
-        callOnNow = callOn;
         claudeConnectedNow = connected;
         captionsNow = paneOn();
         diagnoseFixArmedNow = diagnoseTaps.fixArmed(SystemClock.elapsedRealtime());
@@ -1786,7 +1764,6 @@ public class VoiceService extends Service {
         builder.put("phone_microphone_muted", audioManager != null && audioManager.isMicrophoneMute());
         builder.put("claude_connected", claudeConnected());
         builder.put("selected_session", selectedSessionName());
-        builder.put("call_on", callOn);
         builder.put("barge_in", bargeInNow);
         builder.put("call_guard", callGuard);
         builder.put("call_active", callActive());

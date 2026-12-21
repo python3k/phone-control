@@ -49,7 +49,7 @@ public class ConversationActivity extends Activity {
     private ScrollView messagesScroll;
     private EditText input;
     private TextView sendButton;
-    private TextView titleCall;
+    private LinearLayout titleIcons;
     private FrameLayout cameraPane;
     private ImageView cameraView;
     private PreviewFrame shownFrame;
@@ -168,11 +168,9 @@ public class ConversationActivity extends Activity {
         title = text("", 18, TEXT);
         title.setPadding(dp(10), 0, 0, 0);
         bar.addView(title);
-        titleCall = text("\u260E\uFE0E", 16, GREEN);
-        titleCall.setPadding(dp(10), 0, 0, 0);
-        titleCall.setContentDescription("Voice call on");
-        titleCall.setVisibility(View.GONE);
-        bar.addView(titleCall);
+        titleIcons = new LinearLayout(this);
+        titleIcons.setPadding(dp(6), 0, 0, 0);
+        bar.addView(titleIcons);
         page.addView(bar);
         page.addView(cameraPane(), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             getResources().getDisplayMetrics().heightPixels / 2));
@@ -228,24 +226,14 @@ public class ConversationActivity extends Activity {
 
     private void showCallList(View anchor) {
         PopupMenu list = new PopupMenu(this, anchor);
-        boolean callOn = VoiceService.callOnNow;
-        if (callOn) {
-            list.getMenu().add(VoiceService.mutedNow ? "\uD83C\uDF99 Unmute" : "\uD83D\uDD07 Mute");
-            list.getMenu().add("\u260E Hang up");
-        } else {
-            list.getMenu().add("\uD83C\uDF99 Voice call");
-        }
-        list.getMenu().add(CameraService.modeOn() ? "\uD83D\uDCF7 Camera off" : "\uD83D\uDCF7 Camera on");
+        list.getMenu().add(VoiceService.mutedNow ? "Microphone on" : "Microphone off");
+        list.getMenu().add(CameraService.modeOn() ? "Camera off" : "Camera on");
         list.setOnMenuItemClickListener(item -> {
             String label = item.getTitle().toString();
-            if (label.endsWith("Voice call")) {
-                send("call start");
-            } else if (label.endsWith("Hang up")) {
-                send("call hangup");
-            } else if (label.endsWith("Unmute")) {
-                send("call unmute");
-            } else if (label.endsWith("Mute")) {
-                send("call mute");
+            if (label.equals("Microphone on")) {
+                send("microphone on");
+            } else if (label.equals("Microphone off")) {
+                send("microphone off");
             } else if (label.endsWith("Camera on")) {
                 turnCameraOn();
             } else if (label.endsWith("Camera off")) {
@@ -254,6 +242,27 @@ public class ConversationActivity extends Activity {
             return true;
         });
         list.show();
+    }
+
+    // The app owns the microphone and camera state; these icons only show it: a green microphone while it listens
+    // for this conversation, a green camera while the camera is on.
+    private void addStateIcons(LinearLayout holder, boolean green) {
+        holder.removeAllViews();
+        if (green && !VoiceService.mutedNow) {
+            holder.addView(stateIcon(GlyphView.Glyph.MICROPHONE, "Microphone on"));
+        }
+        if (CameraService.modeOn()) {
+            holder.addView(stateIcon(GlyphView.Glyph.SNAPSHOT, "Camera on"));
+        }
+    }
+
+    private View stateIcon(GlyphView.Glyph glyph, String description) {
+        GlyphView icon = new GlyphView(this);
+        icon.setGlyph(glyph);
+        icon.setColour(GREEN);
+        icon.setContentDescription(description);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(20), dp(20)));
+        return icon;
     }
 
     private void turnCameraOn() {
@@ -378,7 +387,7 @@ public class ConversationActivity extends Activity {
         input.setEnabled(canSend);
         input.setHint(canSend ? "Message" : session == null ? "No conversation selected" : "Conversation offline");
         sendButton.setAlpha(canSend ? 1f : 0.35f);
-        titleCall.setVisibility(VoiceService.callOnNow && session != null && session.green ? View.VISIBLE : View.GONE);
+        addStateIcons(titleIcons, session != null && session.green);
         showCameraPane(CameraService.modeOn());
         setDotColor(titleDot, session != null && session.green ? GREEN : GREY);
         messages.removeAllViews();
@@ -429,11 +438,11 @@ public class ConversationActivity extends Activity {
         }
         View led = dot(session.green ? GREEN : GREY);
         row.addView(led, new LinearLayout.LayoutParams(dp(10), dp(10)));
-        if (session.selected && session.green && VoiceService.callOnNow) {
-            TextView call = text("\u260E\uFE0E", 15, GREEN);
-            call.setPadding(dp(8), 0, 0, 0);
-            call.setContentDescription("Active call");
-            row.addView(call);
+        if (session.selected) {
+            LinearLayout icons = new LinearLayout(this);
+            icons.setPadding(dp(4), 0, 0, 0);
+            addStateIcons(icons, session.green);
+            row.addView(icons);
         }
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.VERTICAL);

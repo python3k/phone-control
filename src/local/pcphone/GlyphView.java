@@ -51,6 +51,12 @@ final class GlyphView extends View {
         });
     }
 
+    void setColour(int colour) {
+        fill.setColor(colour);
+        stroke.setColor(colour);
+        invalidate();
+    }
+
     void setGlyph(Glyph wanted) {
         if (wanted == glyph) {
             return;
