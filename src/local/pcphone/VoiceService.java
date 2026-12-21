@@ -673,7 +673,7 @@ public class VoiceService extends Service {
                     continue;
                 }
                 if (command.trim().equals("subscribe") && subscribed.compareAndSet(false, true)) {
-                    if (sessionOpened.compareAndSet(false, true)) {
+                    if (!SessionDirectory.UNNAMED.equals(sessionId.get()) && sessionOpened.compareAndSet(false, true)) {
                         String id = sessionId.get();
                         String name = sessionName.get();
                         boolean explicit = explicitName.get();
