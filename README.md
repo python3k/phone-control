@@ -72,6 +72,23 @@ adb shell am start -n local.pcphone/.MainActivity
 Then on the phone, switch PC Phone on under Settings, Accessibility, Installed apps, so it can read and operate
 the screen. Opening the app from its icon shows the settings; the app itself is a notification and a floating bubble.
 
+## Phone setup outside the app
+
+Settings that live on the phone, not in this repository. Check them after a new phone, a Termux reinstall or a reset.
+
+- **Termux wake lock, always on.** Android's app freezer freezes a background app that runs only an ordinary
+  service, and with it every process inside Termux (the assistant, `pcphone listen`), so spoken and typed messages
+  wait until Termux comes back to the front. Setting Termux's battery use to Unrestricted does not prevent this. A
+  foreground service is never frozen, and `termux-wake-lock` makes Termux's service one. Start it with every Termux
+  session by putting this line in Termux's own `~/.bashrc` (`/data/data/com.termux/files/home/.bashrc`):
+
+  ```bash
+  /data/data/com.termux/files/usr/bin/termux-wake-lock 2>/dev/null
+  ```
+
+  It keeps the processor from fully sleeping, so it costs some battery. `termux-wake-unlock` switches it off.
+- **PC Phone's accessibility service** switched on (see Install and start).
+
 ## Using it with an AI assistant
 
 The assistant on the phone talks to the app through the `pcphone` command (`node client/pcphone.js` without a command
