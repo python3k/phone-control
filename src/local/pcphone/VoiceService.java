@@ -1057,7 +1057,15 @@ public class VoiceService extends Service {
             broadcastRaw(json);
             return;
         }
-        new ScreenCommands(accessibility, this::broadcastRaw).run(line);
+        if (line.trim().startsWith("apps")) {
+            new ScreenCommands(accessibility, this::broadcastRaw).run(line);
+            return;
+        }
+        accessibility.screenActionStarted();
+        new ScreenCommands(accessibility, json -> {
+            accessibility.screenActionFinished();
+            broadcastRaw(json);
+        }).run(line);
     }
 
     private void logStateChanges(JSONObject state) {

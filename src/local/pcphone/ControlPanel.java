@@ -31,7 +31,9 @@ final class ControlPanel {
     private static final int DOT_BOTTOM_MARGIN_DP = 3;
     private static final int DOT_TOP_MARGIN_DP = 3;
     private static final int TRANSCRIBING_ORANGE = 0xFFFF9800;
-    private static final int TRANSCRIPTION_DOT_DP = 10;
+    private static final int FIST_DP = 14;
+    private static final int HANDS_ACTIVE = 0xFFFF1744;
+    private static final int HANDS_IDLE = 0xFF6D4C41;
     private static final int TRANSCRIBED_GREY = 0xFF9E9E9E;
     private static final int MARGIN_DP = 12;
     private static final int NEAR_DP = BUBBLE_DP / 2 + GAP_DP + OPTION_DP / 2;
@@ -88,6 +90,9 @@ final class ControlPanel {
     private final FrameLayout mute;
     private final View listeningDot;
     private final View transcriptionDot;
+    private final View leftHandLight;
+    private final View rightHandLight;
+    private boolean handsActive;
     private final ValueAnimator ackPulse = ValueAnimator.ofFloat(0f, 1f);
     private final ArgbEvaluator colours = new ArgbEvaluator();
     private WindowManager.LayoutParams params;
@@ -162,13 +167,16 @@ final class ControlPanel {
         diagnoseIcon.setGlyph(GlyphView.Glyph.WRENCH);
         diagnose = option(diagnoseIcon);
         listeningDot = new View(context);
-        FrameLayout.LayoutParams dotLayout = new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        dotLayout.bottomMargin = dp(DOT_BOTTOM_MARGIN_DP);
+        FrameLayout.LayoutParams dotLayout = new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        dotLayout.topMargin = dp(DOT_TOP_MARGIN_DP);
         bubble.addView(listeningDot, dotLayout);
         transcriptionDot = new View(context);
-        FrameLayout.LayoutParams transcriptionLayout = new FrameLayout.LayoutParams(dp(TRANSCRIPTION_DOT_DP), dp(TRANSCRIPTION_DOT_DP), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        transcriptionLayout.topMargin = dp(DOT_TOP_MARGIN_DP);
+        FrameLayout.LayoutParams transcriptionLayout = new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        transcriptionLayout.bottomMargin = dp(DOT_BOTTOM_MARGIN_DP);
         bubble.addView(transcriptionDot, transcriptionLayout);
+        leftHandLight = fist(context, Gravity.BOTTOM | Gravity.START);
+        rightHandLight = fist(context, Gravity.BOTTOM | Gravity.END);
+        applyHands();
         ackPulse.setDuration(ACK_PULSE_MS);
         ackPulse.addUpdateListener(animation -> {
             float progress = (float) animation.getAnimatedValue();
@@ -282,6 +290,29 @@ final class ControlPanel {
         GradientDrawable dot = circle(transcribing ? TRANSCRIBING_ORANGE : TRANSCRIBED_GREY);
         dot.setStroke(dp(1), 0xFFFFFFFF);
         transcriptionDot.setBackground(dot);
+    }
+
+    // The robot's hands: red while an AI operates the screen, brown while idle.
+    void setHandsState(boolean active) {
+        if (active == handsActive) {
+            return;
+        }
+        handsActive = active;
+        applyHands();
+    }
+
+    private View fist(Context context, int gravity) {
+        FrameLayout hand = new FrameLayout(context);
+        hand.setBackground(circle(0xFFFFFFFF));
+        View light = new View(context);
+        hand.addView(light, new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.CENTER));
+        bubble.addView(hand, new FrameLayout.LayoutParams(dp(FIST_DP), dp(FIST_DP), gravity));
+        return light;
+    }
+
+    private void applyHands() {
+        leftHandLight.setBackground(circle(handsActive ? HANDS_ACTIVE : HANDS_IDLE));
+        rightHandLight.setBackground(circle(handsActive ? HANDS_ACTIVE : HANDS_IDLE));
     }
 
     void setDiagnoseState(boolean fixArmed) {

@@ -52,6 +52,9 @@ public class KeyService extends AccessibilityService {
     static volatile String foregroundPackage = "";
 
     private ControlPanel panel;
+    private final HandsLight hands = new HandsLight();
+    private final Handler handsHandler = new Handler(Looper.getMainLooper());
+    private final Runnable handsCheck = this::applyHands;
     private CameraEye cameraEye;
     private CameraPreview cameraPreview;
     private CaptionPane captionPane;
@@ -185,6 +188,32 @@ public class KeyService extends AccessibilityService {
         CameraFrames frames = CameraFrames.current;
         if (frames != null) {
             frames.toggleInterval();
+        }
+    }
+
+    void screenActionStarted() {
+        handsHandler.post(() -> {
+            hands.started(System.currentTimeMillis());
+            applyHands();
+        });
+    }
+
+    void screenActionFinished() {
+        handsHandler.post(() -> {
+            hands.finished(System.currentTimeMillis());
+            applyHands();
+        });
+    }
+
+    private void applyHands() {
+        handsHandler.removeCallbacks(handsCheck);
+        long now = System.currentTimeMillis();
+        if (panel != null) {
+            panel.setHandsState(hands.lit(now));
+        }
+        long wait = hands.recheckInMs(now);
+        if (wait > 0) {
+            handsHandler.postDelayed(handsCheck, wait + 50);
         }
     }
 
