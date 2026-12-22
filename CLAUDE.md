@@ -14,5 +14,7 @@ For anyone working here, on the laptop or on the phone.
   (mockups included), check in the code what its entry point already does (file and line). If it would collide, do not
   decide yourself: warn the user, explain the conflict plainly (what exists now, with file and line, and what the new
   feature would take over), give the options, and let the user decide.
+- Before changing the app's look and feel, first propose mockups of the options (on the phone the `mockup` skill, with
+  `draw-icons` for small icons; on the laptop `interactive-mockup`), and build only after the user has chosen one.
 - Code style: no comments except a one-line provisional marker or a hidden constraint; names say what things do;
   small focused classes; no em dashes.
