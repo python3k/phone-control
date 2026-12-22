@@ -8,18 +8,18 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.view.View;
 
-// One of the robot's hands on the floating bubble: a fist hanging down from the wrist, seen from the front (wrist,
-// back of the hand, four rolled fingers, thumb across; drawn upright and flipped), drawn on a 24-unit grid and previewed at real size before use, with a glow around it.
+// One of the robot's hands on the floating bubble: a fist seen from the side, resting at the robot's side (wrist on
+// top, back of the hand, two curled finger rows, thumb laid over the top), drawn on a 24-unit grid as previewed in the
+// mockup (F5_SIDE_RESTING), with a glow around it.
 final class FistView extends View {
 
     private static final float GRID = 24f;
     private static final float ART = 0.82f;
     private static final float EDGE = 1.3f;
-    private static final float FINGER_WIDTH = 3.6f;
-    private static final float[] FINGERS_X = {5f, 8.6f, 12.2f, 15.8f};
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final boolean mirrored;
@@ -31,6 +31,8 @@ final class FistView extends View {
         super(context);
         this.mirrored = mirrored;
         fill.setStyle(Paint.Style.FILL);
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
         edge.setStyle(Paint.Style.FILL);
         edge.setColor(0xFFFFFFFF);
     }
@@ -56,16 +58,23 @@ final class FistView extends View {
         canvas.save();
         canvas.translate((getWidth() - GRID * unit) / 2f, (getHeight() - GRID * unit) / 2f);
         canvas.scale(unit, unit);
-        canvas.scale(mirrored ? -1f : 1f, -1f, GRID / 2f, GRID / 2f);
+        canvas.scale(mirrored ? 1f : -1f, 1f, GRID / 2f, GRID / 2f);
         fill.setColor(colour);
-        part(canvas, 8.5f, 16f, 15.5f, 23f, 1.5f);
-        part(canvas, 5f, 9f, 19f, 18.5f, 3.5f);
-        for (int index = 0; index < FINGERS_X.length; index++) {
-            float top = index == 0 || index == FINGERS_X.length - 1 ? 5.6f : 5f;
-            part(canvas, FINGERS_X[index], top, FINGERS_X[index] + FINGER_WIDTH, 13.5f, FINGER_WIDTH / 2f);
-        }
-        part(canvas, 4.4f, 12.4f, 15f, 16f, 1.8f);
+        part(canvas, 8.8f, 0.6f, 14.2f, 8.5f, 1.6f);
+        part(canvas, 6.4f, 6f, 15f, 19.6f, 3.6f);
+        part(canvas, 10.6f, 8.8f, 18.4f, 14.6f, 2.9f);
+        part(canvas, 9.8f, 13.8f, 17.8f, 20.4f, 3f);
+        thumb(canvas, 12.6f, 8f, 17f, 10.6f, 3f);
         canvas.restore();
+    }
+
+    private void thumb(Canvas canvas, float x1, float y1, float x2, float y2, float width) {
+        stroke.setColor(0xFFFFFFFF);
+        stroke.setStrokeWidth(width + 2 * EDGE);
+        canvas.drawLine(x1, y1, x2, y2, stroke);
+        stroke.setColor(colour);
+        stroke.setStrokeWidth(width);
+        canvas.drawLine(x1, y1, x2, y2, stroke);
     }
 
     // Each part gets a white edge first and its fill on top, so later parts are outlined against earlier ones.
