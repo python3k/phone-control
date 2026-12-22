@@ -930,10 +930,6 @@ public class VoiceService extends Service {
     private void publishSessions() {
         sessionsNow = Collections.unmodifiableList(sessions.newestFirst(System.currentTimeMillis()));
         sendBroadcast(new Intent(ACTION_SESSIONS_CHANGED).setPackage(getPackageName()));
-        KeyService accessibility = KeyService.current;
-        if (accessibility != null) {
-            accessibility.sessionsChanged();
-        }
         mainHandler.removeCallbacks(saveSessionsTask);
         mainHandler.postDelayed(saveSessionsTask, SESSIONS_SAVE_DELAY_MS);
     }

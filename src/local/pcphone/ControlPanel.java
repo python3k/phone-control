@@ -34,9 +34,7 @@ final class ControlPanel {
     private static final int FIST_DP = 22;
     private static final int HANDS_GLOW = 0xFFFFC400;
     private static final int HANDS_ACTIVE = 0xFFFF1744;
-    private static final int HANDS_IDLE = 0xFF6D4C41;
-    private static final long HANDS_PULSE_MS = 900;
-    enum Hands { IDLE, BUSY, ACTING }
+    enum Hands { IDLE, ACTING }
     private static final int TRANSCRIBED_GREY = 0xFF9E9E9E;
     private static final int MARGIN_DP = 12;
     private static final int NEAR_DP = BUBBLE_DP / 2 + GAP_DP + OPTION_DP / 2;
@@ -96,7 +94,6 @@ final class ControlPanel {
     private final FistView leftHand;
     private final FistView rightHand;
     private Hands hands = Hands.IDLE;
-    private final ValueAnimator handsPulse = ValueAnimator.ofFloat(0f, 1f);
     private final ValueAnimator ackPulse = ValueAnimator.ofFloat(0f, 1f);
     private final ArgbEvaluator colours = new ArgbEvaluator();
     private WindowManager.LayoutParams params;
@@ -180,10 +177,6 @@ final class ControlPanel {
         bubble.addView(transcriptionDot, transcriptionLayout);
         leftHand = fist(context, Gravity.BOTTOM | Gravity.START, false);
         rightHand = fist(context, Gravity.BOTTOM | Gravity.END, true);
-        handsPulse.setDuration(HANDS_PULSE_MS);
-        handsPulse.setRepeatMode(ValueAnimator.REVERSE);
-        handsPulse.setRepeatCount(ValueAnimator.INFINITE);
-        handsPulse.addUpdateListener(animation -> paintHands(HANDS_ACTIVE, 0.25f + 0.75f * (float) animation.getAnimatedValue()));
         applyHands();
         ackPulse.setDuration(ACK_PULSE_MS);
         ackPulse.addUpdateListener(animation -> {
@@ -300,8 +293,8 @@ final class ControlPanel {
         transcriptionDot.setBackground(dot);
     }
 
-    // The robot's hands: red while an AI operates the screen, pulsing red while it is busy between actions, brown
-    // while idle.
+    // The robot's hands appear only while an AI operates the screen (and a short hold after): glowing red fists.
+    // Steered by the app itself, never by what the AI reports.
     void setHandsState(Hands wanted) {
         if (wanted == hands) {
             return;
@@ -317,14 +310,10 @@ final class ControlPanel {
     }
 
     private void applyHands() {
-        if (hands == Hands.BUSY) {
-            if (!handsPulse.isStarted()) {
-                handsPulse.start();
-            }
-            return;
-        }
-        handsPulse.cancel();
-        paintHands(hands == Hands.ACTING ? HANDS_ACTIVE : HANDS_IDLE, hands == Hands.ACTING ? 1f : 0f);
+        int visibility = hands == Hands.ACTING ? View.VISIBLE : View.INVISIBLE;
+        leftHand.setVisibility(visibility);
+        rightHand.setVisibility(visibility);
+        paintHands(HANDS_ACTIVE, 1f);
     }
 
     private void paintHands(int colour, float glow) {

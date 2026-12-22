@@ -120,13 +120,6 @@ public final class SessionDirectoryCheck {
         expect("not busy once offline", false, work.busy("busy1", 5000 + LEASE + 1));
         work.markBusy("nobody", 5000);
         expect("an unknown session is never busy", false, work.busy("nobody", 5000));
-        SessionDirectory pair = new SessionDirectory(LEASE);
-        pair.connectionOpened("one", "one", true, 1000);
-        pair.connectionOpened("two", "two", true, 1000);
-        expect("nobody busy", false, SessionDirectory.anyBusy(pair.newestFirst(1000), 1000));
-        pair.markBusy("two", 1000);
-        expect("one of two busy", true, SessionDirectory.anyBusy(pair.newestFirst(1000), 1000));
-        expect("a stale copy stops being busy at the limit", false, SessionDirectory.anyBusy(pair.newestFirst(1000), 1000 + SessionDirectory.BUSY_LIMIT_MS));
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
     }
