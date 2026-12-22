@@ -31,7 +31,8 @@ final class ControlPanel {
     private static final int DOT_BOTTOM_MARGIN_DP = 3;
     private static final int DOT_TOP_MARGIN_DP = 3;
     private static final int TRANSCRIBING_ORANGE = 0xFFFF9800;
-    private static final int FIST_DP = 24;
+    private static final int FIST_DP = 22;
+    private static final int HANDS_GLOW = 0xFFFFC400;
     private static final int HANDS_ACTIVE = 0xFFFF1744;
     private static final int HANDS_IDLE = 0xFF6D4C41;
     private static final long HANDS_PULSE_MS = 900;
@@ -327,8 +328,8 @@ final class ControlPanel {
     }
 
     private void paintHands(int colour, float glow) {
-        leftHand.setLook(colour, HANDS_ACTIVE, glow);
-        rightHand.setLook(colour, HANDS_ACTIVE, glow);
+        leftHand.setLook(colour, HANDS_GLOW, glow);
+        rightHand.setLook(colour, HANDS_GLOW, glow);
     }
 
     void setDiagnoseState(boolean fixArmed) {
