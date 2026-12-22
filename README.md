@@ -87,7 +87,13 @@ Settings that live on the phone, not in this repository. Check them after a new 
   ```
 
   It keeps the processor from fully sleeping, so it costs some battery. `termux-wake-unlock` switches it off.
-- **PC Phone's accessibility service** switched on (see Install and start).
+- **Termux battery use: Unrestricted** (Settings, Apps, Termux, Battery). Why: after the phone has lain still with
+  the screen off for a while, Android enters Doze, in which it ignores wake locks and cuts network access for
+  ordinary apps. Unrestricted exempts Termux, so the assistant keeps its network and the wake lock above keeps
+  working, for example overnight. It does not stop the app freezer; that is what the wake lock is for. The two
+  settings protect against different things, so keep both.
+- **PC Phone's accessibility service** switched on (see Install and start). Why: without it the app cannot read or
+  operate the screen, show the floating bubble, or carry out the assistant's screen commands.
 
 ## Using it with an AI assistant
 
