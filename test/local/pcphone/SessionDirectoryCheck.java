@@ -103,6 +103,23 @@ public final class SessionDirectoryCheck {
         expect("so it cannot take the selection", null, fresh.selected());
 
         expect("default name", "workspace abcd", SessionDirectory.defaultName("workspace", "abcd1234"));
+        SessionDirectory work = new SessionDirectory(LEASE);
+        work.connectionOpened("busy1", "busy one", true, 1000);
+        expect("not busy at first", false, work.busy("busy1", 1000));
+        work.addMessage("busy1", SessionDirectory.FROM_USER, "question", true, 1, false, 1000);
+        expect("a message alone does not make it busy", false, work.busy("busy1", 1500));
+        work.markBusy("busy1", 2000);
+        expect("busy after the AI's received", true, work.busy("busy1", 2000));
+        expect("still busy after 10 minutes", true, work.busy("busy1", 2000 + 10 * 60 * 1000));
+        expect("no longer busy after the limit", false, work.busy("busy1", 2000 + SessionDirectory.BUSY_LIMIT_MS));
+        expect("the copy says busy", true, work.newestFirst(3000).get(0).busy);
+        work.addMessage("busy1", SessionDirectory.FROM_CLAUDE, "answer", false, -1, false, 4000);
+        expect("not busy after the reply", false, work.busy("busy1", 4000));
+        work.markBusy("busy1", 5000);
+        work.connectionClosed("busy1", 5000);
+        expect("not busy once offline", false, work.busy("busy1", 5000 + LEASE + 1));
+        work.markBusy("nobody", 5000);
+        expect("an unknown session is never busy", false, work.busy("nobody", 5000));
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
     }

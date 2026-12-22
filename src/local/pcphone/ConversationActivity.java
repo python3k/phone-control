@@ -58,8 +58,8 @@ public class ConversationActivity extends Activity {
     private TextView sendButton;
     private LinearLayout titleIcons;
     private TextView presence;
-    private android.animation.ObjectAnimator pulse;
-    private static final long WORKING_LIMIT_MS = 3 * 60 * 1000;
+    private android.animation.ObjectAnimator typingPulse;
+    private static final long BUSY_RECHECK_MS = 60 * 1000;
     private final Runnable refreshTask = this::refresh;
     private FrameLayout cameraPane;
     private ImageView cameraView;
@@ -266,41 +266,10 @@ public class ConversationActivity extends Activity {
         return row;
     }
 
-    // "Working..." while the last message in the chat is the user's and no reply has come yet, at most 3 minutes, so
-    // it never sticks; taken from the chat itself, so no extra signal from Claude is needed.
+    // The header shows only the connection; whether the AI is busy is shown as typing dots in the chat.
     private void showPresence(SessionDirectory.Session session) {
-        messagesScroll.removeCallbacks(refreshTask);
-        String label;
-        boolean working = false;
-        if (session == null) {
-            label = "";
-        } else if (!session.green) {
-            label = "Offline";
-        } else {
-            label = "Connected";
-            if (!session.messages.isEmpty()) {
-                SessionDirectory.Message last = session.messages.get(session.messages.size() - 1);
-                long age = System.currentTimeMillis() - last.atMs;
-                if (SessionDirectory.FROM_USER.equals(last.from) && age < WORKING_LIMIT_MS) {
-                    working = true;
-                    label = "Working\u2026";
-                    messagesScroll.postDelayed(refreshTask, WORKING_LIMIT_MS - age + 100);
-                }
-            }
-        }
-        presence.setText(label);
-        presence.setTextColor(working ? GREEN : HINT);
-        if (working && pulse == null) {
-            pulse = android.animation.ObjectAnimator.ofFloat(presence, "alpha", 1f, 0.35f);
-            pulse.setDuration(700);
-            pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
-            pulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-            pulse.start();
-        } else if (!working && pulse != null) {
-            pulse.cancel();
-            pulse = null;
-            presence.setAlpha(1f);
-        }
+        presence.setText(session == null ? "" : session.green ? "Connected" : "Offline");
+        presence.setTextColor(HINT);
     }
 
     private void showCallList(View anchor) {
@@ -576,12 +545,14 @@ public class ConversationActivity extends Activity {
         setDotColor(titleDot, session != null && session.green ? GREEN : GREY);
         messages.removeAllViews();
         if (session == null) {
+            showTyping(false);
             messages.addView(text("Open the menu from the left edge and pick a conversation.", 14, HINT));
             return;
         }
         for (SessionDirectory.Message message : session.messages) {
             messages.addView(bubble(message), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
+        showTyping(session.busy);
         messagesScroll.post(() -> messagesScroll.fullScroll(View.FOCUS_DOWN));
     }
 
@@ -614,6 +585,34 @@ public class ConversationActivity extends Activity {
         TextView meta = text(note, 11, HINT);
         holder.addView(meta);
         return holder;
+    }
+
+    private void showTyping(boolean busy) {
+        messagesScroll.removeCallbacks(refreshTask);
+        if (typingPulse != null) {
+            typingPulse.cancel();
+            typingPulse = null;
+        }
+        if (!busy) {
+            return;
+        }
+        TextView dots = text("\u2022 \u2022 \u2022", 16, TEXT);
+        dots.setPadding(dp(14), dp(10), dp(14), dp(10));
+        dots.setContentDescription("Working");
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(CLAUDE_BUBBLE);
+        shape.setCornerRadius(dp(16));
+        dots.setBackground(shape);
+        LinearLayout holder = new LinearLayout(this);
+        holder.setPadding(0, dp(4), 0, dp(4));
+        holder.addView(dots, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        messages.addView(holder, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        typingPulse = android.animation.ObjectAnimator.ofFloat(dots, "alpha", 1f, 0.3f);
+        typingPulse.setDuration(700);
+        typingPulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+        typingPulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        typingPulse.start();
+        messagesScroll.postDelayed(refreshTask, BUSY_RECHECK_MS);
     }
 
     private View sessionRow(SessionDirectory.Session session) {

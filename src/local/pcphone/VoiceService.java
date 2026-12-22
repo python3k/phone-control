@@ -686,6 +686,12 @@ public class VoiceService extends Service {
                 if (command.trim().startsWith("say ")) {
                     String text = command.trim().substring(4);
                     mainHandler.post(() -> sayFrom(out, sid, text));
+                } else if (command.trim().equals("received")) {
+                    mainHandler.post(() -> {
+                        sessions.markBusy(sid, System.currentTimeMillis());
+                        publishSessions();
+                        handleCommand("received");
+                    });
                 } else if (command.trim().equals("sessions")) {
                     mainHandler.post(() -> sendTo(out, sessionsJson()));
                 } else if (command.trim().equals("take")) {

@@ -45,6 +45,8 @@ final class SessionDirectory {
         int openConnections;
         boolean green;
         boolean selected;
+        long busySinceMs;
+        boolean busy;
         final List<Message> messages = new ArrayList<>();
 
         Session(String id, String name, long lastSeenMs) {
@@ -53,6 +55,8 @@ final class SessionDirectory {
             this.lastSeenMs = lastSeenMs;
         }
     }
+
+    static final long BUSY_LIMIT_MS = 30 * 60 * 1000;
 
     private final long leaseMs;
     private final Map<String, Session> sessions = new LinkedHashMap<>();
@@ -170,10 +174,26 @@ final class SessionDirectory {
             return;
         }
         boolean delivered = !FROM_USER.equals(from);
+        if (FROM_CLAUDE.equals(from)) {
+            session.busySinceMs = 0;
+        }
         session.messages.add(new Message(now, from, text, typed, phraseId, delivered, spoken));
         while (session.messages.size() > MAX_MESSAGES) {
             session.messages.remove(0);
         }
+    }
+
+    // The AI's acknowledgement of a request: busy from then until its next reply, at most BUSY_LIMIT_MS.
+    void markBusy(String id, long now) {
+        Session session = id == null ? null : sessions.get(id);
+        if (session != null) {
+            session.busySinceMs = now;
+        }
+    }
+
+    boolean busy(String id, long now) {
+        Session session = sessions.get(id);
+        return session != null && session.busySinceMs > 0 && now - session.busySinceMs < BUSY_LIMIT_MS && green(id, now);
     }
 
     void markDelivered(String id, long upToPhraseId) {
@@ -205,6 +225,8 @@ final class SessionDirectory {
             copy.openConnections = session.openConnections;
             copy.green = green(session.id, now);
             copy.selected = session.id.equals(selectedId);
+            copy.busySinceMs = session.busySinceMs;
+            copy.busy = busy(session.id, now);
             for (Message message : session.messages) {
                 copy.messages.add(message.copy());
             }
