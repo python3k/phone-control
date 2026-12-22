@@ -33,6 +33,7 @@ final class ControlPanel {
     private static final int TRANSCRIBING_ORANGE = 0xFFFF9800;
     private static final int FIST_DP = 22;
     private static final int HANDS_GLOW = 0xFFFFC400;
+    private static final int EYES_LOOKING = 0xFF2979FF;
     private static final int HANDS_ACTIVE = 0xFFFF1744;
     enum Hands { IDLE, ACTING }
     private static final int TRANSCRIBED_GREY = 0xFF9E9E9E;
@@ -301,6 +302,11 @@ final class ControlPanel {
         }
         hands = wanted;
         applyHands();
+    }
+
+    // The robot's eyes turn solid blue while an AI looks at the screen (read, shot, current); never while it acts.
+    void setEyesLit(boolean lit) {
+        bubbleIcon.setEyeColour(lit ? EYES_LOOKING : 0);
     }
 
     private FistView fist(Context context, int gravity, boolean mirrored) {

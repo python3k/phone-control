@@ -24,6 +24,7 @@ final class GlyphView extends View {
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint cut = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint cutFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint eyeFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final ValueAnimator animator = ValueAnimator.ofFloat(0f, (float) (2 * Math.PI));
     private Glyph glyph = Glyph.SPARK;
@@ -61,6 +62,15 @@ final class GlyphView extends View {
     void setColour(int colour) {
         fill.setColor(colour);
         stroke.setColor(colour);
+        invalidate();
+    }
+
+    // 0 draws the robot's eyes in the backdrop colour (idle).
+    void setEyeColour(int colour) {
+        if (colour == eyeFill.getColor()) {
+            return;
+        }
+        eyeFill.setColor(colour);
         invalidate();
     }
 
@@ -198,8 +208,9 @@ final class GlyphView extends View {
         canvas.drawRoundRect(rect, 0.8f, 0.8f, fill);
         rect.set(4.8f, 6.5f, 19.2f, 20f);
         canvas.drawRoundRect(rect, 3.2f, 3.2f, fill);
-        canvas.drawCircle(9f, 11.8f, 1.9f, cutFill);
-        canvas.drawCircle(15f, 11.8f, 1.9f, cutFill);
+        Paint eye = eyeFill.getColor() == 0 ? cutFill : eyeFill;
+        canvas.drawCircle(9f, 11.8f, 1.9f, eye);
+        canvas.drawCircle(15f, 11.8f, 1.9f, eye);
         rect.set(8.5f, 15.4f, 15.5f, 17.2f);
         canvas.drawRoundRect(rect, 0.9f, 0.9f, cutFill);
     }

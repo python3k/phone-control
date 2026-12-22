@@ -53,6 +53,8 @@ public class KeyService extends AccessibilityService {
 
     private ControlPanel panel;
     private final HandsLight hands = new HandsLight();
+    private final HandsLight eyes = new HandsLight();
+    private BorderPulse borderPulse;
     private final Handler handsHandler = new Handler(Looper.getMainLooper());
     private final Runnable handsCheck = this::applyHands;
     private CameraEye cameraEye;
@@ -66,6 +68,7 @@ public class KeyService extends AccessibilityService {
         WindowManager windowManager = getSystemService(WindowManager.class);
         cameraEye = new CameraEye(this, windowManager);
         captionPane = new CaptionPane(this, windowManager);
+        borderPulse = new BorderPulse(this, windowManager);
         cameraPreview = new CameraPreview(this, windowManager, () -> panel.leftEdgeOfExpandedPanel(), () -> panel.bubbleCenterY(), () -> panel.topEdgeOfExpandedPanel(), () -> panel.bubbleCenterX());
         panel = new ControlPanel(
             this,
@@ -191,18 +194,25 @@ public class KeyService extends AccessibilityService {
         }
     }
 
-    void screenActionStarted() {
+    void screenActionStarted(ScreenActionKind kind) {
         handsHandler.post(() -> {
-            hands.started(System.currentTimeMillis());
+            lightFor(kind).started(System.currentTimeMillis());
             applyHands();
         });
     }
 
-    void screenActionFinished() {
+    void screenActionFinished(ScreenActionKind kind, boolean screenshotTaken) {
         handsHandler.post(() -> {
-            hands.finished(System.currentTimeMillis());
+            lightFor(kind).finished(System.currentTimeMillis());
             applyHands();
+            if (screenshotTaken && borderPulse != null) {
+                borderPulse.play();
+            }
         });
+    }
+
+    private HandsLight lightFor(ScreenActionKind kind) {
+        return kind == ScreenActionKind.LOOKING ? eyes : hands;
     }
 
     private void applyHands() {
@@ -210,11 +220,19 @@ public class KeyService extends AccessibilityService {
         long now = System.currentTimeMillis();
         if (panel != null) {
             panel.setHandsState(hands.lit(now) ? ControlPanel.Hands.ACTING : ControlPanel.Hands.IDLE);
+            panel.setEyesLit(eyes.lit(now));
         }
-        long wait = hands.recheckInMs(now);
+        long wait = soonest(hands.recheckInMs(now), eyes.recheckInMs(now));
         if (wait > 0) {
             handsHandler.postDelayed(handsCheck, wait + 50);
         }
+    }
+
+    private static long soonest(long first, long second) {
+        if (first == 0) {
+            return second;
+        }
+        return second == 0 ? first : Math.min(first, second);
     }
 
     private void refreshPanel() {

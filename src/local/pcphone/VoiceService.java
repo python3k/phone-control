@@ -1057,13 +1057,15 @@ public class VoiceService extends Service {
             broadcastRaw(json);
             return;
         }
-        if (line.trim().startsWith("apps")) {
+        ScreenActionKind kind = ScreenActionKind.of(line);
+        if (kind == ScreenActionKind.NEITHER) {
             new ScreenCommands(accessibility, this::broadcastRaw).run(line);
             return;
         }
-        accessibility.screenActionStarted();
+        accessibility.screenActionStarted(kind);
         new ScreenCommands(accessibility, json -> {
-            accessibility.screenActionFinished();
+            boolean screenshotTaken = "shot".equals(json.optString("command")) && json.optBoolean("ok");
+            accessibility.screenActionFinished(kind, screenshotTaken);
             broadcastRaw(json);
         }).run(line);
     }
