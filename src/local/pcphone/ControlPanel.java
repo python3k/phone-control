@@ -33,7 +33,10 @@ final class ControlPanel {
     private static final int TRANSCRIBING_ORANGE = 0xFFFF9800;
     private static final int FIST_DP = 14;
     private static final int HANDS_ACTIVE = 0xFFFF1744;
+    private static final int HANDS_BUSY_DIM = 0xFF7F0F22;
     private static final int HANDS_IDLE = 0xFF6D4C41;
+    private static final long HANDS_PULSE_MS = 900;
+    enum Hands { IDLE, BUSY, ACTING }
     private static final int TRANSCRIBED_GREY = 0xFF9E9E9E;
     private static final int MARGIN_DP = 12;
     private static final int NEAR_DP = BUBBLE_DP / 2 + GAP_DP + OPTION_DP / 2;
@@ -90,9 +93,10 @@ final class ControlPanel {
     private final FrameLayout mute;
     private final View listeningDot;
     private final View transcriptionDot;
-    private final View leftHandLight;
-    private final View rightHandLight;
-    private boolean handsActive;
+    private final View leftHand;
+    private final View rightHand;
+    private Hands hands = Hands.IDLE;
+    private final ValueAnimator handsPulse = ValueAnimator.ofFloat(0f, 1f);
     private final ValueAnimator ackPulse = ValueAnimator.ofFloat(0f, 1f);
     private final ArgbEvaluator colours = new ArgbEvaluator();
     private WindowManager.LayoutParams params;
@@ -174,8 +178,12 @@ final class ControlPanel {
         FrameLayout.LayoutParams transcriptionLayout = new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         transcriptionLayout.bottomMargin = dp(DOT_BOTTOM_MARGIN_DP);
         bubble.addView(transcriptionDot, transcriptionLayout);
-        leftHandLight = fist(context, Gravity.BOTTOM | Gravity.START);
-        rightHandLight = fist(context, Gravity.BOTTOM | Gravity.END);
+        leftHand = fist(context, Gravity.BOTTOM | Gravity.START);
+        rightHand = fist(context, Gravity.BOTTOM | Gravity.END);
+        handsPulse.setDuration(HANDS_PULSE_MS);
+        handsPulse.setRepeatMode(ValueAnimator.REVERSE);
+        handsPulse.setRepeatCount(ValueAnimator.INFINITE);
+        handsPulse.addUpdateListener(animation -> paintHands((Integer) colours.evaluate((float) animation.getAnimatedValue(), HANDS_ACTIVE, HANDS_BUSY_DIM)));
         applyHands();
         ackPulse.setDuration(ACK_PULSE_MS);
         ackPulse.addUpdateListener(animation -> {
@@ -292,27 +300,39 @@ final class ControlPanel {
         transcriptionDot.setBackground(dot);
     }
 
-    // The robot's hands: red while an AI operates the screen, brown while idle.
-    void setHandsState(boolean active) {
-        if (active == handsActive) {
+    // The robot's hands: red while an AI operates the screen, pulsing red while it is busy between actions, brown
+    // while idle.
+    void setHandsState(Hands wanted) {
+        if (wanted == hands) {
             return;
         }
-        handsActive = active;
+        hands = wanted;
         applyHands();
     }
 
     private View fist(Context context, int gravity) {
-        FrameLayout hand = new FrameLayout(context);
-        hand.setBackground(circle(0xFFFFFFFF));
-        View light = new View(context);
-        hand.addView(light, new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.CENTER));
+        View hand = new View(context);
         bubble.addView(hand, new FrameLayout.LayoutParams(dp(FIST_DP), dp(FIST_DP), gravity));
-        return light;
+        return hand;
     }
 
     private void applyHands() {
-        leftHandLight.setBackground(circle(handsActive ? HANDS_ACTIVE : HANDS_IDLE));
-        rightHandLight.setBackground(circle(handsActive ? HANDS_ACTIVE : HANDS_IDLE));
+        if (hands == Hands.BUSY) {
+            if (!handsPulse.isStarted()) {
+                handsPulse.start();
+            }
+            return;
+        }
+        handsPulse.cancel();
+        paintHands(hands == Hands.ACTING ? HANDS_ACTIVE : HANDS_IDLE);
+    }
+
+    private void paintHands(int colour) {
+        for (View hand : new View[] {leftHand, rightHand}) {
+            GradientDrawable fist = circle(colour);
+            fist.setStroke(dp(1), 0xFFFFFFFF);
+            hand.setBackground(fist);
+        }
     }
 
     void setDiagnoseState(boolean fixArmed) {

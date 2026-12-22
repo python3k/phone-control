@@ -196,6 +196,15 @@ final class SessionDirectory {
         return session != null && session.busySinceMs > 0 && now - session.busySinceMs < BUSY_LIMIT_MS && green(id, now);
     }
 
+    static boolean anyBusy(List<Session> copies, long now) {
+        for (Session session : copies) {
+            if (session.green && session.busySinceMs > 0 && now - session.busySinceMs < BUSY_LIMIT_MS) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void markDelivered(String id, long upToPhraseId) {
         Session session = sessions.get(id);
         if (session == null) {

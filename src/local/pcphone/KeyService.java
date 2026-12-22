@@ -55,6 +55,7 @@ public class KeyService extends AccessibilityService {
     private final HandsLight hands = new HandsLight();
     private final Handler handsHandler = new Handler(Looper.getMainLooper());
     private final Runnable handsCheck = this::applyHands;
+    private static final long HANDS_BUSY_RECHECK_MS = 60 * 1000;
     private CameraEye cameraEye;
     private CameraPreview cameraPreview;
     private CaptionPane captionPane;
@@ -205,15 +206,20 @@ public class KeyService extends AccessibilityService {
         });
     }
 
+    void sessionsChanged() {
+        handsHandler.post(this::applyHands);
+    }
+
     private void applyHands() {
         handsHandler.removeCallbacks(handsCheck);
         long now = System.currentTimeMillis();
+        boolean busy = SessionDirectory.anyBusy(VoiceService.sessionsNow, now);
         if (panel != null) {
-            panel.setHandsState(hands.lit(now));
+            panel.setHandsState(hands.lit(now) ? ControlPanel.Hands.ACTING : busy ? ControlPanel.Hands.BUSY : ControlPanel.Hands.IDLE);
         }
         long wait = hands.recheckInMs(now);
-        if (wait > 0) {
-            handsHandler.postDelayed(handsCheck, wait + 50);
+        if (wait > 0 || busy) {
+            handsHandler.postDelayed(handsCheck, wait > 0 ? wait + 50 : HANDS_BUSY_RECHECK_MS);
         }
     }
 
