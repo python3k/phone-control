@@ -31,9 +31,8 @@ final class ControlPanel {
     private static final int DOT_BOTTOM_MARGIN_DP = 3;
     private static final int DOT_TOP_MARGIN_DP = 3;
     private static final int TRANSCRIBING_ORANGE = 0xFFFF9800;
-    private static final int FIST_DP = 14;
+    private static final int FIST_DP = 24;
     private static final int HANDS_ACTIVE = 0xFFFF1744;
-    private static final int HANDS_BUSY_DIM = 0xFF7F0F22;
     private static final int HANDS_IDLE = 0xFF6D4C41;
     private static final long HANDS_PULSE_MS = 900;
     enum Hands { IDLE, BUSY, ACTING }
@@ -93,8 +92,8 @@ final class ControlPanel {
     private final FrameLayout mute;
     private final View listeningDot;
     private final View transcriptionDot;
-    private final View leftHand;
-    private final View rightHand;
+    private final FistView leftHand;
+    private final FistView rightHand;
     private Hands hands = Hands.IDLE;
     private final ValueAnimator handsPulse = ValueAnimator.ofFloat(0f, 1f);
     private final ValueAnimator ackPulse = ValueAnimator.ofFloat(0f, 1f);
@@ -178,12 +177,12 @@ final class ControlPanel {
         FrameLayout.LayoutParams transcriptionLayout = new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         transcriptionLayout.bottomMargin = dp(DOT_BOTTOM_MARGIN_DP);
         bubble.addView(transcriptionDot, transcriptionLayout);
-        leftHand = fist(context, Gravity.BOTTOM | Gravity.START);
-        rightHand = fist(context, Gravity.BOTTOM | Gravity.END);
+        leftHand = fist(context, Gravity.BOTTOM | Gravity.START, false);
+        rightHand = fist(context, Gravity.BOTTOM | Gravity.END, true);
         handsPulse.setDuration(HANDS_PULSE_MS);
         handsPulse.setRepeatMode(ValueAnimator.REVERSE);
         handsPulse.setRepeatCount(ValueAnimator.INFINITE);
-        handsPulse.addUpdateListener(animation -> paintHands((Integer) colours.evaluate((float) animation.getAnimatedValue(), HANDS_ACTIVE, HANDS_BUSY_DIM)));
+        handsPulse.addUpdateListener(animation -> paintHands(HANDS_ACTIVE, 0.25f + 0.75f * (float) animation.getAnimatedValue()));
         applyHands();
         ackPulse.setDuration(ACK_PULSE_MS);
         ackPulse.addUpdateListener(animation -> {
@@ -310,8 +309,8 @@ final class ControlPanel {
         applyHands();
     }
 
-    private View fist(Context context, int gravity) {
-        View hand = new View(context);
+    private FistView fist(Context context, int gravity, boolean mirrored) {
+        FistView hand = new FistView(context, mirrored);
         bubble.addView(hand, new FrameLayout.LayoutParams(dp(FIST_DP), dp(FIST_DP), gravity));
         return hand;
     }
@@ -324,15 +323,12 @@ final class ControlPanel {
             return;
         }
         handsPulse.cancel();
-        paintHands(hands == Hands.ACTING ? HANDS_ACTIVE : HANDS_IDLE);
+        paintHands(hands == Hands.ACTING ? HANDS_ACTIVE : HANDS_IDLE, hands == Hands.ACTING ? 1f : 0f);
     }
 
-    private void paintHands(int colour) {
-        for (View hand : new View[] {leftHand, rightHand}) {
-            GradientDrawable fist = circle(colour);
-            fist.setStroke(dp(1), 0xFFFFFFFF);
-            hand.setBackground(fist);
-        }
+    private void paintHands(int colour, float glow) {
+        leftHand.setLook(colour, HANDS_ACTIVE, glow);
+        rightHand.setLook(colour, HANDS_ACTIVE, glow);
     }
 
     void setDiagnoseState(boolean fixArmed) {
