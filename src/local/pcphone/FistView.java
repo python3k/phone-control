@@ -8,8 +8,8 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.view.View;
 
-// One of the robot's hands on the floating bubble: a raised fist seen from the front (wrist, back of the hand, four
-// rolled fingers, thumb across), drawn on a 24-unit grid and previewed at real size before use, with a glow around it.
+// One of the robot's hands on the floating bubble: a fist hanging down from the wrist, seen from the front (wrist,
+// back of the hand, four rolled fingers, thumb across; drawn upright and flipped), drawn on a 24-unit grid and previewed at real size before use, with a glow around it.
 final class FistView extends View {
 
     private static final float GRID = 24f;
@@ -56,9 +56,7 @@ final class FistView extends View {
         canvas.save();
         canvas.translate((getWidth() - GRID * unit) / 2f, (getHeight() - GRID * unit) / 2f);
         canvas.scale(unit, unit);
-        if (mirrored) {
-            canvas.scale(-1f, 1f, GRID / 2f, GRID / 2f);
-        }
+        canvas.scale(mirrored ? -1f : 1f, -1f, GRID / 2f, GRID / 2f);
         fill.setColor(colour);
         part(canvas, 8.5f, 16f, 15.5f, 23f, 1.5f);
         part(canvas, 5f, 9f, 19f, 18.5f, 3.5f);
