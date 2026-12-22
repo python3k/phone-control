@@ -11,7 +11,7 @@ import android.view.animation.LinearInterpolator;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, WAVES, ROBOT, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_ULTRA_WIDE, LENS_TELE }
+    enum Glyph { SPARK, WAVES, ROBOT, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_ULTRA_WIDE, LENS_TELE, BACK }
 
     private static final float GRID = 24f;
     private static final float[] WAVE_HEIGHTS = {0.30f, 0.60f, 0.90f, 0.55f, 0.28f};
@@ -146,8 +146,22 @@ final class GlyphView extends View {
             drawCaptions(canvas, true);
         } else if (glyph == Glyph.CAPTIONS_OFF) {
             drawCaptions(canvas, false);
+        } else if (glyph == Glyph.BACK) {
+            drawBack(canvas);
         }
         canvas.restore();
+    }
+
+    private void drawBack(Canvas canvas) {
+        Paint.Join join = stroke.getStrokeJoin();
+        stroke.setStrokeWidth(1.8f);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        android.graphics.Path chevron = new android.graphics.Path();
+        chevron.moveTo(15f, 5f);
+        chevron.lineTo(8f, 12f);
+        chevron.lineTo(15f, 19f);
+        canvas.drawPath(chevron, stroke);
+        stroke.setStrokeJoin(join);
     }
 
     private void drawSpark(Canvas canvas) {

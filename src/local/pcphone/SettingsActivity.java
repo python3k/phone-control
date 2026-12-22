@@ -68,11 +68,15 @@ public class SettingsActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(16), dp(28), dp(16), dp(8));
-        TextView back = text("\u2190", 24, TEXT);
-        back.setPadding(dp(12), dp(4), dp(16), dp(4));
+        GlyphView arrow = new GlyphView(this);
+        arrow.setGlyph(GlyphView.Glyph.BACK);
+        android.widget.FrameLayout back = new android.widget.FrameLayout(this);
+        back.addView(arrow, new android.widget.FrameLayout.LayoutParams(dp(24), dp(24), android.view.Gravity.CENTER));
         back.setContentDescription("Back");
         back.setOnClickListener(view -> goBack());
-        bar.addView(back);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(48), dp(48));
+        size.setMargins(0, 0, dp(4), 0);
+        bar.addView(back, size);
         bar.addView(text("Settings", 20, TEXT));
         return bar;
     }
