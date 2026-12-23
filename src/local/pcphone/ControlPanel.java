@@ -27,8 +27,6 @@ final class ControlPanel {
     private static final int OPTION_DP = 44;
     private static final int OPTION_ICON_DP = 24;
     private static final int GAP_DP = 8;
-    private static final int DOT_DP = 8;
-    private static final int DOT_TOP_MARGIN_DP = 3;
     private static final int FIST_DP = 22;
     private static final int HANDS_GLOW = 0xFFFFC400;
     private static final int EYES_LOOKING = 0xFF2979FF;
@@ -47,7 +45,8 @@ final class ControlPanel {
     private static final int DOT_OFF = 0xFF9E9E9E;
     private static final int DOT_CONNECTED = 0xFF43A047;
     private static final int DOT_BRIGHT = 0xFFB2FF59; // provisional: the bright end of the receipt pulse, settle on the phone
-    private static final int DOT_GLOW_DP = 2;
+    private static final float BULB_RING_UNITS = 0.43f;
+    private static final float BULB_PULSE_UNITS = 0.86f;
     private static final long OPEN_ANIMATION_MS = 220; // provisional: how long the buttons take to fly out of the bubble and back
     private static final long ACK_PULSE_MS = 5000; // provisional: how long the dot pulses after the AI received a request
     private static final int ACK_PULSE_CYCLES = 4; // provisional: bright and back to normal this many times in that time
@@ -87,7 +86,6 @@ final class ControlPanel {
     private final GlyphView captionsIcon;
     private final FrameLayout settings;
     private final FrameLayout mute;
-    private final View listeningDot;
     private final EarsView ears;
     private final FistView leftHand;
     private final FistView rightHand;
@@ -164,10 +162,7 @@ final class ControlPanel {
         GlyphView diagnoseIcon = new GlyphView(context);
         diagnoseIcon.setGlyph(GlyphView.Glyph.WRENCH);
         diagnose = option(diagnoseIcon);
-        listeningDot = new View(context);
-        FrameLayout.LayoutParams dotLayout = new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        dotLayout.topMargin = dp(DOT_TOP_MARGIN_DP);
-        bubble.addView(listeningDot, dotLayout);
+        bubble.setClipChildren(false);
         ears = new EarsView(context, dp(ICON_DP));
         ears.setLook(HANDS_ACTIVE, HANDS_GLOW);
         bubble.addView(ears, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -344,9 +339,7 @@ final class ControlPanel {
 
     private void applyDot() {
         int connectedColour = (Integer) colours.evaluate(ackBrightness, DOT_CONNECTED, DOT_BRIGHT);
-        GradientDrawable dot = circle(claudeConnected ? connectedColour : DOT_OFF);
-        dot.setStroke(dp(1) + (int) (ackBrightness * dp(DOT_GLOW_DP)), 0xFFFFFFFF);
-        listeningDot.setBackground(dot);
+        bubbleIcon.setAntenna(claudeConnected ? connectedColour : DOT_OFF, BULB_RING_UNITS + ackBrightness * BULB_PULSE_UNITS);
     }
 
     private void relayout() {

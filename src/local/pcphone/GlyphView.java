@@ -14,6 +14,7 @@ final class GlyphView extends View {
     enum Glyph { SPARK, WAVES, ROBOT, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_ULTRA_WIDE, LENS_TELE, BACK }
 
     private static final float GRID = 24f;
+    private static final float LIT_BULB_RADIUS = 2.1f;
     private static final float[] WAVE_HEIGHTS = {0.30f, 0.60f, 0.90f, 0.55f, 0.28f};
     private static final float WAVE_MIN_SCALE = 0.45f;
     private static final float WAVE_PHASE_STEP = 0.9f;
@@ -25,6 +26,8 @@ final class GlyphView extends View {
     private final Paint cut = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint cutFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint eyeFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint antennaFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private float antennaRing;
     private final RectF rect = new RectF();
     private final ValueAnimator animator = ValueAnimator.ofFloat(0f, (float) (2 * Math.PI));
     private Glyph glyph = Glyph.SPARK;
@@ -71,6 +74,17 @@ final class GlyphView extends View {
             return;
         }
         eyeFill.setColor(colour);
+        invalidate();
+    }
+
+    // The robot's antenna bulb as the connection light (antenna-bulb mockup, B2): a slightly bigger bulb in the given
+    // colour inside a white ring of the given width, in grid units. 0 draws the plain white bulb.
+    void setAntenna(int colour, float ringUnits) {
+        if (colour == antennaFill.getColor() && ringUnits == antennaRing) {
+            return;
+        }
+        antennaFill.setColor(colour);
+        antennaRing = ringUnits;
         invalidate();
     }
 
@@ -201,7 +215,12 @@ final class GlyphView extends View {
     private void drawRobot(Canvas canvas) {
         stroke.setStrokeWidth(1.6f);
         canvas.drawLine(12f, 3.2f, 12f, 6.5f, stroke);
-        canvas.drawCircle(12f, 2.6f, 1.5f, fill);
+        if (antennaFill.getColor() == 0) {
+            canvas.drawCircle(12f, 2.6f, 1.5f, fill);
+        } else {
+            canvas.drawCircle(12f, 2.6f, LIT_BULB_RADIUS + antennaRing, fill);
+            canvas.drawCircle(12f, 2.6f, LIT_BULB_RADIUS, antennaFill);
+        }
         rect.set(2.4f, 10.5f, 4.6f, 15f);
         canvas.drawRoundRect(rect, 0.8f, 0.8f, fill);
         rect.set(19.4f, 10.5f, 21.6f, 15f);
