@@ -188,6 +188,13 @@ public class KeyService extends AccessibilityService {
         Toast.makeText(this, "Screenshot saved and copied", Toast.LENGTH_SHORT).show();
     }
 
+    void toggleCameraEyeFromCar() {
+        handsHandler.post(() -> {
+            AppLog.info("car button, camera eye");
+            cameraEye.toggle();
+        });
+    }
+
     private void toggleCameraInterval() {
         CameraFrames frames = CameraFrames.current;
         if (frames != null) {

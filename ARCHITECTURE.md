@@ -15,6 +15,7 @@ pcphone (client/pcphone.js) ---- TCP 127.0.0.1:47321, token ----> VoiceService
    | VoiceService   microphone, Whisper, speaking, car route
    | KeyService     accessibility service: the floating panel, reading and operating the screen
    | CameraService  camera view and pictures
+   | CarRemoteService  the remote control on an Android Auto car screen
    | MainActivity, CameraModeActivity   screens
    +-----------------------------------------------------------------
 ```
@@ -28,6 +29,7 @@ pcphone (client/pcphone.js) ---- TCP 127.0.0.1:47321, token ----> VoiceService
 | `CameraService` | foreground service (`camera`) | The camera view and the pictures for the assistant. A tap in the view focuses on that spot, also for pictures; automatic focus returns after 20 s. Pictures taken with the camera button are kept as files in the app's private storage (`SavedPictures`) until the user deletes them in the settings |
 | `MainActivity` | activity (launcher) | Opened by the app icon: starts the app and shows the conversation page (`ConversationActivity`) |
 | `ConversationActivity` | activity | The conversation page: the selected Claude session's chat, and a menu sliding in from the left edge with the open Termux tabs with Claude connected (one entry per tab, named after the conversation title the tab shows), Settings and Exit. Sessions are kept by `SessionDirectory`; voice turns go only to the selected session. A list behind the send button switches the microphone (the same app-owned switch as the floating panel's microphone button) and the camera on or off; the camera pane shares the camera with the floating pane (`CameraService.previewSinks`), with tap to focus and a lens switch (`CameraLens`: wide, ultra-wide, tele; every start on wide) |
+| `CarRemoteService` | Car App Library service (`androidx.car.app`, category IoT) | The remote control on the car screen (Android Auto): one list of rows (status, mic mode, talk now, snapshot and ask, stop speaking, vision, camera, voice output, repeat, standby), built in `src-car/` by `CarRemoteScreen`. Every row acts through `RemoteControl`, which drives the same state as the floating panel in `VoiceService`, so the car and the phone always show the same state. Android Auto shows it only for an app installed from Google Play (for example an internal testing track) |
 | `CameraModeActivity` | activity | The camera switch, opened from the camera notification and when the camera permission is needed |
 
 The floating panel is not a separate app: it is the accessibility service drawing over other apps.

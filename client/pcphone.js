@@ -18,11 +18,13 @@ const usage = [
   'pcphone events [--timeout SECONDS]            print every event as JSON',
   'pcphone say TEXT... [--spoken EXPLANATION] [--plain]   show TEXT in the chat (markdown: headings, bold, lists, tables, code, links; TEXT - reads it from stdin) and speak it while a voice call is on; with --spoken the voice says only EXPLANATION (a short spoken explanation, never markup read out); --plain sends plain text',
   'pcphone stop-speaking                         stop the spoken answer',
+  'pcphone repeat                                say the last answer again',
+  'pcphone talk                                  in talk mode (config mic-mode talk): open the microphone for one phrase; it closes after the phrase, or after 8 s without speech',
   'pcphone sessions                             list the Claude sessions (green = connected, * = selected; voice goes only to the selected one)',
   'pcphone select ID|NAME                        select the session that receives your voice and may speak',
   'pcphone camera lens [wide|ultrawide|tele]     show or switch the back camera lens while the camera is on (only when the user asks)',
   'pcphone clear-chats                           delete the stored conversations of sessions that are not connected',
-  'pcphone config [wait SECONDS | audio auto|phone | barge-in on|off | rich-text on|off | call-guard on|off | echo on|off | model base|tiny (base by default) | languages auto|en,nl,...]   show the settings, choose the Whisper model, set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone); the microphone always listens only while an AI is attached; echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
+  'pcphone config [mic-mode off|talk|open | voice-output car|phone|text | wait SECONDS | audio auto|phone | barge-in on|off | rich-text on|off | call-guard on|off | echo on|off | model base|tiny (base by default) | languages auto|en,nl,...]   show the settings, choose the Whisper model, set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone); the microphone always listens only while an AI is attached; echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
   'pcphone audio                                 show which audio devices are connected and whether the car route is in use',
   'pcphone pause | resume | status | quit',
   'pcphone sound on|off       the voice (sound out), apart from the microphone; off at every start',
@@ -274,7 +276,7 @@ if (command === 'listen' || command === 'events') {
 } else if (command === 'quit') {
   clearCameraFrames(CAMERA_DIR);
   oneShot(command);
-} else if (command === 'pause' || command === 'resume' || command === 'received') {
+} else if (command === 'pause' || command === 'resume' || command === 'received' || command === 'talk' || command === 'repeat') {
   oneShot(command);
 } else if (command === 'sound' && (rest[0] === 'on' || rest[0] === 'off')) {
   oneShot('sound ' + rest[0]);

@@ -60,7 +60,7 @@ public class VoiceService extends Service {
         "muted_by_user", "paused", "listening", "speaking", "transcribing", "captions_on",
         "audio_route", "car_route", "car_route_blocked_by", "voice_output", "voice_output_reason", "microphone_silent", "phone_microphone_muted",
         "claude_connected", "barge_in", "call_guard", "call_active", "whisper_model", "whisper_languages", "wait_s",
-        "camera_mode", "camera_interval_on", "camera_interval_s"
+        "camera_mode", "camera_interval_on", "camera_interval_s", "mic_mode", "talk_window_open", "voice_choice"
     };
     private static final int PORT = 47321;
     private static final String CHANNEL_ID = "pcphone";
@@ -86,6 +86,8 @@ public class VoiceService extends Service {
     static final String WAIT_KEY = "wait_ms";
     private static final String CAMERA_INTERVAL_KEY = "camera_interval_s";
     static final String AUDIO_ROUTE_AUTO_KEY = "audio_route_auto";
+    private static final String TALK_MODE_KEY = "mic_talk_mode";
+    private static final long TALK_WINDOW_RECHECK_MS = 500;
     static final String BARGE_IN_KEY = "barge_in";
     static final String RICH_TEXT_KEY = "rich_text";
     static final String CALL_GUARD_KEY = "call_guard";
@@ -123,6 +125,15 @@ public class VoiceService extends Service {
     static final String ACTION_MODE_CHANGED = "local.pcphone.MODE_CHANGED";
     static final String ACTION_SESSIONS_CHANGED = "local.pcphone.SESSIONS_CHANGED";
     static volatile List<SessionDirectory.Session> sessionsNow = Collections.emptyList();
+    static volatile VoiceService current;
+    static volatile MicMode micModeNow = MicMode.OFF;
+    static volatile boolean pausedNow;
+    static volatile boolean listeningNow;
+    static volatile boolean userSpeakingNow;
+    static volatile boolean waitingForAnswerNow;
+    static volatile boolean talkWindowOpenNow;
+    static volatile VoiceChoice voiceChoiceNow = VoiceChoice.CAR;
+    static volatile String lastPhraseNow = "";
     private static final String SESSIONS_FILE = "conversations.txt";
     private static final long SESSIONS_SAVE_DELAY_MS = 1000;
 
@@ -145,6 +156,12 @@ public class VoiceService extends Service {
     private final Runnable speakQueuedNowTask = this::speakQueuedNow;
     private final SelfWordFilter selfWords = new SelfWordFilter();
     private final StringBuilder pendingPhrase = new StringBuilder();
+    private final TalkWindow talkWindow = new TalkWindow();
+    private final Runnable talkWindowCheckTask = this::checkTalkWindow;
+    private boolean talkMode;
+    private boolean waitingForAnswer;
+    private String lastPhrase = "";
+    private String lastAnswer = "";
 
     private boolean started;
     private SpeechSynthesizer textToSpeech;
@@ -225,9 +242,11 @@ public class VoiceService extends Service {
         }
         startInForeground();
         running = true;
+        current = this;
         if (!started) {
             started = true;
             SharedPreferences settings = getSharedPreferences(SETTINGS, MODE_PRIVATE);
+            talkMode = settings.getBoolean(TALK_MODE_KEY, false);
             waitMs = settings.getLong(WAIT_KEY, DEFAULT_WAIT_MS);
             cameraFrames.setIntervalSeconds(settings.getInt(CAMERA_INTERVAL_KEY, CameraFrames.DEFAULT_INTERVAL_S));
             cameraFrames.continueNumbering();
@@ -288,7 +307,9 @@ public class VoiceService extends Service {
     public void onDestroy() {
         AppLog.info("voice service is stopping");
         running = false;
+        current = null;
         captionsNow = false;
+        mainHandler.removeCallbacks(talkWindowCheckTask);
         if (audioManager != null) {
             audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
             mainHandler.removeCallbacks(routeAndMicrophoneCheckTask);
@@ -359,6 +380,8 @@ public class VoiceService extends Service {
         microphoneSilent = false;
         if (paused) {
             sendPendingPhrase();
+            closeTalkWindow("paused");
+            waitingForAnswer = false;
             stopListeningNow();
         } else {
             requestListening();
@@ -374,7 +397,156 @@ public class VoiceService extends Service {
     }
 
     private boolean wantsToListen() {
-        return ListeningRule.wantsToListen(userMuted, paused, claudeAttached(), callActive(), paneOn());
+        return ListeningRule.wantsToListen(userMuted, paused, claudeAttached(), callActive(), paneOn()) && talkWindow.mayListen(micMode());
+    }
+
+    private MicMode micMode() {
+        return MicMode.of(userMuted, talkMode);
+    }
+
+    private void setMicMode(String word) {
+        MicMode mode = MicMode.named(word);
+        if (mode == null) {
+            broadcast(event("error").put("where", "config").put("message", "mic-mode must be off, talk or open"));
+            return;
+        }
+        if (mode == MicMode.OFF) {
+            setMicrophone(false, "mic mode off");
+            return;
+        }
+        boolean talk = mode == MicMode.TALK;
+        if (talk != talkMode) {
+            talkMode = talk;
+            getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putBoolean(TALK_MODE_KEY, talkMode).apply();
+            closeTalkWindow("mic mode changed");
+            AppLog.info("mic mode " + mode.word);
+        }
+        if (userMuted) {
+            setMicrophone(true, "mic mode " + mode.word);
+        }
+        followListeningWish();
+    }
+
+    private void followListeningWish() {
+        if (listening && !wantsToListen()) {
+            sendPendingPhrase();
+            stopListeningNow();
+        } else {
+            requestListening();
+        }
+    }
+
+    private void talk() {
+        if (micMode() == MicMode.OFF) {
+            setMicMode(MicMode.TALK.word);
+            if (userMuted) {
+                return;
+            }
+        }
+        if (speaking || queuedSpeech != null) {
+            stopSpeaking();
+        }
+        if (micMode() == MicMode.TALK) {
+            talkWindow.open(SystemClock.elapsedRealtime());
+            scheduleTalkWindowCheck();
+            AppLog.info("talk window opened");
+            requestListening();
+        }
+        broadcast(event("talk").put("open", talkWindow.isOpen()));
+    }
+
+    private void scheduleTalkWindowCheck() {
+        mainHandler.removeCallbacks(talkWindowCheckTask);
+        long wait = talkWindow.closeCheckAtMs() - SystemClock.elapsedRealtime();
+        mainHandler.postDelayed(talkWindowCheckTask, Math.max(TALK_WINDOW_RECHECK_MS, wait));
+    }
+
+    private void checkTalkWindow() {
+        if (!talkWindow.isOpen()) {
+            return;
+        }
+        boolean phraseUnderway = userSpeaking || pendingPhrase.length() > 0 || whisperListening.transcriptionsInFlight() > 0;
+        if (talkWindow.idleTooLong(SystemClock.elapsedRealtime(), phraseUnderway)) {
+            closeTalkWindow("no speech");
+            return;
+        }
+        scheduleTalkWindowCheck();
+    }
+
+    private void closeTalkWindow(String why) {
+        mainHandler.removeCallbacks(talkWindowCheckTask);
+        if (!talkWindow.isOpen()) {
+            return;
+        }
+        talkWindow.close();
+        AppLog.info("talk window closed: " + why);
+        if (listening && !wantsToListen()) {
+            stopListeningNow();
+        }
+        broadcast(event("talk").put("open", false));
+    }
+
+    private void setVoiceChoice(String word) {
+        VoiceChoice choice = VoiceChoice.named(word);
+        if (choice == null) {
+            broadcast(event("error").put("where", "config").put("message", "voice-output must be car, phone or text"));
+            return;
+        }
+        if (choice == VoiceChoice.TEXT) {
+            setSound(false, "voice output text");
+            return;
+        }
+        setAudioRouteAuto(choice == VoiceChoice.CAR ? "auto" : "phone");
+        setSound(true, "voice output " + choice.word);
+    }
+
+    private void repeatLastAnswer() {
+        if (lastAnswer.isEmpty()) {
+            broadcast(event("error").put("where", "repeat").put("message", "no answer to repeat yet"));
+            return;
+        }
+        speak(lastAnswer);
+    }
+
+    static boolean fromCar(String line) {
+        VoiceService service = current;
+        if (service == null) {
+            return false;
+        }
+        service.mainHandler.post(() -> service.handleCarCommand(line));
+        return true;
+    }
+
+    private void handleCarCommand(String line) {
+        AppLog.info("car button, command=" + line);
+        if (line.equals("ask-snapshot")) {
+            askAboutSnapshot();
+        } else if (line.startsWith("vision ")) {
+            setVision(line.substring("vision ".length()).trim());
+        } else {
+            handleCommand(line);
+            return;
+        }
+        broadcast(event("state"));
+    }
+
+    private void askAboutSnapshot() {
+        if (!CameraService.modeOn()) {
+            reportCameraError("turn the camera view on first");
+            return;
+        }
+        cameraFrames.takeSnapshot();
+        talk();
+    }
+
+    private void setVision(String value) {
+        if (value.equals("off")) {
+            cameraFrames.setIntervalOn(false);
+            return;
+        }
+        if (setCameraInterval(value)) {
+            cameraFrames.setIntervalOn(true);
+        }
     }
 
     private boolean callActive() {
@@ -524,6 +696,7 @@ public class VoiceService extends Service {
     void whisperSpeechStarted() {
         mainHandler.removeCallbacks(sendPendingPhraseTask);
         userSpeaking = true;
+        talkWindow.speechStarted();
         publishPanelState();
     }
 
@@ -572,6 +745,7 @@ public class VoiceService extends Service {
     void whisperSegmentEnded(boolean stillSpeaking) {
         userSpeaking = stillSpeaking;
         if (!stillSpeaking) {
+            talkWindow.speechEnded(SystemClock.elapsedRealtime());
             schedulePendingPhrase();
         }
         publishPanelState();
@@ -906,6 +1080,8 @@ public class VoiceService extends Service {
             sendTo(out, event("not_spoken").put("reason", "not_selected").json);
             return;
         }
+        waitingForAnswer = false;
+        lastAnswer = !spoken.isEmpty() ? spoken : markdown ? SpokenText.of(text) : text;
         if (!voiceCallOn()) {
             sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, false, markdown, now);
             publishSessions();
@@ -916,7 +1092,7 @@ public class VoiceService extends Service {
         sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, true, markdown, now);
         publishSessions();
         markClaudeSeen();
-        speak(!spoken.isEmpty() ? spoken : markdown ? SpokenText.of(text) : text);
+        speak(lastAnswer);
     }
 
     private String selectedSessionName() {
@@ -1067,6 +1243,8 @@ public class VoiceService extends Service {
         userMuted = !userMuted;
         if (userMuted) {
             sendPendingPhrase();
+            closeTalkWindow("microphone off");
+            waitingForAnswer = false;
             stopListeningNow();
         } else if (paused) {
             setPaused(false);
@@ -1180,6 +1358,14 @@ public class VoiceService extends Service {
             mainHandler.post(() -> setEchoCanceller(value));
         } else if (trimmed.startsWith("config wait ")) {
             setWait(trimmed.substring("config wait ".length()));
+        } else if (trimmed.startsWith("config mic-mode ")) {
+            setMicMode(trimmed.substring("config mic-mode ".length()).trim());
+        } else if (trimmed.startsWith("config voice-output ")) {
+            setVoiceChoice(trimmed.substring("config voice-output ".length()).trim());
+        } else if (trimmed.equals("talk")) {
+            talk();
+        } else if (trimmed.equals("repeat")) {
+            repeatLastAnswer();
         } else if (trimmed.startsWith("config camera-interval ")) {
             setCameraInterval(trimmed.substring("config camera-interval ".length()));
         } else if (trimmed.startsWith("say ")) {
@@ -1533,21 +1719,22 @@ public class VoiceService extends Service {
         }
     }
 
-    private void setCameraInterval(String seconds) {
+    private boolean setCameraInterval(String seconds) {
         int value;
         try {
             value = Integer.parseInt(seconds.trim());
         } catch (NumberFormatException e) {
             broadcast(event("error").put("where", "config").put("message", "camera-interval must be a whole number of seconds, or 0 for off"));
-            return;
+            return false;
         }
         boolean inRange = value == 0 || (value >= CameraFrames.MIN_INTERVAL_S && value <= CameraFrames.MAX_INTERVAL_S);
         if (!inRange) {
             broadcast(event("error").put("where", "config").put("message", "camera-interval must be 0 (off) or between " + CameraFrames.MIN_INTERVAL_S + " and " + CameraFrames.MAX_INTERVAL_S + " seconds"));
-            return;
+            return false;
         }
         getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putInt(CAMERA_INTERVAL_KEY, value).apply();
         cameraFrames.setIntervalSeconds(value);
+        return true;
     }
 
     private void reportCameraError(String message) {
@@ -1614,7 +1801,10 @@ public class VoiceService extends Service {
             long id = rememberUnreadPhrase(text, target);
             sessions.addMessage(target, SessionDirectory.FROM_USER, text, false, id, false, System.currentTimeMillis());
             publishSessions();
+            lastPhrase = text;
+            waitingForAnswer = true;
             broadcastTo(event("phrase").put("text", text).put("id", id), target);
+            closeTalkWindow("phrase sent");
         }
         trySpeakQueued();
     }
@@ -1801,6 +1991,7 @@ public class VoiceService extends Service {
         logIfChanged("user_speaking", userSpeaking);
         boolean unchanged = speaking == speakingNow
             && soundOn == soundOnNow
+            && remoteStateUnchanged()
             && userMuted == mutedNow && connected == claudeConnectedNow
             && paneOn() == captionsNow
             && diagnoseTaps.fixArmed(SystemClock.elapsedRealtime()) == diagnoseFixArmedNow
@@ -1815,8 +2006,23 @@ public class VoiceService extends Service {
         diagnoseFixArmedNow = diagnoseTaps.fixArmed(SystemClock.elapsedRealtime());
         transcribingNow = transcriptionLight.busy();
         speakingNow = speaking;
+        micModeNow = micMode();
+        pausedNow = paused;
+        listeningNow = listening;
+        userSpeakingNow = userSpeaking;
+        waitingForAnswerNow = waitingForAnswer;
+        talkWindowOpenNow = talkWindow.isOpen();
+        voiceChoiceNow = VoiceChoice.of(audioRouteAuto, soundOn);
+        lastPhraseNow = lastPhrase;
         Intent changed = new Intent(ACTION_MODE_CHANGED).setPackage(getPackageName());
         sendBroadcast(changed);
+    }
+
+    private boolean remoteStateUnchanged() {
+        return micMode() == micModeNow && paused == pausedNow && listening == listeningNow
+            && userSpeaking == userSpeakingNow && waitingForAnswer == waitingForAnswerNow
+            && talkWindow.isOpen() == talkWindowOpenNow && VoiceChoice.of(audioRouteAuto, soundOn) == voiceChoiceNow
+            && lastPhrase.equals(lastPhraseNow);
     }
 
     private JSONObjectBuilder event(String name) {
@@ -1831,6 +2037,9 @@ public class VoiceService extends Service {
     private void broadcastTo(JSONObjectBuilder builder, String sessionOnly) {
         builder.put("muted_by_user", userMuted);
         builder.put("sound_on", soundOn);
+        builder.put("mic_mode", micMode().word);
+        builder.put("talk_window_open", talkWindow.isOpen());
+        builder.put("voice_choice", VoiceChoice.of(audioRouteAuto, soundOn).word);
         builder.put("captions_on", captionsOn);
         builder.put("listening", listening);
         builder.put("speaking", speaking);

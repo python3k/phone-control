@@ -56,15 +56,21 @@ final class CameraFrames {
     }
 
     void toggleInterval() {
-        handler.post(() -> {
-            if (!CameraService.modeOn()) {
-                reportError.accept("turn the camera view on first: tap the eye");
-                return;
-            }
-            intervalOn = !intervalOn;
-            syncLoopWithCamera();
-            context.sendBroadcast(new Intent(VoiceService.ACTION_MODE_CHANGED).setPackage(context.getPackageName()));
-        });
+        handler.post(() -> applyIntervalOn(!intervalOn));
+    }
+
+    void setIntervalOn(boolean on) {
+        handler.post(() -> applyIntervalOn(on));
+    }
+
+    private void applyIntervalOn(boolean on) {
+        if (!CameraService.modeOn()) {
+            reportError.accept("turn the camera view on first: tap the eye");
+            return;
+        }
+        intervalOn = on;
+        syncLoopWithCamera();
+        context.sendBroadcast(new Intent(VoiceService.ACTION_MODE_CHANGED).setPackage(context.getPackageName()));
     }
 
     void continueNumbering() {

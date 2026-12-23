@@ -24,12 +24,20 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <provider android:authorities="androidx.car.app.connection" />
     </queries>
 
     <application
         android:name=".PcPhoneApplication" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:label="PC Phone"
         android:allowBackup="false">
+
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="androidx.car.app.minCarApiLevel"
+            android:value="1" />
 
         <activity
             android:name=".MainActivity"
@@ -83,5 +91,25 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/key_service" />
         </service>
+
+        <service
+            android:name=".CarRemoteService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="PC Phone">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.IOT" />
+            </intent-filter>
+        </service>
+
+        <activity
+            android:name="androidx.car.app.CarAppPermissionActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <receiver
+            android:name="androidx.car.app.notification.CarAppNotificationBroadcastReceiver"
+            android:exported="false" />
     </application>
 </manifest>

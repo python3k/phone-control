@@ -35,6 +35,8 @@ How the app's components fit together, and how speech reaches the assistant: [AR
 - the Android SDK with build-tools 34.0.0, platform android-34, NDK 29 and CMake 3.22.1
 - a JDK 17
 - a whisper.cpp checkout at commit `c331e9c`
+- the Car App Library 1.8.0 and its run-time dependencies, fetched once by `fetch-car-libs.sh` (about 7 MB, listed with
+  their checksums in `car-libs.txt`, kept out of git in `libs/car-app`, or in the folder `CAR_LIBS` names)
 - Git Bash
 
 **On the phone:**
@@ -56,6 +58,7 @@ Point the scripts at your own folders (in the shell, or in a `build.local.sh` be
 ```bash
 export ASSET_SOURCE=/path/to/your/model/folder
 export WHISPER_SRC=/path/to/whisper.cpp
+bash fetch-car-libs.sh
 bash build.sh
 ```
 

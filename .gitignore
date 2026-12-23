@@ -28,3 +28,6 @@ __pycache__/
 
 # machine-specific build paths
 build.local.sh
+
+# outside libraries fetched by fetch-car-libs.sh
+libs/
