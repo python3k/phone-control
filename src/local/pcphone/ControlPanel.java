@@ -65,6 +65,7 @@ final class ControlPanel {
     private final Context context;
     private final WindowManager windowManager;
     private final Runnable onMuteSwitch;
+    private final Runnable onSoundSwitch;
     private final Runnable onCameraEye;
     private final Runnable onCameraEyeLongPress;
     private final Runnable onSnapshot;
@@ -80,6 +81,7 @@ final class ControlPanel {
     private final FrameLayout bubble;
     private final GlyphView bubbleIcon;
     private final GlyphView muteIcon;
+    private final GlyphView soundIcon;
     private final GlyphView eyeIcon;
     private final FrameLayout eye;
     private final GlyphView intervalIcon;
@@ -92,6 +94,7 @@ final class ControlPanel {
     private final GlyphView captionsIcon;
     private final FrameLayout settings;
     private final FrameLayout mute;
+    private final FrameLayout sound;
     private final EarsView ears;
     private final FistView leftHand;
     private final FistView rightHand;
@@ -125,11 +128,12 @@ final class ControlPanel {
     private float lastRawX;
     private float lastRawY;
 
-    ControlPanel(Context context, WindowManager windowManager, Runnable onMuteSwitch,
+    ControlPanel(Context context, WindowManager windowManager, Runnable onMuteSwitch, Runnable onSoundSwitch,
                  Runnable onCameraEye, Runnable onCameraEyeLongPress, Runnable onCameraInterval, Runnable onSnapshot, Runnable onOpenTermux, Runnable onToggleCaptions, Runnable onOpenSettings, Runnable onScreenshot, Runnable onDiagnose) {
         this.context = context;
         this.windowManager = windowManager;
         this.onMuteSwitch = onMuteSwitch;
+        this.onSoundSwitch = onSoundSwitch;
         this.onCameraEye = onCameraEye;
         this.onCameraEyeLongPress = onCameraEyeLongPress;
         this.onSnapshot = onSnapshot;
@@ -148,6 +152,9 @@ final class ControlPanel {
         bubble.addView(bubbleIcon, new FrameLayout.LayoutParams(dp(ICON_DP), dp(ICON_DP), Gravity.CENTER));
         muteIcon = new GlyphView(context);
         mute = option(muteIcon);
+        soundIcon = new GlyphView(context);
+        soundIcon.setGlyph(GlyphView.Glyph.SPEAKER_OFF);
+        sound = option(soundIcon);
         eyeIcon = new GlyphView(context);
         eye = option(eyeIcon);
         intervalIcon = new GlyphView(context);
@@ -197,6 +204,7 @@ final class ControlPanel {
         bubble.setOnTouchListener((view, motion) -> onBubbleTouch(motion));
         root.setOnTouchListener((view, motion) -> onTouchAroundPanel(motion));
         mute.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onMuteSwitch));
+        sound.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onSoundSwitch));
         eye.setOnTouchListener((view, motion) -> onEyeTouch(view, motion));
         interval.setOnTouchListener((view, motion) -> onTapTouch(view, motion, cameraOn, onCameraInterval));
         snapshot.setOnTouchListener((view, motion) -> onTapTouch(view, motion, cameraOn, onSnapshot));
@@ -206,6 +214,7 @@ final class ControlPanel {
         screenshot.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onScreenshot));
         diagnose.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onDiagnose));
         root.addView(mute);
+        root.addView(sound);
         root.addView(eye);
         root.addView(interval);
         root.addView(snapshot);
@@ -262,6 +271,10 @@ final class ControlPanel {
         shown = false;
         expanded = false;
         openFraction = 0f;
+    }
+
+    void setSoundState(boolean on) {
+        soundIcon.setGlyph(on ? GlyphView.Glyph.SPEAKER : GlyphView.Glyph.SPEAKER_OFF);
     }
 
     void setState(boolean speaking, boolean muted, int ackSerial, boolean claudeConnected) {
@@ -369,6 +382,7 @@ final class ControlPanel {
         }
         int visibility = showingPanel() ? View.VISIBLE : View.GONE;
         mute.setVisibility(visibility);
+        sound.setVisibility(visibility);
         eye.setVisibility(visibility);
         interval.setVisibility(visibility);
         snapshot.setVisibility(visibility);
@@ -382,6 +396,7 @@ final class ControlPanel {
         place(interval, -NEAR_DP, -NEAR_DP, OPTION_DP);
         place(snapshot, NEAR_DP, -NEAR_DP, OPTION_DP);
         place(mute, 0, NEAR_DP, OPTION_DP);
+        place(sound, NEAR_DP, NEAR_DP, OPTION_DP);
         place(termux, 0, 2 * NEAR_DP, OPTION_DP);
         place(captions, NEAR_DP, 2 * NEAR_DP, OPTION_DP);
         place(settings, 0, 3 * NEAR_DP, OPTION_DP);

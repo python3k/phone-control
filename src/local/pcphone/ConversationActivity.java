@@ -278,6 +278,7 @@ public class ConversationActivity extends Activity {
     private void showCallList(View anchor) {
         PopupMenu list = new PopupMenu(this, anchor);
         list.getMenu().add(VoiceService.mutedNow ? "Microphone on" : "Microphone off");
+        list.getMenu().add(VoiceService.soundOnNow ? "Sound off" : "Sound on");
         list.getMenu().add(CameraService.pageShown() ? "Camera off" : "Camera on");
         list.setOnMenuItemClickListener(item -> {
             String label = item.getTitle().toString();
@@ -285,6 +286,10 @@ public class ConversationActivity extends Activity {
                 send("microphone on");
             } else if (label.equals("Microphone off")) {
                 send("microphone off");
+            } else if (label.equals("Sound on")) {
+                send("sound on");
+            } else if (label.equals("Sound off")) {
+                send("sound off");
             } else if (label.endsWith("Camera on")) {
                 turnCameraOn();
             } else if (label.endsWith("Camera off")) {

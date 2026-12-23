@@ -98,6 +98,7 @@ public class VoiceService extends Service {
     private static final long PROCESS_KILL_DELAY_MS = 500;
     static final String ACTION_STOP = "local.pcphone.STOP";
     static final String ACTION_TOGGLE_MUTE = "local.pcphone.TOGGLE_MUTE";
+    static final String ACTION_TOGGLE_SOUND = "local.pcphone.TOGGLE_SOUND";
     static final String ACTION_SNAPSHOT = "local.pcphone.SNAPSHOT";
     static final String ACTION_TOGGLE_CAPTIONS = "local.pcphone.TOGGLE_CAPTIONS";
     static final String ACTION_DIAGNOSE_TAP = "local.pcphone.DIAGNOSE_TAP";
@@ -109,6 +110,7 @@ public class VoiceService extends Service {
     static volatile boolean speakingNow;
     static volatile boolean callModeOnPhoneNow;
     static volatile boolean mutedNow = true;
+    static volatile boolean soundOnNow;
     static volatile int ackSerial;
     static volatile boolean claudeConnectedNow;
     static volatile boolean bargeInNow;
@@ -156,6 +158,8 @@ public class VoiceService extends Service {
     private long utteranceCounter;
     private String currentUtteranceId;
     private boolean userMuted = true;
+    // Sound out (the voice) is its own switch, apart from the microphone; off at every start (speaker-switch mockup S2 + P1).
+    private boolean soundOn;
     private boolean captionsOn;
     private boolean paused;
     private boolean userSpeaking;
@@ -264,6 +268,8 @@ public class VoiceService extends Service {
             toggleMicrophoneAndRoute();
         } else if (ACTION_TOGGLE_MUTE.equals(action)) {
             toggleMute();
+        } else if (ACTION_TOGGLE_SOUND.equals(action)) {
+            setSound(!soundOn, "switched on the floating panel");
         } else if (ACTION_SNAPSHOT.equals(action)) {
             cameraFrames.takeSnapshot();
         } else if (ACTION_TOGGLE_CAPTIONS.equals(action)) {
@@ -756,11 +762,24 @@ public class VoiceService extends Service {
         return (subscriberCount > 0 || recentlySeen) && sessions.selectedReachable(System.currentTimeMillis());
     }
 
-    // The voice call is implicit for now: the selected conversation is connected and the app is not paused. A reply
-    // outside the call is text only, in the chat.
-    // provisional (not yet the user's answer): replies are spoken only while the microphone is on, text only otherwise
+    // A reply is spoken only while the sound switch is on and the selected conversation is connected; it always
+    // appears as text in the chat as well. The microphone does not take part.
     private boolean voiceCallOn() {
-        return !userMuted && claudeConnected();
+        return soundOn && claudeConnected();
+    }
+
+    private void setSound(boolean on, String why) {
+        if (on == soundOn) {
+            return;
+        }
+        soundOn = on;
+        AppLog.info("sound " + (on ? "on" : "off") + ": " + why);
+        if (!on && (speaking || queuedSpeech != null)) {
+            stopSpeaking();
+        }
+        refreshAudioRoute();
+        publishPanelState();
+        broadcast(event("sound").put("on", soundOn));
     }
 
     // The microphone switch is the app's own state, shown both in the conversation page's list and on the floating
@@ -781,9 +800,6 @@ public class VoiceService extends Service {
         if (!on) {
             mainHandler.removeCallbacks(sendPendingPhraseTask);
             pendingPhrase.setLength(0);
-            if (speaking || queuedSpeech != null) {
-                stopSpeaking();
-            }
         }
         toggleMute();
         refreshAudioRoute();
@@ -894,7 +910,7 @@ public class VoiceService extends Service {
             sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, false, markdown, now);
             publishSessions();
             markClaudeSeen();
-            sendTo(out, event("not_spoken").put("reason", "no_voice_call").json);
+            sendTo(out, event("not_spoken").put("reason", "sound_off").json);
             return;
         }
         sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, true, markdown, now);
@@ -1182,6 +1198,8 @@ public class VoiceService extends Service {
             refreshAudioRoute();
             requestListening();
             broadcast(event(found ? "session_selected" : "error").put("where", "select").put("selected_session", selectedSessionName()));
+        } else if (trimmed.equals("sound on") || trimmed.equals("sound off")) {
+            setSound(trimmed.endsWith("on"), "sound command");
         } else if (trimmed.equals("microphone on") || trimmed.equals("microphone off")) {
             setMicrophone(trimmed.endsWith("on"), "switched in the conversation page");
         } else if (trimmed.startsWith("chat-send ")) {
@@ -1221,9 +1239,9 @@ public class VoiceService extends Service {
         if (callActive()) {
             return;
         }
-        // provisional (M1_CAR_LINK_WHILE_MIC_ON, not yet the user's answer): the car call link is open only while the
-        // microphone is on for a connected conversation
-        boolean voiceCallOn = (!userMuted && claudeAttached()) || paneOn();
+        // The car call link is open while the microphone or the sound is on for a connected conversation: the car
+        // speakers are reachable only through it, so with sound on it is held rather than opened for each reply.
+        boolean voiceCallOn = ((!userMuted || soundOn) && claudeAttached()) || paneOn();
         boolean wanted = (audioRouteAuto || echoExperiment) && !paused && voiceCallOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
         boolean carAllowed = EngineRouteRule.mayUseCar(audioRouteAuto);
         AudioDeviceInfo handsFree = wanted && carAllowed ? findCommunicationDevice(true) : null;
@@ -1782,6 +1800,7 @@ public class VoiceService extends Service {
         logIfChanged("transcribing", transcriptionLight.busy());
         logIfChanged("user_speaking", userSpeaking);
         boolean unchanged = speaking == speakingNow
+            && soundOn == soundOnNow
             && userMuted == mutedNow && connected == claudeConnectedNow
             && paneOn() == captionsNow
             && diagnoseTaps.fixArmed(SystemClock.elapsedRealtime()) == diagnoseFixArmedNow
@@ -1790,6 +1809,7 @@ public class VoiceService extends Service {
             return;
         }
         mutedNow = userMuted;
+        soundOnNow = soundOn;
         claudeConnectedNow = connected;
         captionsNow = paneOn();
         diagnoseFixArmedNow = diagnoseTaps.fixArmed(SystemClock.elapsedRealtime());
@@ -1810,6 +1830,7 @@ public class VoiceService extends Service {
     // sessionOnly null sends to every client; otherwise only to the connections of that session
     private void broadcastTo(JSONObjectBuilder builder, String sessionOnly) {
         builder.put("muted_by_user", userMuted);
+        builder.put("sound_on", soundOn);
         builder.put("captions_on", captionsOn);
         builder.put("listening", listening);
         builder.put("speaking", speaking);

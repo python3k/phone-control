@@ -74,6 +74,7 @@ public class KeyService extends AccessibilityService {
             this,
             windowManager,
             () -> sendToVoiceService(VoiceService.ACTION_TOGGLE_MUTE),
+            () -> sendToVoiceService(VoiceService.ACTION_TOGGLE_SOUND),
             cameraEye::toggle,
             cameraEye::cycleRoute,
             this::toggleCameraInterval,
@@ -244,6 +245,7 @@ public class KeyService extends AccessibilityService {
         panel.setPaneState(VoiceService.captionsNow);
         panel.setDiagnoseState(VoiceService.diagnoseFixArmedNow);
         panel.setTranscriptionState(VoiceService.transcribingNow);
+        panel.setSoundState(VoiceService.soundOnNow);
         captionPane.setVisible(VoiceService.captionsNow);
         panel.setState(speaking, VoiceService.mutedNow, VoiceService.ackSerial, VoiceService.claudeConnectedNow);
         if (VoiceService.panelWanted) {

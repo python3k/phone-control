@@ -9,7 +9,7 @@ import android.view.View;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_ULTRA_WIDE, LENS_TELE, BACK }
+    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_ULTRA_WIDE, LENS_TELE, BACK }
 
     private static final float GRID = 24f;
     private static final float LIT_BULB_RADIUS = 2.1f;
@@ -112,6 +112,10 @@ final class GlyphView extends View {
             drawMicrophone(canvas);
         } else if (glyph == Glyph.MICROPHONE_OFF) {
             drawMicrophoneOff(canvas);
+        } else if (glyph == Glyph.SPEAKER) {
+            drawSpeaker(canvas, true);
+        } else if (glyph == Glyph.SPEAKER_OFF) {
+            drawSpeaker(canvas, false);
         } else if (glyph == Glyph.EYE) {
             drawEye(canvas, true);
         } else if (glyph == Glyph.EYE_OFF) {
@@ -195,6 +199,30 @@ final class GlyphView extends View {
 
     private void drawMicrophoneOff(Canvas canvas) {
         drawMicrophone(canvas);
+        cut.setStrokeWidth(5.2f);
+        canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, cut);
+        stroke.setStrokeWidth(2.4f);
+        canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, stroke);
+    }
+
+    private void drawSpeaker(Canvas canvas, boolean on) {
+        Path body = new Path();
+        body.moveTo(3.5f, 9f);
+        body.lineTo(7.5f, 9f);
+        body.lineTo(12.5f, 5f);
+        body.lineTo(12.5f, 19f);
+        body.lineTo(7.5f, 15f);
+        body.lineTo(3.5f, 15f);
+        body.close();
+        canvas.drawPath(body, fill);
+        stroke.setStrokeWidth(2f);
+        rect.set(11f, 8f, 19f, 16f);
+        canvas.drawArc(rect, -50f, 100f, false, stroke);
+        if (on) {
+            rect.set(9f, 4.5f, 23f, 19.5f);
+            canvas.drawArc(rect, -50f, 100f, false, stroke);
+            return;
+        }
         cut.setStrokeWidth(5.2f);
         canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, cut);
         stroke.setStrokeWidth(2.4f);

@@ -25,6 +25,7 @@ const usage = [
   'pcphone config [wait SECONDS | audio auto|phone | barge-in on|off | rich-text on|off | call-guard on|off | echo on|off | model base|tiny (base by default) | languages auto|en,nl,...]   show the settings, choose the Whisper model, set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone); the microphone always listens only while an AI is attached; echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
   'pcphone audio                                 show which audio devices are connected and whether the car route is in use',
   'pcphone pause | resume | status | quit',
+  'pcphone sound on|off       the voice (sound out), apart from the microphone; off at every start',
   'pcphone received                              the AI tells the app it got the request: the green dot pulses for 5 seconds',
   'pcphone tap X Y | swipe X1 Y1 X2 Y2 [MS]     tap or swipe at screen pixels',
   'pcphone back | home | recents | notifications',
@@ -233,7 +234,7 @@ if (command === 'listen' || command === 'events') {
       process.exit(0);
     }
     if (event.event === 'not_spoken') {
-      console.log(event.reason === 'no_voice_call' ? 'shown in the chat only (no voice call)' : 'not spoken (not the selected session)');
+      console.log(event.reason === 'sound_off' ? 'shown in the chat only (sound off)' : 'not spoken (not the selected session)');
       process.exit(0);
     }
   }, () => process.exit(0));
@@ -275,6 +276,8 @@ if (command === 'listen' || command === 'events') {
   oneShot(command);
 } else if (command === 'pause' || command === 'resume' || command === 'received') {
   oneShot(command);
+} else if (command === 'sound' && (rest[0] === 'on' || rest[0] === 'off')) {
+  oneShot('sound ' + rest[0]);
 } else if (command === 'audio') {
   const socket = connect((event) => {
     if (event.event === 'audio') {
