@@ -27,14 +27,19 @@ final class RichMessage {
     private static final int TABLE_HEADER = Color.parseColor("#33334A");
     private static final int TABLE_LINE = Color.parseColor("#3A3A4E");
     private static final int LINK = Color.parseColor("#82B1FF");
+    private static final float CELL_MAX_SHARE = 0.42f;
     private static final float[] HEADING_SIZES = {20f, 18f, 17f, 16f, 16f, 16f};
 
     private final Context context;
     private final float density;
+    private final int cellMaxWidth;
 
+    // Long table cells wrap at a share of the window's own width (follows split screen, rotation and folding phones),
+    // so a two-column table fits without scrolling; wider tables still scroll sideways.
     RichMessage(Context context) {
         this.context = context;
         this.density = context.getResources().getDisplayMetrics().density;
+        this.cellMaxWidth = Math.round(context.getResources().getConfiguration().screenWidthDp * CELL_MAX_SHARE * density);
     }
 
     View render(String markdown) {
@@ -42,7 +47,7 @@ final class RichMessage {
         column.setOrientation(LinearLayout.VERTICAL);
         for (Markdown.Block block : Markdown.blocks(markdown)) {
             View view = block(block);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(block.kind == Markdown.Kind.CHART ? LinearLayout.LayoutParams.MATCH_PARENT : LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             params.topMargin = column.getChildCount() == 0 ? 0 : dp(block.kind == Markdown.Kind.BULLET || block.kind == Markdown.Kind.NUMBERED ? 2 : 6);
             column.addView(view, params);
         }
@@ -63,6 +68,8 @@ final class RichMessage {
                 return table(block);
             case CODE:
                 return code(block.text);
+            case CHART:
+                return chart(ChartSpec.parse(block.text));
             default:
                 return text(block.text, 16f);
         }
@@ -95,6 +102,7 @@ final class RichMessage {
             }
             for (String cell : block.rows.get(index)) {
                 TextView view = text(cell, 14f);
+                view.setMaxWidth(cellMaxWidth);
                 view.setPadding(dp(8), dp(6), dp(8), dp(6));
                 if (index == 0) {
                     view.setTypeface(Typeface.DEFAULT_BOLD);
@@ -104,6 +112,20 @@ final class RichMessage {
             table.addView(row);
         }
         return sideways(table);
+    }
+
+    private View chart(ChartSpec spec) {
+        LinearLayout column = new LinearLayout(context);
+        column.setOrientation(LinearLayout.VERTICAL);
+        if (!spec.title.isEmpty()) {
+            TextView title = text(spec.title, 15f);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            column.addView(title);
+        }
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        size.topMargin = dp(4);
+        column.addView(new ChartView(context, spec), size);
+        return column;
     }
 
     private View code(String text) {

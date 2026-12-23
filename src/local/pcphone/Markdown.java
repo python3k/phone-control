@@ -7,7 +7,7 @@ import java.util.List;
 // tables, fenced code blocks and, inside text, bold, italic, inline code and links. Anything else stays plain text.
 final class Markdown {
 
-    enum Kind { HEADING, PARAGRAPH, BULLET, NUMBERED, TABLE, CODE }
+    enum Kind { HEADING, PARAGRAPH, BULLET, NUMBERED, TABLE, CODE, CHART }
 
     static final class Block {
         final Kind kind;
@@ -52,6 +52,7 @@ final class Markdown {
             String trimmed = line.trim();
             if (trimmed.startsWith("```")) {
                 flush(paragraph, blocks);
+                boolean chart = trimmed.substring(3).trim().equalsIgnoreCase("chart");
                 StringBuilder code = new StringBuilder();
                 index++;
                 while (index < lines.length && !lines[index].trim().startsWith("```")) {
@@ -61,7 +62,8 @@ final class Markdown {
                     code.append(lines[index]);
                     index++;
                 }
-                blocks.add(new Block(Kind.CODE, 0, code.toString(), null));
+                boolean drawable = chart && ChartSpec.parse(code.toString()) != null;
+                blocks.add(new Block(drawable ? Kind.CHART : Kind.CODE, 0, code.toString(), null));
                 index++;
                 continue;
             }

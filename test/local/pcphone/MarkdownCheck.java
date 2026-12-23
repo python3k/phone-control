@@ -43,6 +43,19 @@ public final class MarkdownCheck {
         expect("spoken skips table and code", "Overnight moves. Mostly up, led by semis. Second line. Details are in the chat. Semis. Software. CPI. Fed. Source: IBKR, 14:05.",
             SpokenText.of("# Overnight moves\n\n**Mostly up**, led by semis.\nSecond line.\n\n| Ticker | Change |\n|---|---:|\n| NVDA | +2.4% |\n\n1. Semis\n2. Software\n\n- CPI\n  - Fed\n\n```\ncode\n```\nSource: [IBKR](https://example.org), `14:05`."));
         expect("spoken of plain text", "Hello there.", SpokenText.of("Hello there"));
+        List<Markdown.Block> charts = Markdown.blocks("```chart\nline: TSM (USD)\nDec 10: 352\nDec 11: 1,349.5\n```\n```chart\nbars: Sales\nA: -2\n```\n```chart\npie: x\nA: 1\n```\n```chart\nline: one\nA: 1\n```\n```chart\nbars: bad\nA: lots\n```");
+        expect("line chart block", Markdown.Kind.CHART, charts.get(0).kind);
+        ChartSpec line = ChartSpec.parse(charts.get(0).text);
+        expect("line kind", ChartSpec.Kind.LINE, line.kind);
+        expect("chart title", "TSM (USD)", line.title);
+        expect("chart label", "Dec 11", line.labels.get(1));
+        expect("thousands comma", 1349.5f, line.values.get(1));
+        expect("bars with a negative value", ChartSpec.Kind.BARS, ChartSpec.parse(charts.get(1).text).kind);
+        expect("unknown chart kind falls back to code", Markdown.Kind.CODE, charts.get(2).kind);
+        expect("line needs two points, else code", Markdown.Kind.CODE, charts.get(3).kind);
+        expect("non-number falls back to code", Markdown.Kind.CODE, charts.get(4).kind);
+        expect("label with a colon keeps it", "12:30", ChartSpec.parse("bars: t\n12:30: 5").labels.get(0));
+        expect("spoken points to the chat for a chart", "Details are in the chat.", SpokenText.of("```chart\nbars: x\nA: 1\n```"));
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
             System.exit(1);

@@ -11,7 +11,7 @@ final class SpokenText {
         StringBuilder out = new StringBuilder();
         boolean pointedToChat = false;
         for (Markdown.Block block : Markdown.blocks(markdown)) {
-            if (block.kind == Markdown.Kind.TABLE || block.kind == Markdown.Kind.CODE) {
+            if (block.kind == Markdown.Kind.TABLE || block.kind == Markdown.Kind.CODE || block.kind == Markdown.Kind.CHART) {
                 if (!pointedToChat) {
                     sentence(out, "Details are in the chat.");
                     pointedToChat = true;
