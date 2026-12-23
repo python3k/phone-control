@@ -30,6 +30,8 @@ final class ControlPanel {
     private static final int FIST_DP = 22;
     private static final int HANDS_GLOW = 0xFFFFC400;
     private static final int EYES_LOOKING = 0xFF2979FF;
+    // The robot's mouth lights amber while the voice speaks (speaking-mouth mockup, M1_SOLID + AMBER).
+    private static final int MOUTH_SPEAKING = 0xFFFFC400;
     private static final int HANDS_ACTIVE = 0xFFFF1744;
     enum Hands { IDLE, ACTING }
     private static final int MARGIN_DP = 12;
@@ -321,8 +323,7 @@ final class ControlPanel {
     private void applyLook() {
         GradientDrawable bubbleShape = circle(RED);
         bubble.setBackground(bubbleShape);
-        bubbleIcon.setGlyph(speaking ? GlyphView.Glyph.WAVES : GlyphView.Glyph.ROBOT);
-        bubbleIcon.setAnimated(speaking);
+        bubbleIcon.setMouthColour(speaking ? MOUTH_SPEAKING : 0);
         muteIcon.setGlyph(muted ? GlyphView.Glyph.MICROPHONE_OFF : GlyphView.Glyph.MICROPHONE);
         eyeIcon.setGlyph(cameraOn ? GlyphView.Glyph.EYE : GlyphView.Glyph.EYE_OFF);
         intervalIcon.setGlyph(cameraIntervalOn ? GlyphView.Glyph.INTERVAL : GlyphView.Glyph.INTERVAL_OFF);

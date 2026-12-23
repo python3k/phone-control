@@ -1,24 +1,18 @@
 package local.pcphone;
 
-import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.view.View;
-import android.view.animation.LinearInterpolator;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, WAVES, ROBOT, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_ULTRA_WIDE, LENS_TELE, BACK }
+    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_ULTRA_WIDE, LENS_TELE, BACK }
 
     private static final float GRID = 24f;
     private static final float LIT_BULB_RADIUS = 2.1f;
-    private static final float[] WAVE_HEIGHTS = {0.30f, 0.60f, 0.90f, 0.55f, 0.28f};
-    private static final float WAVE_MIN_SCALE = 0.45f;
-    private static final float WAVE_PHASE_STEP = 0.9f;
-    private static final long WAVE_CYCLE_MS = 900;
     private static final int BUTTON_RED = 0xFFC62828;
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -27,12 +21,10 @@ final class GlyphView extends View {
     private final Paint cutFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint eyeFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint antennaFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mouthFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float antennaRing;
     private final RectF rect = new RectF();
-    private final ValueAnimator animator = ValueAnimator.ofFloat(0f, (float) (2 * Math.PI));
     private Glyph glyph = Glyph.SPARK;
-    private boolean animated;
-    private float phase;
 
     GlyphView(Context context) {
         super(context);
@@ -46,13 +38,6 @@ final class GlyphView extends View {
         cut.setStrokeCap(Paint.Cap.ROUND);
         cutFill.setColor(BUTTON_RED);
         cutFill.setStyle(Paint.Style.FILL);
-        animator.setDuration(WAVE_CYCLE_MS);
-        animator.setInterpolator(new LinearInterpolator());
-        animator.setRepeatCount(ValueAnimator.INFINITE);
-        animator.addUpdateListener(animation -> {
-            phase = (float) animation.getAnimatedValue();
-            invalidate();
-        });
     }
 
     // The colour behind the icon, used for the gap a crossed-out icon cuts around its slash.
@@ -88,44 +73,21 @@ final class GlyphView extends View {
         invalidate();
     }
 
+    // 0 draws the robot's mouth in the backdrop colour (silent); a colour lights it while the voice speaks.
+    void setMouthColour(int colour) {
+        if (colour == mouthFill.getColor()) {
+            return;
+        }
+        mouthFill.setColor(colour);
+        invalidate();
+    }
+
     void setGlyph(Glyph wanted) {
         if (wanted == glyph) {
             return;
         }
         glyph = wanted;
-        updateAnimator();
         invalidate();
-    }
-
-    void setAnimated(boolean wanted) {
-        if (wanted == animated) {
-            return;
-        }
-        animated = wanted;
-        updateAnimator();
-        invalidate();
-    }
-
-    private void updateAnimator() {
-        boolean shouldRun = glyph == Glyph.WAVES && animated;
-        if (shouldRun && !animator.isRunning()) {
-            animator.start();
-        } else if (!shouldRun) {
-            animator.cancel();
-            phase = 0f;
-        }
-    }
-
-    @Override
-    protected void onAttachedToWindow() {
-        super.onAttachedToWindow();
-        updateAnimator();
-    }
-
-    @Override
-    protected void onDetachedFromWindow() {
-        animator.cancel();
-        super.onDetachedFromWindow();
     }
 
     @Override
@@ -136,8 +98,6 @@ final class GlyphView extends View {
         canvas.scale(unit, unit);
         if (glyph == Glyph.SPARK) {
             drawSpark(canvas);
-        } else if (glyph == Glyph.WAVES) {
-            drawWaves(canvas);
         } else if (glyph == Glyph.ROBOT) {
             drawRobot(canvas);
         } else if (glyph == Glyph.LENS_TELE) {
@@ -198,20 +158,6 @@ final class GlyphView extends View {
         }
     }
 
-    private void drawWaves(Canvas canvas) {
-        float barWidth = 2.6f;
-        float spacing = 4.5f;
-        float totalWidth = (WAVE_HEIGHTS.length - 1) * spacing + barWidth;
-        float left = (GRID - totalWidth) / 2f;
-        for (int index = 0; index < WAVE_HEIGHTS.length; index++) {
-            float scale = animator.isRunning() ? WAVE_MIN_SCALE + (1f - WAVE_MIN_SCALE) * (0.5f + 0.5f * (float) Math.sin(phase + index * WAVE_PHASE_STEP)) : 1f;
-            float height = GRID * WAVE_HEIGHTS[index] * scale;
-            float x = left + index * spacing;
-            rect.set(x, 12f - height / 2f, x + barWidth, 12f + height / 2f);
-            canvas.drawRoundRect(rect, barWidth / 2f, barWidth / 2f, fill);
-        }
-    }
-
     private void drawRobot(Canvas canvas) {
         stroke.setStrokeWidth(1.6f);
         canvas.drawLine(12f, 3.2f, 12f, 6.5f, stroke);
@@ -231,7 +177,7 @@ final class GlyphView extends View {
         canvas.drawCircle(9f, 11.8f, 1.9f, eye);
         canvas.drawCircle(15f, 11.8f, 1.9f, eye);
         rect.set(8.5f, 15.4f, 15.5f, 17.2f);
-        canvas.drawRoundRect(rect, 0.9f, 0.9f, cutFill);
+        canvas.drawRoundRect(rect, 0.9f, 0.9f, mouthFill.getColor() == 0 ? cutFill : mouthFill);
     }
 
     private void drawMicrophone(Canvas canvas) {
