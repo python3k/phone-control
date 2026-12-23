@@ -3,6 +3,8 @@ set -euo pipefail
 
 SDK=/c/Programs/android-sdk
 BUILD_TOOLS=$SDK/build-tools/34.0.0
+# d8 from build-tools 34 (D8 8.2.2) crashes on the car-app 1.8.0 classes; 36.0.0 dexes them cleanly
+D8_TOOLS=$SDK/build-tools/36.0.0
 ANDROID_JAR=$SDK/platforms/android-34/android.jar
 JAVAC=/c/Program\ Files/Eclipse\ Adoptium/jdk-17.0.12.7-hotspot/bin/javac
 KEYTOOL=/c/Program\ Files/Eclipse\ Adoptium/jdk-17.0.12.7-hotspot/bin/keytool
@@ -55,7 +57,7 @@ CLASSPATH_LIST=$(cygpath -wp "$ANDROID_JAR:$(printf '%s:' "$OUT"/lib-jars/*.jar)
 
 find "$OUT/classes" -name '*.class' -exec cygpath -m {} + > "$OUT/d8-classes.txt"
 cygpath -m "$OUT"/lib-jars/*.jar >> "$OUT/d8-classes.txt"
-"$BUILD_TOOLS/d8.bat" --min-api 26 --lib "$ANDROID_JAR" --output "$OUT/dex" "@$OUT/d8-classes.txt"
+"$D8_TOOLS/d8.bat" --min-api 26 --lib "$ANDROID_JAR" --output "$OUT/dex" "@$OUT/d8-classes.txt"
 
 cp "$OUT/base.apk" "$OUT/unsigned.apk"
 (cd "$OUT/dex" && "$BUILD_TOOLS/aapt.exe" add "$OUT/unsigned.apk" classes*.dex)
