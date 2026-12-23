@@ -28,15 +28,12 @@ final class ControlPanel {
     private static final int OPTION_ICON_DP = 24;
     private static final int GAP_DP = 8;
     private static final int DOT_DP = 8;
-    private static final int DOT_BOTTOM_MARGIN_DP = 3;
     private static final int DOT_TOP_MARGIN_DP = 3;
-    private static final int TRANSCRIBING_ORANGE = 0xFFFF9800;
     private static final int FIST_DP = 22;
     private static final int HANDS_GLOW = 0xFFFFC400;
     private static final int EYES_LOOKING = 0xFF2979FF;
     private static final int HANDS_ACTIVE = 0xFFFF1744;
     enum Hands { IDLE, ACTING }
-    private static final int TRANSCRIBED_GREY = 0xFF9E9E9E;
     private static final int MARGIN_DP = 12;
     private static final int NEAR_DP = BUBBLE_DP / 2 + GAP_DP + OPTION_DP / 2;
     private static final int LEFT_SPAN_DP = NEAR_DP + OPTION_DP / 2 - BUBBLE_DP / 2;
@@ -91,7 +88,7 @@ final class ControlPanel {
     private final FrameLayout settings;
     private final FrameLayout mute;
     private final View listeningDot;
-    private final View transcriptionDot;
+    private final EarsView ears;
     private final FistView leftHand;
     private final FistView rightHand;
     private Hands hands = Hands.IDLE;
@@ -112,7 +109,6 @@ final class ControlPanel {
     private boolean cameraIntervalOn;
     private boolean captionsOn;
     private boolean diagnoseFixArmed;
-    private boolean transcribing;
     private boolean eyeLongPressFired;
     private boolean dragging;
     private int anchorX;
@@ -172,10 +168,9 @@ final class ControlPanel {
         FrameLayout.LayoutParams dotLayout = new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         dotLayout.topMargin = dp(DOT_TOP_MARGIN_DP);
         bubble.addView(listeningDot, dotLayout);
-        transcriptionDot = new View(context);
-        FrameLayout.LayoutParams transcriptionLayout = new FrameLayout.LayoutParams(dp(DOT_DP), dp(DOT_DP), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        transcriptionLayout.bottomMargin = dp(DOT_BOTTOM_MARGIN_DP);
-        bubble.addView(transcriptionDot, transcriptionLayout);
+        ears = new EarsView(context, dp(ICON_DP));
+        ears.setLook(HANDS_ACTIVE, HANDS_GLOW);
+        bubble.addView(ears, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         leftHand = fist(context, Gravity.BOTTOM | Gravity.START, false);
         rightHand = fist(context, Gravity.BOTTOM | Gravity.END, true);
         applyHands();
@@ -281,17 +276,7 @@ final class ControlPanel {
     }
 
     void setTranscriptionState(boolean busy) {
-        if (busy == transcribing && transcriptionDot.getBackground() != null) {
-            return;
-        }
-        transcribing = busy;
-        applyTranscriptionDot();
-    }
-
-    private void applyTranscriptionDot() {
-        GradientDrawable dot = circle(transcribing ? TRANSCRIBING_ORANGE : TRANSCRIBED_GREY);
-        dot.setStroke(dp(1), 0xFFFFFFFF);
-        transcriptionDot.setBackground(dot);
+        ears.setLit(busy);
     }
 
     // The robot's hands appear only while an AI operates the screen (and a short hold after): glowing red fists.
