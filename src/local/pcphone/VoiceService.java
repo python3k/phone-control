@@ -1694,6 +1694,7 @@ public class VoiceService extends Service {
     private void startSpeaking(String text) {
         AppLog.info("speech is about to start chars=" + text.length());
         speaking = true;
+        publishPanelState();
         speechText = text;
         selfWords.setSpoken(wordsOf(text));
         requestListening();
@@ -1710,6 +1711,7 @@ public class VoiceService extends Service {
         phoneSpeakerVoice.stop();
         textToSpeech.stop();
         speaking = false;
+        publishPanelState();
         broadcast(event("stopped").put("by", by));
         requestListening();
     }

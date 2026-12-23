@@ -30,8 +30,12 @@ final class ControlPanel {
     private static final int FIST_DP = 22;
     private static final int HANDS_GLOW = 0xFFFFC400;
     private static final int EYES_LOOKING = 0xFF2979FF;
-    // The robot's mouth lights amber while the voice speaks (speaking-mouth mockup, M1_SOLID + AMBER).
+    // The robot's mouth fades between red and amber while the voice speaks (speaking-mouth mockup M1_SOLID + AMBER,
+    // mouth-animation mockup A1_FADE: about one cycle a second, never fully back to red).
     private static final int MOUTH_SPEAKING = 0xFFFFC400;
+    private static final int MOUTH_REST = 0xFFC62828;
+    private static final float MOUTH_LOWEST = 0.15f;
+    private static final long MOUTH_HALF_CYCLE_MS = 500;
     private static final int HANDS_ACTIVE = 0xFFFF1744;
     enum Hands { IDLE, ACTING }
     private static final int MARGIN_DP = 12;
@@ -94,6 +98,7 @@ final class ControlPanel {
     private Hands hands = Hands.IDLE;
     private final ValueAnimator ackPulse = ValueAnimator.ofFloat(0f, 1f);
     private final ArgbEvaluator colours = new ArgbEvaluator();
+    private final ValueAnimator mouthFade = ValueAnimator.ofFloat(1f, MOUTH_LOWEST);
     private WindowManager.LayoutParams params;
     private boolean shown;
     private boolean expanded;
@@ -171,6 +176,11 @@ final class ControlPanel {
         leftHand = fist(context, Gravity.BOTTOM | Gravity.START, false);
         rightHand = fist(context, Gravity.BOTTOM | Gravity.END, true);
         applyHands();
+        mouthFade.setDuration(MOUTH_HALF_CYCLE_MS);
+        mouthFade.setRepeatMode(ValueAnimator.REVERSE);
+        mouthFade.setRepeatCount(ValueAnimator.INFINITE);
+        mouthFade.addUpdateListener(animation ->
+            bubbleIcon.setMouthColour((Integer) colours.evaluate((float) animation.getAnimatedValue(), MOUTH_REST, MOUTH_SPEAKING)));
         ackPulse.setDuration(ACK_PULSE_MS);
         ackPulse.addUpdateListener(animation -> {
             float progress = (float) animation.getAnimatedValue();
@@ -244,6 +254,7 @@ final class ControlPanel {
             return;
         }
         ackPulse.cancel();
+        mouthFade.cancel();
         if (openAnimation != null) {
             openAnimation.cancel();
         }
@@ -323,7 +334,7 @@ final class ControlPanel {
     private void applyLook() {
         GradientDrawable bubbleShape = circle(RED);
         bubble.setBackground(bubbleShape);
-        bubbleIcon.setMouthColour(speaking ? MOUTH_SPEAKING : 0);
+        applyMouth();
         muteIcon.setGlyph(muted ? GlyphView.Glyph.MICROPHONE_OFF : GlyphView.Glyph.MICROPHONE);
         eyeIcon.setGlyph(cameraOn ? GlyphView.Glyph.EYE : GlyphView.Glyph.EYE_OFF);
         intervalIcon.setGlyph(cameraIntervalOn ? GlyphView.Glyph.INTERVAL : GlyphView.Glyph.INTERVAL_OFF);
@@ -336,6 +347,15 @@ final class ControlPanel {
         }
         diagnose.setBackground(diagnoseShape);
         applyDot();
+    }
+
+    private void applyMouth() {
+        if (!speaking) {
+            mouthFade.cancel();
+            bubbleIcon.setMouthColour(0);
+        } else if (!mouthFade.isStarted()) {
+            mouthFade.start();
+        }
     }
 
     private void applyDot() {
