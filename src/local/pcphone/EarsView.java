@@ -8,9 +8,9 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.view.View;
 
-// The robot's ears on the bubble, as in the robot-ears mockup (v3, E2_WAVES): two sound-wave arcs outside each of the
-// robot's own side ears. White while idle; while Whisper transcribes, the side ears and the waves turn the fists' red
-// and glow like the fists. Covers the whole bubble and maps the robot glyph's 24-unit grid the same way GlyphView
+// The robot's ears on the bubble, as in the robot-ears mockup (v3, E2_WAVES): only while Whisper transcribes, like
+// the fists only while acting, the robot's own side ears turn the fists' red and two sound-wave arcs appear outside
+// each, glowing like the fists. Otherwise nothing is drawn and the robot shows its plain white ears. Covers the whole bubble and maps the robot glyph's 24-unit grid the same way GlyphView
 // does, so the side ears land exactly on the glyph's own.
 final class EarsView extends View {
 
@@ -67,19 +67,18 @@ final class EarsView extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
+        if (!lit) {
+            return;
+        }
         float unit = iconSizePx / GRID;
         canvas.save();
         canvas.translate((getWidth() - iconSizePx) / 2f, (getHeight() - iconSizePx) / 2f);
         canvas.scale(unit, unit);
         for (int side = 0; side < 2; side++) {
             boolean left = side == 0;
-            if (lit) {
-                drawGlow(canvas, left);
-                drawEar(canvas, left, WHITE, OUTLINE, WAVE_WIDTH + 2 * OUTLINE);
-                drawEar(canvas, left, litColour, 0f, WAVE_WIDTH);
-            } else {
-                drawWaves(canvas, left, WHITE, WAVE_WIDTH);
-            }
+            drawGlow(canvas, left);
+            drawEar(canvas, left, WHITE, OUTLINE, WAVE_WIDTH + 2 * OUTLINE);
+            drawEar(canvas, left, litColour, 0f, WAVE_WIDTH);
         }
         canvas.restore();
     }
