@@ -20,10 +20,15 @@ final class SessionDirectory {
         final String text;
         final boolean typed;
         final long phraseId;
+        final boolean markdown;
         boolean delivered;
         boolean spoken;
 
         Message(long atMs, String from, String text, boolean typed, long phraseId, boolean delivered, boolean spoken) {
+            this(atMs, from, text, typed, phraseId, delivered, spoken, false);
+        }
+
+        Message(long atMs, String from, String text, boolean typed, long phraseId, boolean delivered, boolean spoken, boolean markdown) {
             this.atMs = atMs;
             this.from = from;
             this.text = text;
@@ -31,10 +36,11 @@ final class SessionDirectory {
             this.phraseId = phraseId;
             this.delivered = delivered;
             this.spoken = spoken;
+            this.markdown = markdown;
         }
 
         Message copy() {
-            return new Message(atMs, from, text, typed, phraseId, delivered, spoken);
+            return new Message(atMs, from, text, typed, phraseId, delivered, spoken, markdown);
         }
     }
 
@@ -169,6 +175,10 @@ final class SessionDirectory {
 
     // Only sessions that listen exist; a message for any other id has no conversation to go to.
     void addMessage(String id, String from, String text, boolean typed, long phraseId, boolean spoken, long now) {
+        addMessage(id, from, text, typed, phraseId, spoken, false, now);
+    }
+
+    void addMessage(String id, String from, String text, boolean typed, long phraseId, boolean spoken, boolean markdown, long now) {
         Session session = id == null ? null : sessions.get(id);
         if (session == null) {
             return;
@@ -177,7 +187,7 @@ final class SessionDirectory {
         if (FROM_CLAUDE.equals(from)) {
             session.busySinceMs = 0;
         }
-        session.messages.add(new Message(now, from, text, typed, phraseId, delivered, spoken));
+        session.messages.add(new Message(now, from, text, typed, phraseId, delivered, spoken, markdown));
         while (session.messages.size() > MAX_MESSAGES) {
             session.messages.remove(0);
         }
@@ -248,7 +258,7 @@ final class SessionDirectory {
                 text.append("M\t").append(message.atMs).append('\t').append(escape(message.from)).append('\t')
                     .append(message.typed ? 1 : 0).append('\t').append(message.delivered ? 1 : 0).append('\t')
                     .append(message.spoken ? 1 : 0).append('\t').append(message.phraseId).append('\t')
-                    .append(escape(message.text)).append('\n');
+                    .append(escape(message.text)).append('\t').append(message.markdown ? 1 : 0).append('\n');
             }
         }
         return text.toString();
@@ -265,9 +275,10 @@ final class SessionDirectory {
                 } else if (fields[0].equals("S") && fields.length == 4) {
                     current = new Session(unescape(fields[1]), unescape(fields[2]), Long.parseLong(fields[3]));
                     directory.sessions.put(current.id, current);
-                } else if (fields[0].equals("M") && fields.length == 8 && current != null) {
+                } else if (fields[0].equals("M") && (fields.length == 8 || fields.length == 9) && current != null) {
                     current.messages.add(new Message(Long.parseLong(fields[1]), unescape(fields[2]), unescape(fields[7]),
-                        fields[3].equals("1"), Long.parseLong(fields[6]), fields[4].equals("1"), fields[5].equals("1")));
+                        fields[3].equals("1"), Long.parseLong(fields[6]), fields[4].equals("1"), fields[5].equals("1"),
+                        fields.length == 9 && fields[8].equals("1")));
                 }
             } catch (NumberFormatException e) {
                 continue;

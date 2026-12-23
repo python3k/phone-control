@@ -120,6 +120,17 @@ public final class SessionDirectoryCheck {
         expect("not busy once offline", false, work.busy("busy1", 5000 + LEASE + 1));
         work.markBusy("nobody", 5000);
         expect("an unknown session is never busy", false, work.busy("nobody", 5000));
+        SessionDirectory rich = new SessionDirectory(LEASE);
+        rich.connectionOpened("r1", "rich", true, 0);
+        rich.addMessage("r1", SessionDirectory.FROM_CLAUDE, "# Head\n| a |\n|---|\n| b |", false, -1, false, true, 0);
+        rich.addMessage("r1", SessionDirectory.FROM_CLAUDE, "plain", false, -1, false, 0);
+        SessionDirectory reloaded = SessionDirectory.decode(rich.encode(), LEASE);
+        java.util.List<SessionDirectory.Session> richCopies = reloaded.newestFirst(0);
+        expect("rich flag survives a restart", true, richCopies.get(0).messages.get(0).markdown);
+        expect("rich text with newlines survives", true, richCopies.get(0).messages.get(0).text.equals("# Head\n| a |\n|---|\n| b |"));
+        expect("plain message stays plain", true, !richCopies.get(0).messages.get(1).markdown);
+        SessionDirectory old = SessionDirectory.decode("S\tr1\trich\t0\nM\t0\tclaude\t0\t1\t0\t-1\told text\n", LEASE);
+        expect("an old saved message loads as plain", true, !old.newestFirst(0).get(0).messages.get(0).markdown);
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
     }

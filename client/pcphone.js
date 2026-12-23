@@ -16,13 +16,13 @@ const SCREEN_COMMANDS = ['tap', 'swipe', 'back', 'home', 'recents', 'notificatio
 const usage = [
   'pcphone listen [--once] [--timeout SECONDS]   print each phrase as a line of text',
   'pcphone events [--timeout SECONDS]            print every event as JSON',
-  'pcphone say TEXT...                           speak TEXT on the phone, wait until done',
+  'pcphone say TEXT... [--spoken EXPLANATION] [--plain]   show TEXT in the chat (markdown: headings, bold, lists, tables, code, links; TEXT - reads it from stdin) and speak it while a voice call is on; with --spoken the voice says only EXPLANATION (a short spoken explanation, never markup read out); --plain sends plain text',
   'pcphone stop-speaking                         stop the spoken answer',
   'pcphone sessions                             list the Claude sessions (green = connected, * = selected; voice goes only to the selected one)',
   'pcphone select ID|NAME                        select the session that receives your voice and may speak',
   'pcphone camera lens [wide|ultrawide|tele]     show or switch the back camera lens while the camera is on (only when the user asks)',
   'pcphone clear-chats                           delete the stored conversations of sessions that are not connected',
-  'pcphone config [wait SECONDS | audio auto|phone | barge-in on|off | call-guard on|off | echo on|off | model base|tiny (base by default) | languages auto|en,nl,...]   show the settings, choose the Whisper model, set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone); the microphone always listens only while an AI is attached; echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
+  'pcphone config [wait SECONDS | audio auto|phone | barge-in on|off | rich-text on|off | call-guard on|off | echo on|off | model base|tiny (base by default) | languages auto|en,nl,...]   show the settings, choose the Whisper model, set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone); the microphone always listens only while an AI is attached; echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
   'pcphone audio                                 show which audio devices are connected and whether the car route is in use',
   'pcphone pause | resume | status | quit',
   'pcphone received                              the AI tells the app it got the request: the green dot pulses for 5 seconds',
@@ -219,7 +219,14 @@ if (command === 'listen' || command === 'events') {
   attach();
   exitAfter(optionValue('--timeout'));
 } else if (command === 'say') {
-  const text = rest.join(' ');
+  const plain = rest.includes('--plain');
+  const spokenIndex = rest.indexOf('--spoken');
+  const spoken = spokenIndex === -1 ? '' : (rest[spokenIndex + 1] || '');
+  const words = rest.filter((word, index) => word !== '--plain' && index !== spokenIndex && index !== spokenIndex + 1);
+  let text = words.join(' ');
+  if (text === '-') {
+    text = require('fs').readFileSync(0, 'utf8').replace(/\n+$/, '');
+  }
   const socket = connect((event) => {
     if (event.event === 'spoke' || event.event === 'stopped' || event.event === 'spoke_failed') {
       console.log(event.event);
@@ -230,7 +237,11 @@ if (command === 'listen' || command === 'events') {
       process.exit(0);
     }
   }, () => process.exit(0));
-  socket.write('say ' + text + '\n');
+  if (plain) {
+    socket.write('say ' + text.replace(/[\r\n]+/g, ' ') + '\n');
+  } else {
+    socket.write('say-rich ' + Buffer.from(JSON.stringify({ text, spoken }), 'utf8').toString('base64') + '\n');
+  }
 } else if (command === 'sessions') {
   const socket = connect((event) => {
     if (event.event === 'sessions') {

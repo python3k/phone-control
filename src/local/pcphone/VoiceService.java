@@ -87,6 +87,7 @@ public class VoiceService extends Service {
     private static final String CAMERA_INTERVAL_KEY = "camera_interval_s";
     static final String AUDIO_ROUTE_AUTO_KEY = "audio_route_auto";
     static final String BARGE_IN_KEY = "barge_in";
+    static final String RICH_TEXT_KEY = "rich_text";
     static final String CALL_GUARD_KEY = "call_guard";
     static final String MODEL_KEY = "whisper_model";
     static final String LANGUAGES_KEY = "whisper_languages";
@@ -111,6 +112,7 @@ public class VoiceService extends Service {
     static volatile int ackSerial;
     static volatile boolean claudeConnectedNow;
     static volatile boolean bargeInNow;
+    static volatile boolean richTextNow = true;
     static volatile boolean running;
     static volatile boolean echoCancellerWanted = ECHO_CANCELLER_DEFAULT;
     static volatile boolean captionsNow;
@@ -230,6 +232,7 @@ public class VoiceService extends Service {
             cameraReceiverRegistered = true;
             audioRouteAuto = settings.getBoolean(AUDIO_ROUTE_AUTO_KEY, true);
             bargeInNow = settings.getBoolean(BARGE_IN_KEY, false);
+            richTextNow = settings.getBoolean(RICH_TEXT_KEY, true);
             whisperListening.useModel(settings.getString(MODEL_KEY, WhisperListening.DEFAULT_MODEL));
             String savedLanguages = LanguageAllowList.normalize(settings.getString(LANGUAGES_KEY, LanguageAllowList.AUTO));
             whisperListening.useLanguages(savedLanguages == null ? LanguageAllowList.AUTO : savedLanguages);
@@ -683,9 +686,12 @@ public class VoiceService extends Service {
                 }
                 String sid = sessionId.get();
                 mainHandler.post(() -> sessionSeen(sid));
-                if (command.trim().startsWith("say ")) {
+                if (command.trim().startsWith("say-rich ")) {
+                    RichSay rich = RichSay.decode(command.trim().substring("say-rich ".length()));
+                    mainHandler.post(() -> sayFrom(out, sid, rich.text, true, rich.spoken));
+                } else if (command.trim().startsWith("say ")) {
                     String text = command.trim().substring(4);
-                    mainHandler.post(() -> sayFrom(out, sid, text));
+                    mainHandler.post(() -> sayFrom(out, sid, text, false, ""));
                 } else if (command.trim().equals("received")) {
                     mainHandler.post(() -> {
                         sessions.markBusy(sid, System.currentTimeMillis());
@@ -875,26 +881,26 @@ public class VoiceService extends Service {
         broadcastTo(event("phrase").put("text", text).put("id", id).put("typed", true), target);
     }
 
-    private void sayFrom(PrintWriter out, String sessionId, String text) {
+    private void sayFrom(PrintWriter out, String sessionId, String text, boolean markdown, String spoken) {
         long now = System.currentTimeMillis();
         refreshSessions();
         if (!sessions.maySpeak(sessionId)) {
-            sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, false, now);
+            sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, false, markdown, now);
             publishSessions();
             sendTo(out, event("not_spoken").put("reason", "not_selected").json);
             return;
         }
         if (!voiceCallOn()) {
-            sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, false, now);
+            sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, false, markdown, now);
             publishSessions();
             markClaudeSeen();
             sendTo(out, event("not_spoken").put("reason", "no_voice_call").json);
             return;
         }
-        sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, true, now);
+        sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, true, markdown, now);
         publishSessions();
         markClaudeSeen();
-        speak(text);
+        speak(!spoken.isEmpty() ? spoken : markdown ? SpokenText.of(text) : text);
     }
 
     private String selectedSessionName() {
@@ -978,6 +984,18 @@ public class VoiceService extends Service {
             stopListeningNow();
             broadcast(event("state"));
         }
+    }
+
+    // Off is the fallback when rich messages show wrongly: every message is then shown as its plain source text.
+    private void setRichText(String value) {
+        if (!value.equals("on") && !value.equals("off")) {
+            broadcast(event("error").put("where", "config").put("message", "rich-text must be on or off"));
+            return;
+        }
+        richTextNow = value.equals("on");
+        getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putBoolean(RICH_TEXT_KEY, richTextNow).apply();
+        publishSessions();
+        broadcast(event("state"));
     }
 
     private void setBargeIn(String value) {
@@ -1137,6 +1155,8 @@ public class VoiceService extends Service {
             setEchoExperiment(trimmed.substring("config echo ".length()).trim());
         } else if (trimmed.startsWith("config call-guard ")) {
             setCallGuard(trimmed.substring("config call-guard ".length()).trim());
+        } else if (trimmed.startsWith("config rich-text ")) {
+            setRichText(trimmed.substring("config rich-text ".length()).trim());
         } else if (trimmed.startsWith("config barge-in ")) {
             setBargeIn(trimmed.substring("config barge-in ".length()).trim());
         } else if (trimmed.startsWith("config echo-canceller ")) {
@@ -1804,6 +1824,7 @@ public class VoiceService extends Service {
         builder.put("claude_connected", claudeConnected());
         builder.put("selected_session", selectedSessionName());
         builder.put("barge_in", bargeInNow);
+        builder.put("rich_text", richTextNow);
         builder.put("call_guard", callGuard);
         builder.put("call_active", callActive());
         builder.put("build_version", BuildVersion.of(this));

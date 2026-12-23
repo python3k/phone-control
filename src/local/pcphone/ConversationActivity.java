@@ -562,8 +562,13 @@ public class ConversationActivity extends Activity {
         holder.setOrientation(LinearLayout.VERTICAL);
         holder.setGravity(fromUser ? Gravity.END : Gravity.START);
         holder.setPadding(0, dp(4), 0, dp(4));
-        String prefix = fromUser && !message.typed ? "\uD83C\uDF99 " : "";
-        TextView body = text(prefix + message.text, 16, TEXT);
+        View body = richBody(message);
+        if (body == null) {
+            String prefix = fromUser && !message.typed ? "\uD83C\uDF99 " : "";
+            TextView plain = text(prefix + message.text, 16, TEXT);
+            plain.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.8f));
+            body = plain;
+        }
         body.setPadding(dp(14), dp(10), dp(14), dp(10));
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(fromUser ? USER_BUBBLE : CLAUDE_BUBBLE);
@@ -573,8 +578,11 @@ public class ConversationActivity extends Activity {
             showMessageMenu(view, message.text);
             return true;
         });
-        body.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.8f));
-        holder.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams bodySize = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (body instanceof LinearLayout) {
+            bodySize.width = (int) (getResources().getDisplayMetrics().widthPixels * 0.85f);
+        }
+        holder.addView(body, bodySize);
         String note = DateUtils.formatDateTime(this, message.atMs, DateUtils.FORMAT_SHOW_TIME);
         if (fromUser && !message.delivered) {
             note += "  not delivered yet";
@@ -585,6 +593,20 @@ public class ConversationActivity extends Activity {
         TextView meta = text(note, 11, HINT);
         holder.addView(meta);
         return holder;
+    }
+
+    // A rich message that cannot be drawn falls back to its plain source text, as does every message while rich text is
+    // switched off (pcphone config rich-text off).
+    private View richBody(SessionDirectory.Message message) {
+        if (!message.markdown || !VoiceService.richTextNow) {
+            return null;
+        }
+        try {
+            return new RichMessage(this).render(message.text);
+        } catch (RuntimeException e) {
+            AppLog.info("rich message shown as plain text: " + e);
+            return null;
+        }
     }
 
     private void showTyping(boolean busy) {
