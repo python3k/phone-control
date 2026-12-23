@@ -222,7 +222,7 @@ if (command === 'listen' || command === 'events') {
   const plain = rest.includes('--plain');
   const spokenIndex = rest.indexOf('--spoken');
   const spoken = spokenIndex === -1 ? '' : (rest[spokenIndex + 1] || '');
-  const words = rest.filter((word, index) => word !== '--plain' && index !== spokenIndex && index !== spokenIndex + 1);
+  const words = rest.filter((word, index) => word !== '--plain' && (spokenIndex === -1 || (index !== spokenIndex && index !== spokenIndex + 1)));
   let text = words.join(' ');
   if (text === '-') {
     text = require('fs').readFileSync(0, 'utf8').replace(/\n+$/, '');
