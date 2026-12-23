@@ -10,7 +10,8 @@ public final class RemoteControlCheck {
         talkWindow();
         visionCycle();
         voiceChoice();
-        status();
+        activity();
+        layouts();
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
             System.exit(1);
@@ -68,16 +69,48 @@ public final class RemoteControlCheck {
         expect("named text", VoiceChoice.TEXT, VoiceChoice.named("text"));
     }
 
-    private static void status() {
-        expect("paused wins", RemoteStatus.PAUSED, RemoteStatus.of(true, MicMode.OPEN, true, true, true, true, true));
-        expect("mic off", RemoteStatus.MIC_OFF, RemoteStatus.of(false, MicMode.OFF, true, true, false, false, false));
-        expect("no session", RemoteStatus.NO_SESSION, RemoteStatus.of(false, MicMode.OPEN, false, false, false, false, false));
-        expect("speaking", RemoteStatus.SPEAKING, RemoteStatus.of(false, MicMode.OPEN, true, true, false, true, true));
-        expect("the user speaking is listening, also while waiting", RemoteStatus.LISTENING, RemoteStatus.of(false, MicMode.OPEN, true, false, true, true, true));
-        expect("a sent phrase is thinking", RemoteStatus.THINKING, RemoteStatus.of(false, MicMode.OPEN, true, false, false, true, true));
-        expect("open mic idle is listening", RemoteStatus.LISTENING, RemoteStatus.of(false, MicMode.OPEN, true, false, false, false, true));
-        expect("talk mode with a closed window asks for a tap", RemoteStatus.READY, RemoteStatus.of(false, MicMode.TALK, true, false, false, false, false));
-        expect("talk mode with an open window is listening", RemoteStatus.LISTENING, RemoteStatus.of(false, MicMode.TALK, true, false, false, false, true));
+    private static void activity() {
+        expect("nothing going on with the mic open and idle", RemoteActivity.IDLE, RemoteActivity.of(facts(MicMode.TALK)));
+        RemoteActivity.Facts listening = facts(MicMode.OPEN);
+        listening.listening = true;
+        expect("an open mic is listening", RemoteActivity.LISTENING, RemoteActivity.of(listening));
+        expect("mic off when nothing else happens", RemoteActivity.MIC_OFF, RemoteActivity.of(facts(MicMode.OFF)));
+        RemoteActivity.Facts paused = facts(MicMode.OPEN);
+        paused.paused = true;
+        expect("paused shows as mic off", RemoteActivity.MIC_OFF, RemoteActivity.of(paused));
+        RemoteActivity.Facts thinking = facts(MicMode.OFF);
+        thinking.waitingForAnswer = true;
+        expect("thinking shows also with the mic off", RemoteActivity.THINKING, RemoteActivity.of(thinking));
+        thinking.diagnosing = true;
+        expect("a wrench request is diagnosing, not thinking", RemoteActivity.DIAGNOSING, RemoteActivity.of(thinking));
+        thinking.userSpeaking = true;
+        expect("the user speaking wins over diagnosing", RemoteActivity.LISTENING, RemoteActivity.of(thinking));
+        thinking.transcribing = true;
+        expect("transcribing wins over listening", RemoteActivity.TRANSCRIBING, RemoteActivity.of(thinking));
+        thinking.takingPicture = true;
+        expect("a picture being taken is seeing", RemoteActivity.SEEING, RemoteActivity.of(thinking));
+        thinking.acting = true;
+        expect("acting on the phone wins over seeing", RemoteActivity.ACTING, RemoteActivity.of(thinking));
+        thinking.speaking = true;
+        expect("speaking wins over everything", RemoteActivity.SPEAKING, RemoteActivity.of(thinking));
+    }
+
+    private static RemoteActivity.Facts facts(MicMode mode) {
+        RemoteActivity.Facts facts = new RemoteActivity.Facts();
+        facts.micMode = mode;
+        return facts;
+    }
+
+    private static void layouts() {
+        expect("unfolded shows the settings", true, RemoteLayout.UNFOLDED.showsSettings());
+        expect("folded shows only the three buttons", false, RemoteLayout.FOLDED.showsSettings());
+        expect("enlarged folds the side panel", false, RemoteLayout.ENLARGED.showsSettings());
+        expect("folded buttons are icons only", false, RemoteLayout.FOLDED.labelsButtons());
+        expect("unfolded can fold", true, RemoteLayout.UNFOLDED.canFold());
+        expect("folded can unfold", true, RemoteLayout.FOLDED.canUnfold());
+        expect("enlarged has no fold toggle", false, RemoteLayout.ENLARGED.canFold() || RemoteLayout.ENLARGED.canUnfold());
+        expect("folded can enlarge", true, RemoteLayout.FOLDED.canEnlarge());
+        expect("enlarged can only shrink", false, RemoteLayout.ENLARGED.canEnlarge());
     }
 
     private static void expect(String name, Object expected, Object actual) {

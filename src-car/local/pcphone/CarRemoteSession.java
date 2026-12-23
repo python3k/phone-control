@@ -10,6 +10,6 @@ final class CarRemoteSession extends Session {
     @Override
     public Screen onCreateScreen(Intent intent) {
         AppLog.info("car screen opened");
-        return new CarRemoteScreen(getCarContext(), 0);
+        return new CarRemoteScreen(getCarContext(), RemoteLayout.UNFOLDED, new CarGlyphs(getCarContext()));
     }
 }

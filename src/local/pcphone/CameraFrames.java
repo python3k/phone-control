@@ -15,6 +15,10 @@ final class CameraFrames {
 
     static final String ACTION_FRAME_TAKEN = "local.pcphone.CAMERA_FRAME_TAKEN";
     static volatile CameraFrames current;
+    static volatile boolean takingPictureNow;
+    static volatile CapturedPhoto lastPicture;
+    static volatile int lastPictureId;
+    static volatile boolean lastPictureIsSnapshot;
     static final int MIN_INTERVAL_S = 3;
     static final int MAX_INTERVAL_S = 60;
     // provisional: the default interval and the automatic switch-off are guesses until the user settles them
@@ -148,6 +152,7 @@ final class CameraFrames {
             context.stopService(new Intent(context, CameraService.class));
             return;
         }
+        seeing(true);
         service.takeNewPhoto(this::afterIntervalFrame, this::afterIntervalFailure);
     }
 
@@ -159,6 +164,7 @@ final class CameraFrames {
     }
 
     private void afterIntervalFailure(String reason) {
+        seeing(false);
         lastFailure = reason;
         failuresInARow++;
         if (failuresInARow >= MAX_FAILURES_IN_A_ROW) {
@@ -181,10 +187,12 @@ final class CameraFrames {
             reportError.accept("snapshot needs camera mode on: tap the eye first");
             return;
         }
+        seeing(true);
         service.takeNewPhoto(this::keepSnapshot, reason -> retrySnapshot(attempt, reason));
     }
 
     private void retrySnapshot(int attempt, String reason) {
+        seeing(false);
         if (attempt < SNAPSHOT_RETRIES) {
             handler.postDelayed(() -> attemptSnapshot(attempt + 1), SNAPSHOT_RETRY_MS);
         } else {
@@ -207,7 +215,19 @@ final class CameraFrames {
         });
     }
 
+    private void seeing(boolean now) {
+        if (takingPictureNow == now) {
+            return;
+        }
+        takingPictureNow = now;
+        context.sendBroadcast(new Intent(VoiceService.ACTION_MODE_CHANGED).setPackage(context.getPackageName()));
+    }
+
     private void announceFrame(CapturedPhoto photo, String kind, int id, boolean saved) {
+        lastPicture = photo;
+        lastPictureId = id;
+        lastPictureIsSnapshot = KIND_SNAPSHOT.equals(kind);
+        takingPictureNow = false;
         PhotoLevel.Dimensions size = photo.sizeAt(PhotoLevel.MEDIUM);
         JSONObject json = new JSONObject();
         try {

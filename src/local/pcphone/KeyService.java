@@ -50,6 +50,7 @@ public class KeyService extends AccessibilityService {
 
     static volatile KeyService current;
     static volatile String foregroundPackage = "";
+    static volatile boolean actingNow;
 
     private ControlPanel panel;
     private final HandsLight hands = new HandsLight();
@@ -226,8 +227,13 @@ public class KeyService extends AccessibilityService {
     private void applyHands() {
         handsHandler.removeCallbacks(handsCheck);
         long now = System.currentTimeMillis();
+        boolean acting = hands.lit(now);
+        if (acting != actingNow) {
+            actingNow = acting;
+            sendBroadcast(new Intent(VoiceService.ACTION_MODE_CHANGED).setPackage(getPackageName()));
+        }
         if (panel != null) {
-            panel.setHandsState(hands.lit(now) ? ControlPanel.Hands.ACTING : ControlPanel.Hands.IDLE);
+            panel.setHandsState(acting ? ControlPanel.Hands.ACTING : ControlPanel.Hands.IDLE);
             panel.setEyesLit(eyes.lit(now));
         }
         long wait = soonest(hands.recheckInMs(now), eyes.recheckInMs(now));

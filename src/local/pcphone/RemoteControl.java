@@ -9,33 +9,35 @@ final class RemoteControl {
         return VoiceService.current != null;
     }
 
-    static String status() {
-        return RemoteStatus.of(VoiceService.pausedNow, VoiceService.micModeNow, VoiceService.claudeConnectedNow, VoiceService.speakingNow,
-            VoiceService.userSpeakingNow, VoiceService.waitingForAnswerNow, VoiceService.listeningNow);
+    static RemoteActivity activity() {
+        RemoteActivity.Facts facts = new RemoteActivity.Facts();
+        facts.paused = VoiceService.pausedNow;
+        facts.micMode = VoiceService.micModeNow;
+        facts.speaking = VoiceService.speakingNow;
+        facts.acting = KeyService.actingNow;
+        facts.takingPicture = CameraFrames.takingPictureNow;
+        facts.transcribing = VoiceService.transcribingNow;
+        facts.userSpeaking = VoiceService.userSpeakingNow;
+        facts.diagnosing = VoiceService.diagnosingNow;
+        facts.waitingForAnswer = VoiceService.waitingForAnswerNow;
+        facts.listening = VoiceService.listeningNow;
+        return RemoteActivity.of(facts);
     }
 
     static String lastPhrase() {
         return VoiceService.lastPhraseNow;
     }
 
+    static boolean diagnoseFixArmed() {
+        return VoiceService.diagnoseFixArmedNow;
+    }
+
     static MicMode micMode() {
         return VoiceService.micModeNow;
     }
 
-    static boolean talkWindowOpen() {
-        return VoiceService.talkWindowOpenNow;
-    }
-
     static VoiceChoice voiceChoice() {
         return VoiceService.voiceChoiceNow;
-    }
-
-    static boolean paused() {
-        return VoiceService.pausedNow;
-    }
-
-    static boolean cameraOn() {
-        return CameraService.modeOn();
     }
 
     static boolean visionOn() {
@@ -46,6 +48,22 @@ final class RemoteControl {
     static int visionSeconds() {
         CameraFrames frames = CameraFrames.current;
         return frames == null ? CameraFrames.DEFAULT_INTERVAL_S : frames.intervalSeconds();
+    }
+
+    static int lastPictureId() {
+        return CameraFrames.lastPictureId;
+    }
+
+    static CapturedPhoto lastPicture() {
+        return CameraFrames.lastPicture;
+    }
+
+    static boolean lastPictureIsSnapshot() {
+        return CameraFrames.lastPictureIsSnapshot;
+    }
+
+    static boolean diagnose() {
+        return VoiceService.fromCar("diagnose-tap");
     }
 
     static boolean cycleMicMode() {
@@ -69,24 +87,11 @@ final class RemoteControl {
         return VoiceService.fromCar(seconds == VisionCycle.OFF ? "vision off" : "vision " + seconds);
     }
 
-    static boolean toggleCamera() {
-        KeyService accessibility = KeyService.current;
-        if (accessibility == null) {
-            return false;
-        }
-        accessibility.toggleCameraEyeFromCar();
-        return true;
-    }
-
     static boolean stopSpeaking() {
         return VoiceService.fromCar("stop");
     }
 
     static boolean repeatLastAnswer() {
         return VoiceService.fromCar("repeat");
-    }
-
-    static boolean toggleStandby() {
-        return VoiceService.fromCar(paused() ? "resume" : "pause");
     }
 }

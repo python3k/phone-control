@@ -88,6 +88,8 @@ public class VoiceService extends Service {
     static final String AUDIO_ROUTE_AUTO_KEY = "audio_route_auto";
     private static final String TALK_MODE_KEY = "mic_talk_mode";
     private static final long TALK_WINDOW_RECHECK_MS = 500;
+    private static final long CAMERA_START_WAIT_MS = 5000;
+    private static final long CAMERA_START_POLL_MS = 250;
     static final String BARGE_IN_KEY = "barge_in";
     static final String RICH_TEXT_KEY = "rich_text";
     static final String CALL_GUARD_KEY = "call_guard";
@@ -131,6 +133,7 @@ public class VoiceService extends Service {
     static volatile boolean listeningNow;
     static volatile boolean userSpeakingNow;
     static volatile boolean waitingForAnswerNow;
+    static volatile boolean diagnosingNow;
     static volatile boolean talkWindowOpenNow;
     static volatile VoiceChoice voiceChoiceNow = VoiceChoice.CAR;
     static volatile String lastPhraseNow = "";
@@ -160,6 +163,7 @@ public class VoiceService extends Service {
     private final Runnable talkWindowCheckTask = this::checkTalkWindow;
     private boolean talkMode;
     private boolean waitingForAnswer;
+    private boolean diagnosing;
     private String lastPhrase = "";
     private String lastAnswer = "";
 
@@ -382,6 +386,7 @@ public class VoiceService extends Service {
             sendPendingPhrase();
             closeTalkWindow("paused");
             waitingForAnswer = false;
+            diagnosing = false;
             stopListeningNow();
         } else {
             requestListening();
@@ -519,7 +524,9 @@ public class VoiceService extends Service {
 
     private void handleCarCommand(String line) {
         AppLog.info("car button, command=" + line);
-        if (line.equals("ask-snapshot")) {
+        if (line.equals("diagnose-tap")) {
+            requestDiagnose();
+        } else if (line.equals("ask-snapshot")) {
             askAboutSnapshot();
         } else if (line.startsWith("vision ")) {
             setVision(line.substring("vision ".length()).trim());
@@ -531,12 +538,10 @@ public class VoiceService extends Service {
     }
 
     private void askAboutSnapshot() {
-        if (!CameraService.modeOn()) {
-            reportCameraError("turn the camera view on first");
-            return;
-        }
-        cameraFrames.takeSnapshot();
-        talk();
+        withCameraOn(() -> {
+            cameraFrames.takeSnapshot();
+            talk();
+        });
     }
 
     private void setVision(String value) {
@@ -545,7 +550,32 @@ public class VoiceService extends Service {
             return;
         }
         if (setCameraInterval(value)) {
-            cameraFrames.setIntervalOn(true);
+            withCameraOn(() -> cameraFrames.setIntervalOn(true));
+        }
+    }
+
+    private void withCameraOn(Runnable work) {
+        if (CameraService.modeOn()) {
+            work.run();
+            return;
+        }
+        KeyService accessibility = KeyService.current;
+        if (accessibility == null) {
+            reportCameraError("the camera needs the PC Phone accessibility service");
+            return;
+        }
+        AppLog.info("car button turns the camera on");
+        accessibility.toggleCameraEyeFromCar();
+        waitForCamera(work, SystemClock.elapsedRealtime() + CAMERA_START_WAIT_MS);
+    }
+
+    private void waitForCamera(Runnable work, long giveUpAtMs) {
+        if (CameraService.modeOn()) {
+            work.run();
+        } else if (SystemClock.elapsedRealtime() >= giveUpAtMs) {
+            reportCameraError("the camera did not start");
+        } else {
+            mainHandler.postDelayed(() -> waitForCamera(work, giveUpAtMs), CAMERA_START_POLL_MS);
         }
     }
 
@@ -1081,6 +1111,7 @@ public class VoiceService extends Service {
             return;
         }
         waitingForAnswer = false;
+        diagnosing = false;
         lastAnswer = !spoken.isEmpty() ? spoken : markdown ? SpokenText.of(text) : text;
         if (!voiceCallOn()) {
             sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, false, markdown, now);
@@ -1245,6 +1276,7 @@ public class VoiceService extends Service {
             sendPendingPhrase();
             closeTalkWindow("microphone off");
             waitingForAnswer = false;
+            diagnosing = false;
             stopListeningNow();
         } else if (paused) {
             setPaused(false);
@@ -1764,6 +1796,8 @@ public class VoiceService extends Service {
         refreshSessions();
         String target = sessions.selected();
         long id = rememberUnreadPhrase(request, target);
+        // provisional: diagnosing lasts until Claude's next reply, until the user settles how long the badge shows
+        diagnosing = true;
         broadcastTo(event("phrase").put("text", request).put("id", id).put("from", "wrench"), target);
         mainHandler.removeCallbacks(publishPanelStateTask);
         if (diagnoseTaps.fixArmed(SystemClock.elapsedRealtime())) {
@@ -2011,6 +2045,7 @@ public class VoiceService extends Service {
         listeningNow = listening;
         userSpeakingNow = userSpeaking;
         waitingForAnswerNow = waitingForAnswer;
+        diagnosingNow = diagnosing;
         talkWindowOpenNow = talkWindow.isOpen();
         voiceChoiceNow = VoiceChoice.of(audioRouteAuto, soundOn);
         lastPhraseNow = lastPhrase;
@@ -2020,7 +2055,7 @@ public class VoiceService extends Service {
 
     private boolean remoteStateUnchanged() {
         return micMode() == micModeNow && paused == pausedNow && listening == listeningNow
-            && userSpeaking == userSpeakingNow && waitingForAnswer == waitingForAnswerNow
+            && userSpeaking == userSpeakingNow && waitingForAnswer == waitingForAnswerNow && diagnosing == diagnosingNow
             && talkWindow.isOpen() == talkWindowOpenNow && VoiceChoice.of(audioRouteAuto, soundOn) == voiceChoiceNow
             && lastPhrase.equals(lastPhraseNow);
     }
