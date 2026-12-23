@@ -41,6 +41,9 @@ public class ConversationActivity extends Activity {
     private static final int GREY = Color.parseColor("#6B6B80");
     private static final int BUTTON_RED = 0xFFC62828;
     private static final int USER_BUBBLE = Color.parseColor("#2E4A7A");
+    // Chosen in the chat-width mockup (W3_CLAUDE_FULL): Claude's bubbles may use the whole chat width, the user's 80%.
+    private static final float CLAUDE_MAX_SHARE = 1f;
+    private static final float USER_MAX_SHARE = 0.8f;
     private static final int CLAUDE_BUBBLE = Color.parseColor("#2A2A3A");
     private static final int EDGE_DP = 16;
     private static final int MENU_MAX_DP = 320;
@@ -565,9 +568,7 @@ public class ConversationActivity extends Activity {
         View body = richBody(message);
         if (body == null) {
             String prefix = fromUser && !message.typed ? "\uD83C\uDF99 " : "";
-            TextView plain = text(prefix + message.text, 16, TEXT);
-            plain.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.8f));
-            body = plain;
+            body = text(prefix + message.text, 16, TEXT);
         }
         body.setPadding(dp(14), dp(10), dp(14), dp(10));
         GradientDrawable shape = new GradientDrawable();
@@ -578,11 +579,8 @@ public class ConversationActivity extends Activity {
             showMessageMenu(view, message.text);
             return true;
         });
-        LinearLayout.LayoutParams bodySize = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        if (body instanceof LinearLayout) {
-            bodySize.width = (int) (getResources().getDisplayMetrics().widthPixels * 0.85f);
-        }
-        holder.addView(body, bodySize);
+        holder.addView(new BubbleFrame(this, body, fromUser ? USER_MAX_SHARE : CLAUDE_MAX_SHARE),
+            new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         String note = DateUtils.formatDateTime(this, message.atMs, DateUtils.FORMAT_SHOW_TIME);
         if (fromUser && !message.delivered) {
             note += "  not delivered yet";
