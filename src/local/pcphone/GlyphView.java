@@ -38,6 +38,10 @@ final class GlyphView extends View {
         cut.setStrokeCap(Paint.Cap.ROUND);
         cutFill.setColor(BUTTON_RED);
         cutFill.setStyle(Paint.Style.FILL);
+        // A new Paint starts opaque black; 0 means "not lit", so the robot starts as the original icon.
+        eyeFill.setColor(0);
+        mouthFill.setColor(0);
+        antennaFill.setColor(0);
     }
 
     // The colour behind the icon, used for the gap a crossed-out icon cuts around its slash.
