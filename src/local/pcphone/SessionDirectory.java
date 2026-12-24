@@ -173,7 +173,7 @@ final class SessionDirectory {
     String greenIdNamed(String name, long now) {
         Session newest = null;
         for (Session session : sessions.values()) {
-            if (session.name.equals(name) && green(session.id, now) && (newest == null || session.lastSeenMs > newest.lastSeenMs)) {
+            if (session.name.equalsIgnoreCase(name) && green(session.id, now) && (newest == null || session.lastSeenMs > newest.lastSeenMs)) {
                 newest = session;
             }
         }

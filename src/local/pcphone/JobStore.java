@@ -153,6 +153,10 @@ final class JobStore {
         return found;
     }
 
+    void dropAllPlanned() {
+        write().delete("occurrence", "status = ?", new String[] {SCHEDULED});
+    }
+
     private static void dropPlanned(SQLiteDatabase db, long jobId) {
         db.delete("occurrence", "job_id = ? AND status = ?", new String[] {String.valueOf(jobId), SCHEDULED});
     }
@@ -160,7 +164,7 @@ final class JobStore {
     private static ScheduledJob job(Cursor cursor) {
         JobRule rule = new JobRule(ScheduleKind.fromCode(cursor.getString(7)), LocalDate.parse(cursor.getString(8)),
             LocalTime.parse(cursor.getString(9)), cursor.getInt(10), cursor.getInt(11), cursor.getString(12),
-            ZoneId.of(cursor.getString(13)));
+            ZoneId.systemDefault());
         return new ScheduledJob(cursor.getLong(0), cursor.getString(1), cursor.getString(2), cursor.getString(3),
             cursor.getInt(4) != 0, cursor.getLong(5), cursor.getLong(6), rule);
     }
