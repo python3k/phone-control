@@ -63,6 +63,8 @@ public final class AppLogCheck {
     private static void checkCommands() {
         expect("spoken text stays out", "say (12 chars)", LoggableCommand.describe("say hello secret"));
         expect("typed text stays out", "type (6 chars)", LoggableCommand.describe("type secret"));
+        expect("an edited text stays out", "edit (11 chars)", LoggableCommand.describe("edit 12 c2VjcmV0"));
+        expect("a thread turn stays out", "chat-thread (8 chars)", LoggableCommand.describe("chat-thread 4 secret"));
         expect("setting", "config audio auto", LoggableCommand.describe(" config audio auto "));
         expect("single word", "pause", LoggableCommand.describe("pause"));
         expect("unknown text stays out", "unknown command (12 chars)", LoggableCommand.describe("secret words"));

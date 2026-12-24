@@ -16,7 +16,8 @@ const SCREEN_COMMANDS = ['tap', 'swipe', 'back', 'home', 'recents', 'notificatio
 const usage = [
   'pcphone listen [--once] [--timeout SECONDS]   print each phrase as a line of text',
   'pcphone events [--timeout SECONDS]            print every event as JSON',
-  'pcphone say TEXT... [--spoken EXPLANATION] [--plain]   show TEXT in the chat (markdown: headings, bold, lists, tables, code, links; TEXT - reads it from stdin) and speak it while a voice call is on; with --spoken the voice says only EXPLANATION (a short spoken explanation, never markup read out); --plain sends plain text',
+  'pcphone say TEXT... [--spoken EXPLANATION] [--plain] [--thread ID]   show TEXT in the chat (markdown: headings, bold, lists, tables, code, links; TEXT - reads it from stdin) and speak it while a voice call is on; with --spoken the voice says only EXPLANATION (a short spoken explanation, never markup read out); --plain sends plain text; --thread ID answers in the thread of message ID (a turn typed there arrives as [typed] [thread:ID] text); prints spoke, stopped or why not spoken, then on a second line "id N", the new message\'s id',
+  'pcphone edit ID TEXT... [--plain]              replace the text of message ID (an id that pcphone say printed in this same session; only your own messages) in place, without speaking; the chat marks it "edited" and keeps the earlier versions; TEXT - reads it from stdin',
   'pcphone stop-speaking                         stop the spoken answer',
   'pcphone sessions                             list the Claude sessions (green = connected, * = selected; voice goes only to the selected one)',
   'pcphone select ID|NAME                        select the session that receives your voice and may speak',
@@ -203,7 +204,7 @@ if (command === 'listen' || command === 'events') {
       if (command === 'events') {
         console.log(JSON.stringify(event));
       } else if (event.event === 'phrase') {
-        const typed = event.typed ? '[typed] ' : '';
+        const typed = (event.typed ? '[typed] ' : '') + (event.thread ? '[thread:' + event.thread + '] ' : '');
         console.log(event.queued ? `[queued, ${event.parts} phrase(s), oldest ${event.age_s}s ago] ${event.text}` : typed + event.text);
         socket.write('ack ' + event.id + '\n', () => {
           if (once) {
@@ -220,29 +221,45 @@ if (command === 'listen' || command === 'events') {
   attach();
   exitAfter(optionValue('--timeout'));
 } else if (command === 'say') {
-  const plain = rest.includes('--plain');
-  const spokenIndex = rest.indexOf('--spoken');
-  const spoken = spokenIndex === -1 ? '' : (rest[spokenIndex + 1] || '');
-  const words = rest.filter((word, index) => word !== '--plain' && (spokenIndex === -1 || (index !== spokenIndex && index !== spokenIndex + 1)));
-  let text = words.join(' ');
-  if (text === '-') {
-    text = require('fs').readFileSync(0, 'utf8').replace(/\n+$/, '');
+  const thread = optionValue('--thread');
+  if (thread !== null && !/^\d+$/.test(thread)) {
+    console.error('--thread needs the id of the thread\'s first message');
+    process.exit(1);
   }
+  const plain = rest.includes('--plain') && thread === null;
+  const spoken = optionValue('--spoken') || '';
+  const text = messageText(rest, ['--spoken', '--thread'], ['--plain']);
+  let sayId = null;
+  const finishSay = (line) => {
+    console.log(line);
+    if (sayId !== null) {
+      console.log('id ' + sayId);
+    }
+    process.exit(0);
+  };
   const socket = connect((event) => {
+    if (event.event === 'said') {
+      sayId = event.id;
+      return;
+    }
+    if (event.event === 'error' && event.where === 'say') {
+      console.error(event.message);
+      process.exit(1);
+    }
     if (event.event === 'spoke' || event.event === 'stopped' || event.event === 'spoke_failed') {
-      console.log(event.event);
-      process.exit(0);
+      finishSay(event.event);
     }
     if (event.event === 'not_spoken') {
-      console.log(event.reason === 'sound_off' ? 'shown in the chat only (sound off)' : 'not spoken (not the selected session)');
-      process.exit(0);
+      finishSay(event.reason === 'sound_off' ? 'shown in the chat only (sound off)' : 'not spoken (not the selected session)');
     }
   }, () => process.exit(0));
   if (plain) {
     socket.write('say ' + text.replace(/[\r\n]+/g, ' ') + '\n');
   } else {
-    socket.write('say-rich ' + Buffer.from(JSON.stringify({ text, spoken }), 'utf8').toString('base64') + '\n');
+    socket.write('say-rich ' + Buffer.from(JSON.stringify({ text, spoken, thread: Number(thread || 0), plain: rest.includes('--plain') }), 'utf8').toString('base64') + '\n');
   }
+} else if (command === 'edit') {
+  editCommand();
 } else if (command === 'sessions') {
   const socket = connect((event) => {
     if (event.event === 'sessions') {
@@ -593,6 +610,39 @@ function photoCommand() {
     console.error('no answer from the app');
     process.exit(3);
   }, 30000);
+}
+
+// The words of a message without the options; a single - reads the message from stdin.
+function messageText(args, valueOptions, flags) {
+  const words = args.filter((word, index) => !flags.includes(word) && !valueOptions.includes(word) && !valueOptions.includes(args[index - 1]));
+  const text = words.join(' ');
+  return text === '-' ? require('fs').readFileSync(0, 'utf8').replace(/\n+$/, '') : text;
+}
+
+function editCommand() {
+  const id = rest[0];
+  if (!/^\d+$/.test(id || '')) {
+    console.error('give the id that pcphone say printed: pcphone edit ID TEXT... [--plain]');
+    process.exit(1);
+  }
+  const text = messageText(rest.slice(1), [], ['--plain']);
+  if (!text.trim()) {
+    console.error('give the new text, or - to read it from stdin');
+    process.exit(1);
+  }
+  const socket = connect((event) => {
+    if (event.event === 'edited') {
+      console.log(event.changed ? 'edited' : 'unchanged');
+      process.exit(0);
+    }
+    if (event.event === 'error' && event.where === 'edit') {
+      console.error(event.message);
+      process.exit(1);
+    }
+  }, () => process.exit(0));
+  const payload = { text, plain: rest.includes('--plain') };
+  socket.write('edit ' + id + ' ' + Buffer.from(JSON.stringify(payload), 'utf8').toString('base64') + '\n');
+  exitWithoutAnswerAfter(15000);
 }
 
 function oneShot(line) {

@@ -692,12 +692,16 @@ public class VoiceService extends Service {
                 }
                 String sid = sessionId.get();
                 mainHandler.post(() -> sessionSeen(sid));
-                if (command.trim().startsWith("say-rich ")) {
+                if (command.trim().startsWith("edit ")) {
+                    String[] parts = command.trim().split(" ", 3);
+                    RichSay rich = RichSay.decode(parts.length > 2 ? parts[2] : "");
+                    mainHandler.post(() -> editFrom(out, sid, parts[1], rich));
+                } else if (command.trim().startsWith("say-rich ")) {
                     RichSay rich = RichSay.decode(command.trim().substring("say-rich ".length()));
-                    mainHandler.post(() -> sayFrom(out, sid, rich.text, true, rich.spoken));
+                    mainHandler.post(() -> sayFrom(out, sid, rich.text, !rich.plain, rich.spoken, rich.thread));
                 } else if (command.trim().startsWith("say ")) {
                     String text = command.trim().substring(4);
-                    mainHandler.post(() -> sayFrom(out, sid, text, false, ""));
+                    mainHandler.post(() -> sayFrom(out, sid, text, false, "", SessionDirectory.MAIN_CHAT));
                 } else if (command.trim().equals("received")) {
                     mainHandler.post(() -> {
                         sessions.markBusy(sid, System.currentTimeMillis());
@@ -883,40 +887,96 @@ public class VoiceService extends Service {
         broadcast(event("camera_lens").put("lens", wanted.plainName()));
     }
 
-    private void sendTypedTurn(String text) {
+    // A turn typed in a thread reaches Claude as [typed] [thread:ID] text, ID being the thread's first message.
+    private void sendTypedTurn(String text, long threadOf) {
         refreshSessions();
         String target = sessions.selected();
         if (text.isEmpty() || target == null || !sessions.green(target, System.currentTimeMillis())) {
             broadcast(event("error").put("where", "chat-send").put("message", "no active conversation"));
             return;
         }
-        long id = rememberUnreadPhrase("[typed] " + text, target);
-        sessions.addMessage(target, SessionDirectory.FROM_USER, text, true, id, false, System.currentTimeMillis());
+        String problem = threadOf == SessionDirectory.MAIN_CHAT ? null : sessions.threadProblem(target, threadOf);
+        if (problem != null) {
+            broadcast(event("error").put("where", "chat-thread").put("message", problem));
+            return;
+        }
+        String thread = threadOf == SessionDirectory.MAIN_CHAT ? "" : "[thread:" + threadOf + "] ";
+        long id = rememberUnreadPhrase("[typed] " + thread + text, target);
+        sessions.addMessage(target, SessionDirectory.FROM_USER, text, true, id, false, false, threadOf, System.currentTimeMillis());
         publishSessions();
-        AppLog.info("typed turn handed to session id=" + target + " (" + text.length() + " chars)");
-        broadcastTo(event("phrase").put("text", text).put("id", id).put("typed", true), target);
+        AppLog.info("typed turn handed to session id=" + target + (thread.isEmpty() ? "" : " in thread " + threadOf)
+            + " (" + text.length() + " chars)");
+        JSONObjectBuilder phrase = event("phrase").put("text", text).put("id", id).put("typed", true);
+        if (threadOf != SessionDirectory.MAIN_CHAT) {
+            phrase.put("thread", threadOf);
+        }
+        broadcastTo(phrase, target);
     }
 
-    private void sayFrom(PrintWriter out, String sessionId, String text, boolean markdown, String spoken) {
+    // The new message's id goes back first (said), so Claude can edit it or answer in its thread later.
+    private void sayFrom(PrintWriter out, String sessionId, String text, boolean markdown, String spoken, long threadOf) {
         long now = System.currentTimeMillis();
         refreshSessions();
-        if (!sessions.maySpeak(sessionId)) {
-            sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, false, markdown, now);
-            publishSessions();
+        String problem = threadOf == SessionDirectory.MAIN_CHAT ? null : sessions.threadProblem(sessionId, threadOf);
+        if (problem != null) {
+            sendTo(out, event("error").put("where", "say").put("message", problem).json);
+            return;
+        }
+        boolean selected = sessions.maySpeak(sessionId);
+        boolean spokenNow = selected && voiceCallOn();
+        long id = sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, spokenNow, markdown, threadOf, now);
+        publishSessions();
+        if (id > 0) {
+            sendTo(out, event("said").put("id", id).json);
+        }
+        if (!selected) {
             sendTo(out, event("not_spoken").put("reason", "not_selected").json);
             return;
         }
-        if (!voiceCallOn()) {
-            sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, false, markdown, now);
-            publishSessions();
-            markClaudeSeen();
+        markClaudeSeen();
+        if (!spokenNow) {
             sendTo(out, event("not_spoken").put("reason", "sound_off").json);
             return;
         }
-        sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, true, markdown, now);
-        publishSessions();
-        markClaudeSeen();
         speak(!spoken.isEmpty() ? spoken : markdown ? SpokenText.of(text) : text);
+    }
+
+    // Replaces the text of one of Claude's own messages in place; nothing is spoken.
+    private void editFrom(PrintWriter out, String sessionId, String idText, RichSay rich) {
+        long id;
+        try {
+            id = Long.parseLong(idText.trim());
+        } catch (NumberFormatException e) {
+            sendTo(out, event("error").put("where", "edit").put("message", "give the message id that pcphone say printed").json);
+            return;
+        }
+        if (rich.text.trim().isEmpty()) {
+            sendTo(out, event("error").put("where", "edit").put("message", "the new text is empty").json);
+            return;
+        }
+        SessionDirectory.EditResult result = sessions.edit(sessionId, id, rich.text, !rich.plain, System.currentTimeMillis());
+        AppLog.info("message edit id=" + id + ": " + result);
+        if (result == SessionDirectory.EditResult.EDITED) {
+            publishSessions();
+        }
+        if (result == SessionDirectory.EditResult.EDITED || result == SessionDirectory.EditResult.UNCHANGED) {
+            sendTo(out, event("edited").put("id", id).put("changed", result == SessionDirectory.EditResult.EDITED).json);
+            return;
+        }
+        sendTo(out, event("error").put("where", "edit").put("message", editRefusal(result, id)).json);
+    }
+
+    private static String editRefusal(SessionDirectory.EditResult result, long id) {
+        switch (result) {
+            case NO_CONVERSATION:
+                return "no conversation: run this inside the Claude session that wrote the message";
+            case OTHER_CONVERSATION:
+                return "message " + id + " belongs to another conversation; only the session that wrote it may edit it";
+            case NOT_CLAUDES:
+                return "message " + id + " is the user's; only Claude's own messages can be edited";
+            default:
+                return "no message " + id + " in this conversation";
+        }
     }
 
     private String selectedSessionName() {
@@ -1203,7 +1263,14 @@ public class VoiceService extends Service {
         } else if (trimmed.equals("microphone on") || trimmed.equals("microphone off")) {
             setMicrophone(trimmed.endsWith("on"), "switched in the conversation page");
         } else if (trimmed.startsWith("chat-send ")) {
-            sendTypedTurn(trimmed.substring("chat-send ".length()).trim());
+            sendTypedTurn(trimmed.substring("chat-send ".length()).trim(), SessionDirectory.MAIN_CHAT);
+        } else if (trimmed.startsWith("chat-thread ")) {
+            String[] parts = trimmed.split(" ", 3);
+            try {
+                sendTypedTurn(parts.length > 2 ? parts[2].trim() : "", Long.parseLong(parts[1]));
+            } catch (NumberFormatException e) {
+                broadcast(event("error").put("where", "chat-thread").put("message", "no thread id"));
+            }
         } else if (trimmed.equals("clear-chats")) {
             sessions.clearHistory(System.currentTimeMillis());
             publishSessions();
