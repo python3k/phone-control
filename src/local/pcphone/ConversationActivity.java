@@ -1,6 +1,7 @@
 package local.pcphone;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.BroadcastReceiver;
@@ -8,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -32,8 +34,12 @@ import android.widget.Toast;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 public class ConversationActivity extends Activity {
 
@@ -50,6 +56,7 @@ public class ConversationActivity extends Activity {
     private static final float USER_MAX_SHARE = 0.8f;
     private static final int CLAUDE_BUBBLE = Color.parseColor("#2A2A3A");
     private static final int QUOTE_IN_BUBBLE = 0x66000000;
+    private static final int THREAD_LINE = Color.parseColor("#3A3A55");
     private static final int EDGE_DP = 16;
     private static final int MENU_MAX_DP = 320;
     private static final long SLIDE_MS = 180;
@@ -83,6 +90,9 @@ public class ConversationActivity extends Activity {
     private TextView replySnippet;
     private TextView replyTitle;
     private ReplyQuote reply;
+    private final Set<Long> openThreads = new HashSet<>();
+    private final Map<Long, EditText> threadInputs = new HashMap<>();
+    private boolean keepScrollOnce;
     private int menuWidth;
     private boolean menuOpen;
     private boolean dragging;
@@ -592,6 +602,8 @@ public class ConversationActivity extends Activity {
             history = null;
             bubbleActions.forget();
             showReply(null);
+            openThreads.clear();
+            threadInputs.clear();
         }
         bubbleActions.chatRedrawn();
         shownSession = session;
@@ -604,20 +616,62 @@ public class ConversationActivity extends Activity {
         showPresence(session);
         showCameraPane(CameraService.pageShown());
         setDotColor(titleDot, session != null && session.green ? GREEN : GREY);
+        EditText typingInThread = focusedThreadInput();
+        boolean keepPlace = keepScrollOnce || typingInThread != null;
+        keepScrollOnce = false;
+        int scrolledTo = messagesScroll.getScrollY();
         messages.removeAllViews();
         if (session == null) {
             showTyping(false);
             messages.addView(text("Open the menu from the left edge and pick a conversation.", 14, HINT));
             return;
         }
+        Map<Long, List<SessionDirectory.Message>> threads = threadsOf(session.messages);
         for (SessionDirectory.Message message : session.messages) {
-            messages.addView(bubble(message), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            if (message.inThread() && threads.containsKey(message.threadOf)) {
+                continue;
+            }
+            messages.addView(bubble(message, threads.get(message.id)),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         showTyping(session.busy);
-        messagesScroll.post(() -> messagesScroll.fullScroll(View.FOCUS_DOWN));
+        if (typingInThread != null && typingInThread.getParent() != null) {
+            typingInThread.requestFocus();
+        }
+        if (keepPlace) {
+            messagesScroll.post(() -> messagesScroll.scrollTo(0, scrolledTo));
+        } else {
+            messagesScroll.post(() -> messagesScroll.fullScroll(View.FOCUS_DOWN));
+        }
     }
 
-    private View bubble(SessionDirectory.Message message) {
+    // Thread replies by the id of their first message; a reply whose first message is gone stays in the main chat.
+    private static Map<Long, List<SessionDirectory.Message>> threadsOf(List<SessionDirectory.Message> all) {
+        Set<Long> mainIds = new HashSet<>();
+        for (SessionDirectory.Message message : all) {
+            if (!message.inThread()) {
+                mainIds.add(message.id);
+            }
+        }
+        Map<Long, List<SessionDirectory.Message>> threads = new HashMap<>();
+        for (SessionDirectory.Message message : all) {
+            if (message.inThread() && mainIds.contains(message.threadOf)) {
+                threads.computeIfAbsent(message.threadOf, parent -> new ArrayList<>()).add(message);
+            }
+        }
+        return threads;
+    }
+
+    private EditText focusedThreadInput() {
+        for (EditText field : threadInputs.values()) {
+            if (field.hasFocus()) {
+                return field;
+            }
+        }
+        return null;
+    }
+
+    private View bubble(SessionDirectory.Message message, List<SessionDirectory.Message> replies) {
         boolean fromUser = SessionDirectory.FROM_USER.equals(message.from);
         LinearLayout holder = new LinearLayout(this);
         holder.setOrientation(LinearLayout.VERTICAL);
@@ -638,8 +692,9 @@ public class ConversationActivity extends Activity {
         holder.addView(new BubbleFrame(this, body, fromUser ? USER_MAX_SHARE : CLAUDE_MAX_SHARE),
             new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         String plain = message.markdown ? Markdown.plainText(message.text) : shown;
+        Runnable thread = message.inThread() ? null : () -> openThread(message.id, true);
         Runnable tap = bubbleActions.bind(BubbleActions.key(message), holder, body, shape,
-            () -> copyMessage(shown), () -> replyTo(message, plain));
+            () -> copyMessage(shown), () -> replyTo(message, plain), thread);
         if (!(body instanceof TextView)) {
             body.setOnClickListener(view -> tap.run());
         }
@@ -651,9 +706,236 @@ public class ConversationActivity extends Activity {
         if (!fromUser && !message.spoken) {
             note += "  not spoken";
         }
-        TextView meta = text(note, 11, HINT);
-        holder.addView(meta);
+        holder.addView(metaRow(note, message));
+        int replyCount = replies == null ? 0 : replies.size();
+        if (!message.inThread() && (replyCount > 0 || openThreads.contains(message.id))) {
+            holder.addView(threadChip(message.id, replyCount));
+            if (openThreads.contains(message.id)) {
+                holder.addView(inlineThread(message.id, replies));
+            }
+        }
         return holder;
+    }
+
+    private View metaRow(String note, SessionDirectory.Message message) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(text(note, 11, HINT));
+        if (message.edited()) {
+            TextView mark = text("edited " + DateUtils.formatDateTime(this, message.editedAtMs, DateUtils.FORMAT_SHOW_TIME), 11, QuoteView.ACCENT);
+            mark.setPaintFlags(mark.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
+            mark.setPadding(dp(10), dp(4), dp(4), dp(4));
+            mark.setContentDescription("Edited, show the earlier versions");
+            mark.setOnClickListener(view -> showVersions(message));
+            row.addView(mark);
+        }
+        return row;
+    }
+
+    // Newest first: the current text, then each earlier one; a tap shows that version in full, read only.
+    private void showVersions(SessionDirectory.Message message) {
+        int count = message.earlier.size() + 1;
+        String[] labels = new String[count];
+        labels[0] = "v" + count + "  " + clock(message.editedAtMs) + " \u00B7 current\n" + snippet(message.text, message.markdown);
+        for (int i = 1; i < count; i++) {
+            SessionDirectory.Version version = message.earlier.get(count - 1 - i);
+            labels[i] = "v" + (count - i) + "  " + clock(version.atMs) + "\n" + snippet(version.text, version.markdown);
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("Earlier versions")
+            .setItems(labels, (dialog, which) -> {
+                if (which == 0) {
+                    Toast.makeText(this, "v" + count + " is the current version", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                showVersion(message, count - which, message.earlier.get(count - 1 - which));
+            })
+            .setNegativeButton("Close", null)
+            .show();
+    }
+
+    private void showVersion(SessionDirectory.Message message, int number, SessionDirectory.Version version) {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setPadding(dp(20), dp(8), dp(20), dp(8));
+        column.addView(text("Read only. This is how the message looked before the edit.", 12, HINT));
+        View body = null;
+        if (version.markdown && VoiceService.richTextNow) {
+            try {
+                body = new RichMessage(this).render(version.text);
+            } catch (RuntimeException e) {
+                AppLog.info("earlier version shown as plain text: " + e);
+            }
+        }
+        if (body == null) {
+            body = text(version.text, 15, TEXT);
+        }
+        body.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(CLAUDE_BUBBLE);
+        shape.setCornerRadius(dp(12));
+        body.setBackground(shape);
+        LinearLayout.LayoutParams below = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        below.topMargin = dp(8);
+        column.addView(body, below);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(column);
+        new AlertDialog.Builder(this)
+            .setTitle("Version " + number + " \u00B7 " + clock(version.atMs))
+            .setView(scroll)
+            .setPositiveButton("All versions", (dialog, button) -> showVersions(message))
+            .setNegativeButton("Close", null)
+            .show();
+    }
+
+    private String clock(long atMs) {
+        return DateUtils.formatDateTime(this, atMs, DateUtils.FORMAT_SHOW_TIME);
+    }
+
+    private static String snippet(String text, boolean markdown) {
+        return ReplyQuote.shorten(markdown ? Markdown.plainText(text) : text, ReplyQuote.STRIP_MAX * 2);
+    }
+
+    // Chosen in the threads mockup (T2_INLINE_THREAD): the thread opens in place under its first message, indented.
+    private View threadChip(long parentId, int replyCount) {
+        boolean open = openThreads.contains(parentId);
+        String label = "\uD83D\uDCAC " + (replyCount == 0 ? "Thread" : replyCount + (replyCount == 1 ? " reply" : " replies"))
+            + (open ? " \u25B4" : " \u25BE");
+        TextView chip = text(label, 13, QuoteView.ACCENT);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setMinHeight(dp(36));
+        chip.setPadding(dp(12), dp(6), dp(12), dp(6));
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(MENU_BACKGROUND);
+        pill.setStroke(dp(1), THREAD_LINE);
+        pill.setCornerRadius(dp(14));
+        chip.setBackground(pill);
+        chip.setContentDescription(open ? "Close the thread" : "Open the thread");
+        chip.setOnClickListener(view -> {
+            if (open) {
+                openThreads.remove(parentId);
+                keepScrollOnce = true;
+                showConversation(shownSession);
+            } else {
+                openThread(parentId, false);
+            }
+        });
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        place.topMargin = dp(5);
+        chip.setLayoutParams(place);
+        return chip;
+    }
+
+    private void openThread(long parentId, boolean typeNow) {
+        openThreads.add(parentId);
+        keepScrollOnce = true;
+        showConversation(shownSession);
+        EditText field = threadInputs.get(parentId);
+        if (typeNow && field != null && field.isEnabled()) {
+            messagesScroll.post(() -> {
+                field.requestFocus();
+                ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE)).showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
+            });
+        }
+    }
+
+    private View inlineThread(long parentId, List<SessionDirectory.Message> replies) {
+        LinearLayout indented = new LinearLayout(this);
+        indented.setOrientation(LinearLayout.HORIZONTAL);
+        View line = new View(this);
+        line.setBackgroundColor(THREAD_LINE);
+        indented.addView(line, new LinearLayout.LayoutParams(dp(2), ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setPadding(dp(10), 0, 0, 0);
+        if (replies != null) {
+            for (SessionDirectory.Message message : replies) {
+                column.addView(threadBubble(message), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+        }
+        column.addView(threadInputRow(parentId));
+        indented.addView(column, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        place.setMargins(dp(18), dp(4), 0, dp(6));
+        indented.setLayoutParams(place);
+        return indented;
+    }
+
+    private View threadBubble(SessionDirectory.Message message) {
+        boolean fromUser = SessionDirectory.FROM_USER.equals(message.from);
+        LinearLayout holder = new LinearLayout(this);
+        holder.setOrientation(LinearLayout.VERTICAL);
+        holder.setGravity(fromUser ? Gravity.END : Gravity.START);
+        holder.setPadding(0, dp(4), 0, dp(4));
+        View body = richBody(message);
+        if (body == null) {
+            body = text(message.text, 14, TEXT);
+        }
+        body.setPadding(dp(11), dp(8), dp(11), dp(8));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(fromUser ? USER_BUBBLE : CLAUDE_BUBBLE);
+        shape.setCornerRadius(dp(16));
+        body.setBackground(shape);
+        holder.addView(new BubbleFrame(this, body, fromUser ? USER_MAX_SHARE : CLAUDE_MAX_SHARE),
+            new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        String note = clock(message.atMs);
+        if (fromUser && !message.delivered) {
+            note += "  not delivered yet";
+        }
+        holder.addView(metaRow(note, message));
+        return holder;
+    }
+
+    // The field is kept across redraws of the chat, so what is being typed and the keyboard stay.
+    private View threadInputRow(long parentId) {
+        EditText field = threadInputs.get(parentId);
+        if (field == null) {
+            field = new EditText(this);
+            field.setTextColor(TEXT);
+            field.setHintTextColor(HINT);
+            field.setTextSize(14);
+            field.setMaxLines(4);
+            field.setHint("Reply in thread");
+            field.setInputType(EditorInfo.TYPE_CLASS_TEXT | EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES | EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE);
+            field.setPadding(dp(12), dp(8), dp(12), dp(8));
+            GradientDrawable round = new GradientDrawable();
+            round.setColor(MENU_BACKGROUND);
+            round.setCornerRadius(dp(20));
+            field.setBackground(round);
+            threadInputs.put(parentId, field);
+        } else if (field.getParent() != null) {
+            ((ViewGroup) field.getParent()).removeView(field);
+        }
+        field.setEnabled(canSend);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(4), 0, dp(2));
+        row.addView(field, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView sendInThread = text("\u27A4", 15, TEXT);
+        sendInThread.setGravity(Gravity.CENTER);
+        sendInThread.setContentDescription("Send in the thread");
+        sendInThread.setAlpha(canSend ? 1f : 0.35f);
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(BUTTON_RED);
+        sendInThread.setBackground(circle);
+        EditText typed = field;
+        sendInThread.setOnClickListener(view -> sendInThread(parentId, typed));
+        LinearLayout.LayoutParams button = new LinearLayout.LayoutParams(dp(38), dp(38));
+        button.setMarginStart(dp(8));
+        row.addView(sendInThread, button);
+        return row;
+    }
+
+    private void sendInThread(long parentId, EditText field) {
+        String text = field.getText().toString().trim();
+        if (text.isEmpty() || !canSend) {
+            return;
+        }
+        send("chat-thread " + parentId + " " + text);
+        field.setText("");
     }
 
     private View quotedBody(ReplyQuote quote, String text) {

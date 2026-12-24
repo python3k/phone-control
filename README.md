@@ -101,6 +101,16 @@ The assistant on the phone talks to the app through the `pcphone` command (`node
 lists every command). The app only offers the commands; the assistant also needs instructions on how and when to use them.
 Those instructions are part of each assistant's own local setup on the phone and are not distributed with this repository.
 
+Chat messages the assistant writes can be changed afterwards and answered in threads:
+
+```bash
+pcphone say "First draft"            # prints spoke (or why not spoken), then: id 42
+pcphone edit 42 "Corrected text"     # replaces message 42 in place, silently; the chat marks it edited
+pcphone say --thread 42 "Answer"     # answers in the thread under message 42
+```
+
+A message the user types in a thread arrives through `pcphone listen` as `[typed] [thread:42] text`.
+
 ## Checks
 
 Each file in `test/local/pcphone/` is a small Java program with a `main` method that checks one of the app's rules.

@@ -13,8 +13,8 @@ import android.view.ViewConfiguration;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-// A tap on a chat bubble outlines it and shows Copy and Reply under it, for one bubble at a time. A tap anywhere
-// else closes them. The open bubble is known by its message, so it stays open when the chat is drawn again.
+// A tap on a chat bubble outlines it and shows Copy, Reply and (in the main chat) Thread under it, for one bubble at a
+// time. A tap anywhere else closes them. The open bubble is known by its message, so it stays open when the chat is drawn again.
 final class BubbleActions {
 
     private static final class Bubble {
@@ -24,14 +24,16 @@ final class BubbleActions {
         final GradientDrawable shape;
         final Runnable copy;
         final Runnable reply;
+        final Runnable thread;
 
-        Bubble(String key, LinearLayout holder, View body, GradientDrawable shape, Runnable copy, Runnable reply) {
+        Bubble(String key, LinearLayout holder, View body, GradientDrawable shape, Runnable copy, Runnable reply, Runnable thread) {
             this.key = key;
             this.holder = holder;
             this.body = body;
             this.shape = shape;
             this.copy = copy;
             this.reply = reply;
+            this.thread = thread;
         }
     }
 
@@ -54,11 +56,12 @@ final class BubbleActions {
     }
 
     static String key(SessionDirectory.Message message) {
-        return message.atMs + "/" + message.from + "/" + message.phraseId;
+        return "m" + message.id;
     }
 
-    Runnable bind(String key, LinearLayout holder, View body, GradientDrawable shape, Runnable copy, Runnable reply) {
-        Bubble bubble = new Bubble(key, holder, body, shape, copy, reply);
+    // thread is null where no thread can start (a message that is itself in a thread).
+    Runnable bind(String key, LinearLayout holder, View body, GradientDrawable shape, Runnable copy, Runnable reply, Runnable thread) {
+        Bubble bubble = new Bubble(key, holder, body, shape, copy, reply, thread);
         if (key.equals(pickedKey)) {
             open(bubble);
         }
@@ -133,6 +136,15 @@ final class BubbleActions {
         LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, px(48));
         gap.setMarginStart(px(6));
         buttons.addView(reply, gap);
+        if (bubble.thread != null) {
+            View thread = button("\uD83D\uDCAC Thread", "Reply in a thread under this message", () -> {
+                forget();
+                bubble.thread.run();
+            });
+            LinearLayout.LayoutParams threadGap = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, px(48));
+            threadGap.setMarginStart(px(6));
+            buttons.addView(thread, threadGap);
+        }
         return buttons;
     }
 
