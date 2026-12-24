@@ -4,6 +4,7 @@ const net = require('net');
 const PORT = 47321;
 const HOST = '127.0.0.1';
 const RECONNECT_DELAY_MS = 2000;
+const SAY_LIMIT_MS = 120 * 1000;
 const CAMERA_DIR = '/tmp/pcphone-camera';
 const CAMERA_KEEP_DEFAULT = 30;
 const LOG_FOLLOW_EVERY_MS = 1000;
@@ -55,6 +56,52 @@ function readToken() {
     console.error('cannot read the access token file ' + file + ' (' + error.message + ')');
     process.exit(4);
   }
+}
+
+// The Claude Code process this command runs under, found by walking up the process parents: { pid, start } or null.
+// Only a command started by a living Claude conversation announces itself as that conversation. A helper started
+// from a conversation and then detached (a logger, a nohup script) inherits CLAUDE_CODE_SESSION_ID but has no Claude
+// among its parents, so it connects anonymously and never shows up in the app's menu or gets selected by name.
+function claudeAncestor() {
+  const fs = require('fs');
+  try {
+    let pid = String(process.ppid);
+    for (let depth = 0; depth < 40 && pid && pid !== '0' && pid !== '1'; depth++) {
+      const args = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0');
+      const isClaude = require('path').basename(args[0]) === 'claude'
+        || args.some((arg) => arg.includes('@anthropic-ai/claude-code'));
+      if (isClaude) {
+        return { pid, start: processStart(pid) };
+      }
+      const stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
+      pid = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1];
+    }
+  } catch (unreadable) {
+    return null;
+  }
+  return null;
+}
+
+function processStart(pid) {
+  try {
+    const stat = require('fs').readFileSync('/proc/' + pid + '/stat', 'utf8');
+    return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+  } catch (gone) {
+    return null;
+  }
+}
+
+// A waiting command (say, listen, events, camera-watch, log --follow) ends by itself when the Claude that started it
+// is gone, instead of lingering as an orphan that keeps a connection to the app open. The start time guards against
+// a reused pid. Detached helpers have no Claude parent and are not affected.
+const CLAUDE_PARENT = claudeAncestor();
+const ORPHAN_CHECK_MS = 5000;
+if (CLAUDE_PARENT) {
+  setInterval(() => {
+    if (processStart(CLAUDE_PARENT.pid) !== CLAUDE_PARENT.start) {
+      process.exit(0);
+    }
+  }, ORPHAN_CHECK_MS).unref();
 }
 
 // The conversation's entry is the Termux tab it runs in: the "bash -l" whose parent is the Termux app, found by
@@ -160,7 +207,7 @@ function connect(onEvent, onClose, onError) {
   socket.setEncoding('utf8');
   socket.write('auth ' + readToken() + '\n');
   const sessionId = process.env.CLAUDE_CODE_SESSION_ID;
-  if (sessionId) {
+  if (sessionId && CLAUDE_PARENT) {
     const name = sessionTitle(sessionId).replace(/[\r\n]/g, ' ');
     socket.write('hello ' + termuxTab(sessionId) + ' 1 ' + name + '\n');
   }
@@ -238,6 +285,12 @@ if (command === 'listen' || command === 'events') {
       process.exit(0);
     }
   }, () => process.exit(0));
+  // The app answers spoke or stopped when the voice ends (at most 20 s held while the user talks, then the speech
+  // itself). Never wait longer than SAY_LIMIT_MS: the message is in the chat by then, and the voice goes on anyway.
+  setTimeout(() => {
+    console.log('no answer from the app within ' + (SAY_LIMIT_MS / 1000) + ' s; the message is in the chat');
+    process.exit(0);
+  }, SAY_LIMIT_MS).unref();
   if (plain) {
     socket.write('say ' + text.replace(/[\r\n]+/g, ' ') + '\n');
   } else {
