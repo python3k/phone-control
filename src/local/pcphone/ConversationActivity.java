@@ -272,7 +272,11 @@ public class ConversationActivity extends Activity {
 
     private void replyTo(SessionDirectory.Message message, String quoted) {
         String time = new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(message.atMs));
-        showReply(ReplyQuote.of(SessionDirectory.FROM_CLAUDE.equals(message.from), time, quoted));
+        ReplyQuote quote = ReplyQuote.of(SessionDirectory.FROM_CLAUDE.equals(message.from), time, quoted);
+        showReply(quote);
+        if (quote.shortened) {
+            Toast.makeText(this, quote.shortenedNotice(), Toast.LENGTH_SHORT).show();
+        }
     }
 
     private View inputRow() {

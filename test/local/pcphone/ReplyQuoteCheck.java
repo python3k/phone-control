@@ -35,6 +35,9 @@ public final class ReplyQuoteCheck {
         for (int i = 0; i < 400; i++) {
             long1.append('x');
         }
+        expect("long quote is marked shortened", true, ReplyQuote.of(true, "1:00", long1.toString()).shortened);
+        expect("short quote is not shortened", false, toClaude.shortened);
+        expect("a quote ending in an ellipsis of its own is not shortened", false, ReplyQuote.of(true, "1:00", "wait\u2026").shortened);
         expect("quote kept to 300 characters plus ellipsis", ReplyQuote.QUOTE_MAX + 1, ReplyQuote.of(true, "1:00", long1.toString()).quoted.length());
         expect("a long quote reads back", ReplyQuote.QUOTE_MAX + 1,
             ReplyQuote.leading(ReplyQuote.of(true, "1:00", long1.toString()).line("ok")).quoted.length());

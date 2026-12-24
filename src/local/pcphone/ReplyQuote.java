@@ -15,21 +15,24 @@ final class ReplyQuote {
     final boolean toClaude;
     final String time;
     final String quoted;
+    final boolean shortened;
 
-    private ReplyQuote(boolean toClaude, String time, String quoted) {
+    private ReplyQuote(boolean toClaude, String time, String quoted, boolean shortened) {
         this.toClaude = toClaude;
         this.time = time;
         this.quoted = quoted;
+        this.shortened = shortened;
     }
 
     // Double quotes inside the quote become single ones, so the prefix always ends at the first closing quote.
     static ReplyQuote of(boolean toClaude, String time, String text) {
-        return new ReplyQuote(toClaude, time, shorten(text.replace('"', '\''), QUOTE_MAX));
+        String quoted = shorten(text.replace('"', '\''), QUOTE_MAX);
+        return new ReplyQuote(toClaude, time, quoted, quoted.endsWith("\u2026") && !shorten(text, Integer.MAX_VALUE).endsWith("\u2026"));
     }
 
     static ReplyQuote leading(String line) {
         Matcher match = PREFIX.matcher(line);
-        return match.find() ? new ReplyQuote(match.group(1).equals("Claude's"), match.group(2), match.group(3)) : null;
+        return match.find() ? new ReplyQuote(match.group(1).equals("Claude's"), match.group(2), match.group(3), false) : null;
     }
 
     static String withoutQuote(String line) {
@@ -48,6 +51,10 @@ final class ReplyQuote {
 
     String line(String text) {
         return "[reply to " + (toClaude ? "Claude's" : "my") + " message of " + time + ": \"" + quoted + "\"] " + text;
+    }
+
+    String shortenedNotice() {
+        return "Quote shortened: Claude gets only the first " + QUOTE_MAX + " characters";
     }
 
     String author() {
