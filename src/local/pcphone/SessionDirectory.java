@@ -2,9 +2,11 @@ package local.pcphone;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 final class SessionDirectory {
 
@@ -14,21 +16,40 @@ final class SessionDirectory {
     static final String FROM_USER = "user";
     static final String FROM_CLAUDE = "claude";
 
+    static final int MAX_EARLIER_VERSIONS = 20;
+    static final long MAIN_CHAT = 0;
+
+    enum EditResult { EDITED, UNCHANGED, NO_CONVERSATION, NO_SUCH_MESSAGE, OTHER_CONVERSATION, NOT_CLAUDES }
+
+    static final class Version {
+        final long atMs;
+        final String text;
+        final boolean markdown;
+
+        Version(long atMs, String text, boolean markdown) {
+            this.atMs = atMs;
+            this.text = text;
+            this.markdown = markdown;
+        }
+    }
+
     static final class Message {
+        final long id;
         final long atMs;
         final String from;
-        final String text;
         final boolean typed;
         final long phraseId;
-        final boolean markdown;
+        final long threadOf;
+        String text;
+        boolean markdown;
         boolean delivered;
         boolean spoken;
+        long editedAtMs;
+        final List<Version> earlier = new ArrayList<>();
 
-        Message(long atMs, String from, String text, boolean typed, long phraseId, boolean delivered, boolean spoken) {
-            this(atMs, from, text, typed, phraseId, delivered, spoken, false);
-        }
-
-        Message(long atMs, String from, String text, boolean typed, long phraseId, boolean delivered, boolean spoken, boolean markdown) {
+        Message(long id, long atMs, String from, String text, boolean typed, long phraseId, boolean delivered, boolean spoken,
+                boolean markdown, long threadOf) {
+            this.id = id;
             this.atMs = atMs;
             this.from = from;
             this.text = text;
@@ -37,10 +58,26 @@ final class SessionDirectory {
             this.delivered = delivered;
             this.spoken = spoken;
             this.markdown = markdown;
+            this.threadOf = threadOf;
+        }
+
+        Message withIdentity(long newId, long newThreadOf) {
+            Message moved = new Message(newId, atMs, from, text, typed, phraseId, delivered, spoken, markdown, newThreadOf);
+            moved.editedAtMs = editedAtMs;
+            moved.earlier.addAll(earlier);
+            return moved;
         }
 
         Message copy() {
-            return new Message(atMs, from, text, typed, phraseId, delivered, spoken, markdown);
+            return withIdentity(id, threadOf);
+        }
+
+        boolean edited() {
+            return editedAtMs > 0;
+        }
+
+        boolean inThread() {
+            return threadOf != MAIN_CHAT;
         }
     }
 
@@ -69,6 +106,7 @@ final class SessionDirectory {
     private String selectedId;
     private String greyReported;
     private boolean userMustPick;
+    private long nextMessageId = 1;
 
     SessionDirectory(long leaseMs) {
         this.leaseMs = leaseMs;
@@ -174,22 +212,102 @@ final class SessionDirectory {
     }
 
     // Only sessions that listen exist; a message for any other id has no conversation to go to.
-    void addMessage(String id, String from, String text, boolean typed, long phraseId, boolean spoken, long now) {
-        addMessage(id, from, text, typed, phraseId, spoken, false, now);
+    long addMessage(String id, String from, String text, boolean typed, long phraseId, boolean spoken, long now) {
+        return addMessage(id, from, text, typed, phraseId, spoken, false, now);
     }
 
-    void addMessage(String id, String from, String text, boolean typed, long phraseId, boolean spoken, boolean markdown, long now) {
+    long addMessage(String id, String from, String text, boolean typed, long phraseId, boolean spoken, boolean markdown, long now) {
+        return addMessage(id, from, text, typed, phraseId, spoken, markdown, MAIN_CHAT, now);
+    }
+
+    // Returns the new message's id, or 0 when it has no conversation or no valid thread to go to.
+    long addMessage(String id, String from, String text, boolean typed, long phraseId, boolean spoken, boolean markdown,
+                    long threadOf, long now) {
         Session session = id == null ? null : sessions.get(id);
-        if (session == null) {
-            return;
+        if (session == null || (threadOf != MAIN_CHAT && threadProblem(id, threadOf) != null)) {
+            return 0;
         }
         boolean delivered = !FROM_USER.equals(from);
         if (FROM_CLAUDE.equals(from)) {
             session.busySinceMs = 0;
         }
-        session.messages.add(new Message(now, from, text, typed, phraseId, delivered, spoken, markdown));
-        while (session.messages.size() > MAX_MESSAGES) {
-            session.messages.remove(0);
+        long messageId = nextMessageId++;
+        session.messages.add(new Message(messageId, now, from, text, typed, phraseId, delivered, spoken, markdown, threadOf));
+        dropOverTheCap(session.messages);
+        return messageId;
+    }
+
+    // Null when the conversation's message threadOf can take a thread reply; else why not. One level only.
+    String threadProblem(String id, long threadOf) {
+        Session session = id == null ? null : sessions.get(id);
+        if (session == null) {
+            return "no conversation: run this inside a Claude session that listens";
+        }
+        Message parent = messageIn(session, threadOf);
+        if (parent == null) {
+            return "no message " + threadOf + " in this conversation";
+        }
+        if (parent.inThread()) {
+            return "message " + threadOf + " is itself in a thread; answer in thread " + parent.threadOf;
+        }
+        return null;
+    }
+
+    // Only the conversation that wrote a message of Claude's may change it; it keeps its place and its earlier texts.
+    EditResult edit(String id, long messageId, String text, boolean markdown, long now) {
+        Session session = id == null ? null : sessions.get(id);
+        if (session == null) {
+            return EditResult.NO_CONVERSATION;
+        }
+        Message message = messageIn(session, messageId);
+        if (message == null) {
+            for (Session other : sessions.values()) {
+                if (messageIn(other, messageId) != null) {
+                    return EditResult.OTHER_CONVERSATION;
+                }
+            }
+            return EditResult.NO_SUCH_MESSAGE;
+        }
+        if (!FROM_CLAUDE.equals(message.from)) {
+            return EditResult.NOT_CLAUDES;
+        }
+        if (message.text.equals(text) && message.markdown == markdown) {
+            return EditResult.UNCHANGED;
+        }
+        message.earlier.add(new Version(message.edited() ? message.editedAtMs : message.atMs, message.text, message.markdown));
+        while (message.earlier.size() > MAX_EARLIER_VERSIONS) {
+            message.earlier.remove(0);
+        }
+        message.text = text;
+        message.markdown = markdown;
+        message.editedAtMs = now;
+        return EditResult.EDITED;
+    }
+
+    private static Message messageIn(Session session, long messageId) {
+        for (Message message : session.messages) {
+            if (message.id == messageId) {
+                return message;
+            }
+        }
+        return null;
+    }
+
+    // The oldest message without thread replies goes first, so a parent stays as long as any of its replies does and
+    // no reply is ever left without its parent.
+    private static void dropOverTheCap(List<Message> messages) {
+        while (messages.size() > MAX_MESSAGES) {
+            Set<Long> parents = new HashSet<>();
+            for (Message message : messages) {
+                if (message.inThread()) {
+                    parents.add(message.threadOf);
+                }
+            }
+            int oldestLeaf = 0;
+            while (oldestLeaf < messages.size() - 1 && parents.contains(messages.get(oldestLeaf).id)) {
+                oldestLeaf++;
+            }
+            messages.remove(oldestLeaf);
         }
     }
 
@@ -259,6 +377,12 @@ final class SessionDirectory {
                     .append(message.typed ? 1 : 0).append('\t').append(message.delivered ? 1 : 0).append('\t')
                     .append(message.spoken ? 1 : 0).append('\t').append(message.phraseId).append('\t')
                     .append(escape(message.text)).append('\t').append(message.markdown ? 1 : 0).append('\n');
+                text.append("X\t").append(message.id).append('\t').append(message.threadOf).append('\t')
+                    .append(message.editedAtMs).append('\n');
+                for (Version version : message.earlier) {
+                    text.append("V\t").append(version.atMs).append('\t').append(version.markdown ? 1 : 0).append('\t')
+                        .append(escape(version.text)).append('\n');
+                }
             }
         }
         return text.toString();
@@ -267,8 +391,12 @@ final class SessionDirectory {
     static SessionDirectory decode(String text, long leaseMs) {
         SessionDirectory directory = new SessionDirectory(leaseMs);
         Session current = null;
+        boolean messageOpen = false;
         for (String line : text.split("\n")) {
             String[] fields = line.split("\t", -1);
+            if (!fields[0].equals("X") && !fields[0].equals("V")) {
+                messageOpen = false;
+            }
             try {
                 if (fields[0].equals("SEL") && fields.length == 2) {
                     directory.selectedId = unescape(fields[1]);
@@ -276,9 +404,18 @@ final class SessionDirectory {
                     current = new Session(unescape(fields[1]), unescape(fields[2]), Long.parseLong(fields[3]));
                     directory.sessions.put(current.id, current);
                 } else if (fields[0].equals("M") && (fields.length == 8 || fields.length == 9) && current != null) {
-                    current.messages.add(new Message(Long.parseLong(fields[1]), unescape(fields[2]), unescape(fields[7]),
+                    current.messages.add(new Message(0, Long.parseLong(fields[1]), unescape(fields[2]), unescape(fields[7]),
                         fields[3].equals("1"), Long.parseLong(fields[6]), fields[4].equals("1"), fields[5].equals("1"),
-                        fields.length == 9 && fields[8].equals("1")));
+                        fields.length == 9 && fields[8].equals("1"), MAIN_CHAT));
+                    messageOpen = true;
+                } else if (fields[0].equals("X") && fields.length == 4 && messageOpen) {
+                    int last = current.messages.size() - 1;
+                    Message identified = current.messages.get(last).withIdentity(Long.parseLong(fields[1]), Long.parseLong(fields[2]));
+                    identified.editedAtMs = Long.parseLong(fields[3]);
+                    current.messages.set(last, identified);
+                } else if (fields[0].equals("V") && fields.length == 4 && messageOpen) {
+                    current.messages.get(current.messages.size() - 1).earlier
+                        .add(new Version(Long.parseLong(fields[1]), unescape(fields[3]), fields[2].equals("1")));
                 }
             } catch (NumberFormatException e) {
                 continue;
@@ -287,7 +424,24 @@ final class SessionDirectory {
         if (directory.selectedId != null && !directory.sessions.containsKey(directory.selectedId)) {
             directory.selectedId = null;
         }
+        directory.numberUnnumberedMessages();
         return directory;
+    }
+
+    // Conversations saved by builds without message ids get ids after the highest one in use.
+    private void numberUnnumberedMessages() {
+        for (Session session : sessions.values()) {
+            for (Message message : session.messages) {
+                nextMessageId = Math.max(nextMessageId, message.id + 1);
+            }
+        }
+        for (Session session : sessions.values()) {
+            for (int i = 0; i < session.messages.size(); i++) {
+                if (session.messages.get(i).id <= 0) {
+                    session.messages.set(i, session.messages.get(i).withIdentity(nextMessageId++, MAIN_CHAT));
+                }
+            }
+        }
     }
 
     private Session sessionFor(String id, String name, long now) {
