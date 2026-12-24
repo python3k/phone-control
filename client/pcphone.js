@@ -28,7 +28,8 @@ const usage = [
   'pcphone audio                                 show which audio devices are connected and whether the car route is in use',
   'pcphone pause | resume | status | quit',
   'pcphone sound on|off       the voice (sound out), apart from the microphone; off at every start',
-  'pcphone received                              the AI tells the app it got the request: the green dot pulses for 5 seconds',
+  'pcphone received                              the AI tells the app it got the request: the green dot pulses for 5 seconds and the chat shows typing dots until the AI replies (at most 5 minutes)',
+  'pcphone idle                                  the AI is done without a reply in the chat: the typing dots stop',
   'pcphone tap X Y | swipe X1 Y1 X2 Y2 [MS]     tap or swipe at screen pixels',
   'pcphone back | home | recents | notifications',
   'pcphone click TEXT | type TEXT                click the item named TEXT, type into the focused field',
@@ -330,7 +331,7 @@ if (command === 'listen' || command === 'events') {
 } else if (command === 'quit') {
   clearCameraFrames(CAMERA_DIR);
   oneShot(command);
-} else if (command === 'pause' || command === 'resume' || command === 'received') {
+} else if (command === 'pause' || command === 'resume' || command === 'received' || command === 'idle') {
   oneShot(command);
 } else if (command === 'sound' && (rest[0] === 'on' || rest[0] === 'off')) {
   oneShot('sound ' + rest[0]);

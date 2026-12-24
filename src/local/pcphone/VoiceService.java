@@ -704,6 +704,11 @@ public class VoiceService extends Service {
                         publishSessions();
                         handleCommand("received");
                     });
+                } else if (command.trim().equals("idle")) {
+                    mainHandler.post(() -> {
+                        sessions.clearBusy(sid);
+                        publishSessions();
+                    });
                 } else if (command.trim().equals("sessions")) {
                     mainHandler.post(() -> sendTo(out, sessionsJson()));
                 } else if (command.trim().equals("take")) {
