@@ -20,7 +20,7 @@ import java.util.function.Consumer;
 final class SelectableText {
 
     private static final int REPLY_ITEM = 0x5245;
-    private static final int AFTER_SELECT_ALL = 9;
+    private static final int BEFORE_COPY = 0;
 
     private SelectableText() {
     }
@@ -50,7 +50,7 @@ final class SelectableText {
         return new ActionMode.Callback() {
             @Override
             public boolean onCreateActionMode(ActionMode mode, Menu menu) {
-                menu.add(Menu.NONE, REPLY_ITEM, AFTER_SELECT_ALL, "Reply");
+                menu.add(Menu.NONE, REPLY_ITEM, BEFORE_COPY, "Reply");
                 return true;
             }
 
