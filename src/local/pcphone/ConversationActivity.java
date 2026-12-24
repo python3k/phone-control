@@ -19,6 +19,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -28,8 +29,11 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 public class ConversationActivity extends Activity {
 
@@ -45,6 +49,7 @@ public class ConversationActivity extends Activity {
     private static final float CLAUDE_MAX_SHARE = 1f;
     private static final float USER_MAX_SHARE = 0.8f;
     private static final int CLAUDE_BUBBLE = Color.parseColor("#2A2A3A");
+    private static final int QUOTE_IN_BUBBLE = 0x66000000;
     private static final int EDGE_DP = 16;
     private static final int MENU_MAX_DP = 320;
     private static final long SLIDE_MS = 180;
@@ -73,6 +78,11 @@ public class ConversationActivity extends Activity {
     private boolean canSend;
     private SessionDirectory.Session shownSession;
     private TypedHistory history;
+    private BubbleActions bubbleActions;
+    private LinearLayout replyStrip;
+    private TextView replySnippet;
+    private TextView replyTitle;
+    private ReplyQuote reply;
     private int menuWidth;
     private boolean menuOpen;
     private boolean dragging;
@@ -105,6 +115,7 @@ public class ConversationActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         AppLog.info("conversation page opened");
+        bubbleActions = new BubbleActions(this, MENU_BACKGROUND);
         menuWidth = Math.min(dp(MENU_MAX_DP), (int) (getResources().getDisplayMetrics().widthPixels * 0.8f));
         root = new FrameLayout(this);
         root.setBackgroundColor(BACKGROUND);
@@ -155,6 +166,7 @@ public class ConversationActivity extends Activity {
     // The menu follows the finger from the left edge, like Termux's drawer; anywhere else touches go to the page.
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
+        bubbleActions.touched(event);
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 dragging = !menuOpen && event.getX() < dp(EDGE_DP);
@@ -220,8 +232,47 @@ public class ConversationActivity extends Activity {
         messagesScroll = new ScrollView(this);
         messagesScroll.addView(messages);
         page.addView(messagesScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        page.addView(replyStrip());
         page.addView(inputRow());
         return page;
+    }
+
+    private View replyStrip() {
+        replyStrip = new LinearLayout(this);
+        replyStrip.setOrientation(LinearLayout.HORIZONTAL);
+        replyStrip.setGravity(Gravity.CENTER_VERTICAL);
+        replyStrip.setVisibility(View.GONE);
+        replyStrip.setPadding(dp(12), dp(8), dp(8), 0);
+        LinearLayout quote = QuoteView.create(this, "", "", true, MENU_BACKGROUND);
+        LinearLayout words = (LinearLayout) quote.getChildAt(1);
+        replyTitle = (TextView) words.getChildAt(0);
+        replySnippet = (TextView) words.getChildAt(1);
+        TextView cancel = text("\u2715", 16, HINT);
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setContentDescription("Cancel the reply");
+        cancel.setOnClickListener(view -> showReply(null));
+        quote.addView(cancel, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        replyStrip.addView(quote, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return replyStrip;
+    }
+
+    private void showReply(ReplyQuote quote) {
+        reply = quote;
+        replyStrip.setVisibility(quote == null ? View.GONE : View.VISIBLE);
+        if (quote == null) {
+            return;
+        }
+        replyTitle.setText(quote.stripTitle());
+        replySnippet.setText(ReplyQuote.shorten(quote.quoted, ReplyQuote.STRIP_MAX));
+        if (input.isEnabled()) {
+            input.requestFocus();
+            ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE)).showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+        }
+    }
+
+    private void replyTo(SessionDirectory.Message message, String quoted) {
+        String time = new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(message.atMs));
+        showReply(ReplyQuote.of(SessionDirectory.FROM_CLAUDE.equals(message.from), time, quoted));
     }
 
     private View inputRow() {
@@ -436,9 +487,10 @@ public class ConversationActivity extends Activity {
         if (text.isEmpty() || !canSend) {
             return;
         }
-        send("chat-send " + text);
+        send("chat-send " + (reply == null ? text : reply.line(text)));
         input.setText("");
         history = null;
+        showReply(null);
     }
 
     private boolean browseHistory(int keyCode) {
@@ -450,7 +502,7 @@ public class ConversationActivity extends Activity {
             List<String> typed = new ArrayList<>();
             for (SessionDirectory.Message message : shownSession.messages) {
                 if (SessionDirectory.FROM_USER.equals(message.from) && message.typed) {
-                    typed.add(message.text);
+                    typed.add(ReplyQuote.withoutQuote(message.text));
                 }
             }
             history = new TypedHistory(typed);
@@ -474,18 +526,12 @@ public class ConversationActivity extends Activity {
         return first ? line == 0 : line == layout.getLineCount() - 1;
     }
 
-    private void showMessageMenu(View anchor, String text) {
-        PopupMenu popup = new PopupMenu(this, anchor);
-        popup.getMenu().add("Copy");
-        popup.setOnMenuItemClickListener(item -> {
-            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            clipboard.setPrimaryClip(ClipData.newPlainText("message", text));
-            if (Build.VERSION.SDK_INT < 33) {
-                Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
-            }
-            return true;
-        });
-        popup.show();
+    private void copyMessage(String text) {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(ClipData.newPlainText("message", text));
+        if (Build.VERSION.SDK_INT < 33) {
+            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private View menu() {
@@ -540,7 +586,10 @@ public class ConversationActivity extends Activity {
     private void showConversation(SessionDirectory.Session session) {
         if (shownSession == null || session == null || !shownSession.id.equals(session.id)) {
             history = null;
+            bubbleActions.forget();
+            showReply(null);
         }
+        bubbleActions.chatRedrawn();
         shownSession = session;
         title.setText(session == null ? "No conversation selected" : session.name);
         canSend = session != null && session.green;
@@ -570,22 +619,27 @@ public class ConversationActivity extends Activity {
         holder.setOrientation(LinearLayout.VERTICAL);
         holder.setGravity(fromUser ? Gravity.END : Gravity.START);
         holder.setPadding(0, dp(4), 0, dp(4));
+        ReplyQuote quote = fromUser && message.typed ? ReplyQuote.leading(message.text) : null;
+        String shown = quote == null ? message.text : ReplyQuote.withoutQuote(message.text);
         View body = richBody(message);
         if (body == null) {
             String prefix = fromUser && !message.typed ? "\uD83C\uDF99 " : "";
-            body = text(prefix + message.text, 16, TEXT);
+            body = quote == null ? text(prefix + shown, 16, TEXT) : quotedBody(quote, shown);
         }
         body.setPadding(dp(14), dp(10), dp(14), dp(10));
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(fromUser ? USER_BUBBLE : CLAUDE_BUBBLE);
         shape.setCornerRadius(dp(16));
         body.setBackground(shape);
-        body.setOnLongClickListener(view -> {
-            showMessageMenu(view, message.text);
-            return true;
-        });
         holder.addView(new BubbleFrame(this, body, fromUser ? USER_MAX_SHARE : CLAUDE_MAX_SHARE),
             new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        String plain = message.markdown ? Markdown.plainText(message.text) : shown;
+        Runnable tap = bubbleActions.bind(BubbleActions.key(message), holder, body, shape,
+            () -> copyMessage(shown), () -> replyTo(message, plain));
+        if (!(body instanceof TextView)) {
+            body.setOnClickListener(view -> tap.run());
+        }
+        SelectableText.apply(body, tap, part -> replyTo(message, part));
         String note = DateUtils.formatDateTime(this, message.atMs, DateUtils.FORMAT_SHOW_TIME);
         if (fromUser && !message.delivered) {
             note += "  not delivered yet";
@@ -596,6 +650,16 @@ public class ConversationActivity extends Activity {
         TextView meta = text(note, 11, HINT);
         holder.addView(meta);
         return holder;
+    }
+
+    private View quotedBody(ReplyQuote quote, String text) {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams below = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        below.bottomMargin = dp(6);
+        column.addView(QuoteView.create(this, quote.author(), quote.quoted, false, QUOTE_IN_BUBBLE), below);
+        column.addView(text(text, 16, TEXT));
+        return column;
     }
 
     // A rich message that cannot be drawn falls back to its plain source text, as does every message while rich text is

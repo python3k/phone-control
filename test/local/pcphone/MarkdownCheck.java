@@ -32,6 +32,8 @@ public final class MarkdownCheck {
         expect("code run", true, runs.get(4).code);
         expect("link target", "https://x.org", runs.get(6).link);
         expect("plain strips markup", "Mostly up, slightly higher, code and a link", Markdown.plain("**Mostly up**, *slightly* higher, `code` and [a link](https://x.org)"));
+        expect("plain text of a whole message", "Moves\nMostly up today.\nA | B\n1 | 2\n\nsemis\nx = 1",
+            Markdown.plainText("# Moves\n\n**Mostly up** today.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n- *semis*\n\n```\nx = 1\n```"));
         expect("lone star stays", "5 * 3 = 15", Markdown.plain("5 * 3 = 15"));
         expect("snake_case stays", "use read_artifact here", Markdown.plain("use read_artifact here"));
         expect("unclosed bold stays", "a ** b", Markdown.plain("a ** b"));

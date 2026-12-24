@@ -165,6 +165,26 @@ final class Markdown {
         return out.toString();
     }
 
+    static String plainText(String source) {
+        StringBuilder out = new StringBuilder();
+        for (Block block : blocks(source)) {
+            if (block.kind == Kind.CHART) {
+                continue;
+            }
+            if (out.length() > 0) {
+                out.append('\n');
+            }
+            if (block.kind == Kind.TABLE) {
+                for (List<String> row : block.rows) {
+                    out.append(plain(String.join(" | ", row))).append('\n');
+                }
+            } else {
+                out.append(block.kind == Kind.CODE ? block.text : plain(block.text));
+            }
+        }
+        return out.toString().trim();
+    }
+
     private static boolean closesLater(String text, int index, char c) {
         if (index + 1 >= text.length() || Character.isWhitespace(text.charAt(index + 1))) {
             return false;
