@@ -6,11 +6,11 @@ import java.util.Set;
 
 final class LoggableCommand {
 
-    private static final Set<String> WITH_CONTENT = new HashSet<>(Arrays.asList("say", "type", "click", "hello", "chat-send"));
+    private static final Set<String> WITH_CONTENT = new HashSet<>(Arrays.asList("say", "type", "click", "hello", "chat-send", "job"));
     private static final Set<String> WITHOUT_CONTENT = new HashSet<>(Arrays.asList(
         "config", "subscribe", "take", "ack", "photo", "pictures", "picture", "audio", "received", "stop", "pause", "resume",
         "pause-speech", "resume-speech", "quit", "whisper-selftest", "capture", "tap", "swipe", "back", "home", "recents", "notifications",
-        "read", "shot", "current", "apps", "open", "sessions", "select", "clear-chats"));
+        "read", "shot", "current", "apps", "open", "sessions", "select", "clear-chats", "job-deliver"));
 
     private LoggableCommand() {
     }

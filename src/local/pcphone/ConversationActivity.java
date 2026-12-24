@@ -557,6 +557,10 @@ public class ConversationActivity extends Activity {
         LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
         line.setMargins(0, dp(8), 0, dp(8));
         menu.addView(separator, line);
+        menu.addView(menuItem("\uD83D\uDD52  Scheduled jobs", view -> {
+            slideMenu(false);
+            startActivity(new Intent(this, ScheduledJobsActivity.class));
+        }));
         menu.addView(menuItem("\u2699  Settings", view -> {
             slideMenu(false);
             startActivity(new Intent(this, SettingsActivity.class));

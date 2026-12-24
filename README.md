@@ -95,6 +95,73 @@ Settings that live on the phone, not in this repository. Check them after a new 
 - **PC Phone's accessibility service** switched on (see Install and start). Why: without it the app cannot read or
   operate the screen, show the floating bubble, or carry out the assistant's screen commands.
 
+## Scheduled jobs
+
+A scheduled job is a prompt you save for one of your Claude sessions, to be sent later. Nothing runs by itself: when
+the time comes the phone reminds you, and the prompt goes to the session only when you tap **Execute**.
+
+**Open them** from the conversation page: swipe in the menu from the left edge and tap **Scheduled jobs** (above
+Settings). The list shows each job's title, its session (green dot: connected), the next time, how it repeats, an
+on/off switch and its status. Tap a job to see its full prompt and history; tap **+** to add one.
+
+**Add a job:**
+
+- **Title**: a short name, shown in the notification.
+- **Target session**: the session's name as it appears in the menu; pick one from the list or type it.
+- **Prompt**: everything the session needs to know; it receives exactly this text.
+- **Repeat**: Once (a date and a time), Daily, Days of week (tap the M T W T F S S chips, or Weekdays for Monday to
+  Friday), Monthly (a day number; 29 to 31 fall on the last day in shorter months) or Advanced (cron).
+- **Date** and **Time** open the phone's own date and time pickers. For repeating jobs the date is the first day.
+
+Below the form, "Next:" shows the next three times, so you can check the rule before you save.
+
+**When a job is due** you get a notification "Scheduled job: TITLE" with the first line of the prompt, with sound and
+vibration, also on the lock screen. Tap it to open the job:
+
+- **Execute** sends the prompt to the session, which sees it as a typed message marked `[scheduled job]`; it also
+  appears in that session's chat. If the session is not connected you are asked whether to keep the job pending; it
+  then waits until you tap Execute again, also after the session reconnects.
+- **Snooze** asks again in 10 minutes, in 1 hour or tomorrow at the same time.
+- **Dismiss** skips this time. A repeating job carries on with its next time.
+
+Each time a job comes round has its own status: **scheduled** (waiting for its time), **due** (waiting for you),
+**snoozed**, **executed**, **dismissed** or **missed** (its time passed while the phone was off; you are still
+notified when the phone starts and can execute it late). Switching a job off stops its reminders; editing it changes
+only the times still to come.
+
+### Cron
+
+A cron expression has five fields, separated by spaces: **minute** (0-59), **hour** (0-23), **day of month** (1-31),
+**month** (1-12 or jan-dec) and **day of week** (0-7 or sun-sat; 0 and 7 are Sunday).
+
+- `*` any value; `1,15` a list; `1-5` a range; `*/15` every 15th; `9-17/2` every 2nd in a range.
+- When both day fields are restricted, a day matches if **either** matches (like classic cron): `0 9 1 * 1` is the
+  1st of the month and every Monday. With `*` in one of them only the other counts.
+
+| Expression | When |
+|---|---|
+| `30 8 * * 1-5` | weekdays at 08:30 |
+| `0 9 1 * *` | the first of every month at 09:00 |
+| `*/15 9-17 * * 1-5` | every 15 minutes from 09:00 to 17:45 on weekdays |
+| `0 20 * * 0` | Sundays at 20:00 |
+
+The preview under the field shows the next three times, or what is wrong with the expression.
+
+### From the command line
+
+The assistant can manage jobs with `pcphone job` (JSON lines out; it can never execute a job):
+
+```bash
+pcphone job add --title "Weekly review" --session PCPHONE --repeat weekdays --days mon --time 09:00 --prompt - < prompt.txt
+pcphone job add --title "Check the order" --session PCPHONE --at "2026-12-28 08:30" --prompt "Check whether the order was filled."
+pcphone job add --title "Office check" --session PCPHONE --cron "*/15 9-17 * * 1-5" --prompt "Anything new?"
+pcphone job list
+pcphone job show 3
+pcphone job edit 3 --time 09:30
+pcphone job off 3
+pcphone job remove 3
+```
+
 ## Using it with an AI assistant
 
 The assistant on the phone talks to the app through the `pcphone` command (`node client/pcphone.js` without a command

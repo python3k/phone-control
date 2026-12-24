@@ -39,7 +39,9 @@ const usage = [
   'pcphone log [LINES] [--follow] [--save FILE]   the app log: states, starts and stops, what is received, sent and handed over, and once a second the microphone level; the last LINES (100), live with --follow, or everything kept (about 10 MB) with --save; never what the user said or typed',
   'pcphone capture SECONDS [FILE]                 save the exact sound the speech detector gets now (1 to 30 seconds, call mode only) as FILE (/tmp/pcphone-capture.wav), and its score per 32 ms as FILE.json (-1: skipped while the app spoke); it contains what was said: delete it after use',
   'pcphone current | apps | open NAME            front app, launchable apps, open an app by name or package',
-  'pcphone whisper-selftest                      transcribe the bundled sample with the built-in Whisper engine and show the speed'
+  'pcphone whisper-selftest                      transcribe the bundled sample with the built-in Whisper engine and show the speed',
+  'pcphone job add --title T --session S --prompt -|TEXT (--at "YYYY-MM-DD HH:MM" | --repeat daily|weekdays|monthly --time HH:MM [--days mon,wed,fri] [--day N] | --cron "30 8 * * 1-5")   save a scheduled job: a prompt for the named session (- reads it from stdin); when due the user gets a notification and only the user\'s Execute sends it, as [typed] [scheduled job] PROMPT',
+  'pcphone job list | show ID | edit ID [options of add] | remove ID | on ID | off ID   list, show (full prompt and history), change, delete, switch a scheduled job on or off; one JSON line per job'
 ].join('\n');
 
 function optionValue(name) {
@@ -316,6 +318,8 @@ if (command === 'listen' || command === 'events') {
   savedPictureCommand();
 } else if (command === 'photo') {
   photoCommand();
+} else if (command === 'job') {
+  jobCommand();
 } else if (SCREEN_COMMANDS.includes(command)) {
   screenCommand();
 } else if (command === 'status') {
@@ -593,6 +597,51 @@ function photoCommand() {
     console.error('no answer from the app');
     process.exit(3);
   }, 30000);
+}
+
+const JOB_OPTIONS = ['title', 'session', 'prompt', 'at', 'repeat', 'time', 'days', 'day', 'cron'];
+
+function jobCommand() {
+  const op = rest[0];
+  const request = { op };
+  let index = 1;
+  if (['show', 'edit', 'remove', 'on', 'off'].includes(op)) {
+    if (!/^\d+$/.test(rest[1] || '')) {
+      console.error('give the number of the job, see pcphone job list');
+      process.exit(1);
+    }
+    request.id = Number(rest[1]);
+    index = 2;
+  } else if (op !== 'add' && op !== 'list') {
+    console.error(usage.split('\n').filter((line) => line.startsWith('pcphone job')).join('\n'));
+    process.exit(1);
+  }
+  for (; index < rest.length; index += 2) {
+    const name = rest[index].replace(/^--/, '');
+    if (!rest[index].startsWith('--') || !JOB_OPTIONS.includes(name) || rest[index + 1] === undefined) {
+      console.error('unknown or empty option ' + rest[index] + '; options: --' + JOB_OPTIONS.join(' --'));
+      process.exit(1);
+    }
+    request[name] = rest[index + 1];
+  }
+  if (request.prompt === '-') {
+    request.prompt = require('fs').readFileSync(0, 'utf8').replace(/\n+$/, '');
+  }
+  const socket = connect((event) => {
+    if (event.event !== 'job' && event.event !== 'jobs') {
+      return;
+    }
+    if (event.event === 'jobs') {
+      for (const job of event.jobs) {
+        console.log(JSON.stringify(job));
+      }
+    } else {
+      console.log(JSON.stringify(event.ok ? (event.job || { ok: true, op: event.op, id: event.id }) : event));
+    }
+    process.exit(event.ok ? 0 : 1);
+  }, () => process.exit(0));
+  socket.write('job ' + Buffer.from(JSON.stringify(request), 'utf8').toString('base64') + '\n');
+  exitWithoutAnswerAfter(15000);
 }
 
 function oneShot(line) {

@@ -169,6 +169,17 @@ final class SessionDirectory {
         return selectedId == null || selectedId.equals(id);
     }
 
+    // A scheduled job names its session; the newest connected tab with that name receives it.
+    String greenIdNamed(String name, long now) {
+        Session newest = null;
+        for (Session session : sessions.values()) {
+            if (session.name.equals(name) && green(session.id, now) && (newest == null || session.lastSeenMs > newest.lastSeenMs)) {
+                newest = session;
+            }
+        }
+        return newest == null ? null : newest.id;
+    }
+
     boolean known(String id) {
         return id != null && sessions.containsKey(id);
     }

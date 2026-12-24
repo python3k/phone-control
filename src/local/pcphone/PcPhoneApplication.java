@@ -8,5 +8,6 @@ public class PcPhoneApplication extends Application {
     public void onCreate() {
         super.onCreate();
         AppLog.open(this);
+        JobAgenda.refresh(this, false, null);
     }
 }

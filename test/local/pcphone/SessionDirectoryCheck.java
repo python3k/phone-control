@@ -131,6 +131,16 @@ public final class SessionDirectoryCheck {
         expect("plain message stays plain", true, !richCopies.get(0).messages.get(1).markdown);
         SessionDirectory old = SessionDirectory.decode("S\tr1\trich\t0\nM\t0\tclaude\t0\t1\t0\t-1\told text\n", LEASE);
         expect("an old saved message loads as plain", true, !old.newestFirst(0).get(0).messages.get(0).markdown);
+        SessionDirectory named = new SessionDirectory(LEASE);
+        named.connectionOpened("old1", "IBX", true, 0);
+        named.connectionClosed("old1", 0);
+        named.connectionOpened("new1", "IBX", true, 10);
+        named.connectionOpened("pc1", "PCPHONE", true, 20);
+        expect("a job finds the connected tab by name, selected or not", "pc1", named.greenIdNamed("PCPHONE", 30));
+        expect("of two tabs with the name the newest connected one", "new1", named.greenIdNamed("IBX", 30));
+        expect("a name nobody has", null, named.greenIdNamed("NOPE", 30));
+        named.connectionClosed("pc1", 40);
+        expect("an offline tab gets no job", null, named.greenIdNamed("PCPHONE", 40 + LEASE));
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
     }

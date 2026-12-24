@@ -715,6 +715,8 @@ public class VoiceService extends Service {
                     new AppLogCommand(json -> sendTo(out, json)).run(command.trim());
                 } else if (SoundSampleCommand.handles(command.trim())) {
                     new SoundSampleCommand(whisperListening, json -> sendTo(out, json)).run(command.trim());
+                } else if (JobCommand.handles(command.trim())) {
+                    new JobCommand(this, json -> sendTo(out, json)).run(command.trim());
                 } else if (SavedPicturesCommand.handles(command.trim())) {
                     new SavedPicturesCommand(this, json -> sendTo(out, json)).run(command.trim());
                 } else if (command.trim().startsWith("ack ")) {
@@ -895,6 +897,41 @@ public class VoiceService extends Service {
         publishSessions();
         AppLog.info("typed turn handed to session id=" + target + " (" + text.length() + " chars)");
         broadcastTo(event("phrase").put("text", text).put("id", id).put("typed", true), target);
+    }
+
+    // Only the user's Execute brings a scheduled job here. It goes to the session the job names, selected or not, as a
+    // typed turn marked [scheduled job], and shows in that session's chat; an offline session gets nothing.
+    private void deliverScheduledJob(String occurrenceText) {
+        long occurrenceId;
+        try {
+            occurrenceId = Long.parseLong(occurrenceText);
+        } catch (NumberFormatException e) {
+            return;
+        }
+        JobAgenda.load(this, store -> {
+            Occurrence occurrence = store.occurrence(occurrenceId);
+            return occurrence == null || !occurrence.status.open() ? null : store.job(occurrence.jobId);
+        }, job -> {
+            if (job == null) {
+                return;
+            }
+            refreshSessions();
+            long now = System.currentTimeMillis();
+            String target = sessions.greenIdNamed(job.targetSession, now);
+            if (target == null) {
+                AppLog.info("scheduled job not delivered: its session is not connected, occurrence=" + occurrenceId);
+                JobAgenda.reportDelivery(this, occurrenceId, false, job.targetSession);
+                return;
+            }
+            String text = job.delivered();
+            long id = rememberUnreadPhrase("[typed] " + text, target);
+            sessions.addMessage(target, SessionDirectory.FROM_USER, text, true, id, false, now);
+            publishSessions();
+            AppLog.info("scheduled job handed to session id=" + target + " (" + text.length() + " chars)");
+            broadcastTo(event("phrase").put("text", text).put("id", id).put("typed", true), target);
+            JobAgenda.act(this, occurrenceId, OccurrenceStatus.EXECUTED, 0);
+            JobAgenda.reportDelivery(this, occurrenceId, true, job.targetSession);
+        });
     }
 
     private void sayFrom(PrintWriter out, String sessionId, String text, boolean markdown, String spoken) {
@@ -1204,6 +1241,8 @@ public class VoiceService extends Service {
             setMicrophone(trimmed.endsWith("on"), "switched in the conversation page");
         } else if (trimmed.startsWith("chat-send ")) {
             sendTypedTurn(trimmed.substring("chat-send ".length()).trim());
+        } else if (trimmed.startsWith("job-deliver ")) {
+            deliverScheduledJob(trimmed.substring("job-deliver ".length()).trim());
         } else if (trimmed.equals("clear-chats")) {
             sessions.clearHistory(System.currentTimeMillis());
             publishSessions();
