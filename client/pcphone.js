@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 const net = require('net');
+const JOB_OPTIONS = ['title', 'session', 'prompt', 'at', 'repeat', 'time', 'days', 'day', 'cron'];
 
 const PORT = 47321;
 const HOST = '127.0.0.1';
@@ -599,7 +600,6 @@ function photoCommand() {
   }, 30000);
 }
 
-const JOB_OPTIONS = ['title', 'session', 'prompt', 'at', 'repeat', 'time', 'days', 'day', 'cron'];
 
 function jobCommand() {
   const op = rest[0];
