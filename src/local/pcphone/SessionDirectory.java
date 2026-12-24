@@ -99,7 +99,7 @@ final class SessionDirectory {
         }
     }
 
-    static final long BUSY_LIMIT_MS = 30 * 60 * 1000;
+    static final long BUSY_LIMIT_MS = 5 * 60 * 1000;
 
     private final long leaseMs;
     private final Map<String, Session> sessions = new LinkedHashMap<>();
@@ -205,6 +205,17 @@ final class SessionDirectory {
 
     boolean maySpeak(String id) {
         return selectedId == null || selectedId.equals(id);
+    }
+
+    // A scheduled job names its session; the newest connected tab with that name receives it.
+    String greenIdNamed(String name, long now) {
+        Session newest = null;
+        for (Session session : sessions.values()) {
+            if (session.name.equalsIgnoreCase(name) && green(session.id, now) && (newest == null || session.lastSeenMs > newest.lastSeenMs)) {
+                newest = session;
+            }
+        }
+        return newest == null ? null : newest.id;
     }
 
     boolean known(String id) {
@@ -316,6 +327,14 @@ final class SessionDirectory {
         Session session = id == null ? null : sessions.get(id);
         if (session != null) {
             session.busySinceMs = now;
+        }
+    }
+
+    // The AI is done without a reply in the chat (for example a snapshot with no question): the dots stop now.
+    void clearBusy(String id) {
+        Session session = id == null ? null : sessions.get(id);
+        if (session != null) {
+            session.busySinceMs = 0;
         }
     }
 

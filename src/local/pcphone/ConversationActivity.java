@@ -84,6 +84,11 @@ public class ConversationActivity extends Activity {
     private final Consumer<PreviewFrame> cameraSink = this::showCameraFrame;
     private boolean canSend;
     private SessionDirectory.Session shownSession;
+    private String viewedOfflineId;
+    private LinearLayout readOnlyBar;
+    private TextView readOnlyText;
+    private TextView readOnlyBack;
+    private View inputRowView;
     private TypedHistory history;
     private BubbleActions bubbleActions;
     private LinearLayout replyStrip;
@@ -243,7 +248,9 @@ public class ConversationActivity extends Activity {
         messagesScroll.addView(messages);
         page.addView(messagesScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         page.addView(replyStrip());
-        page.addView(inputRow());
+        page.addView(readOnlyBar());
+        inputRowView = inputRow();
+        page.addView(inputRowView);
         return page;
     }
 
@@ -287,6 +294,34 @@ public class ConversationActivity extends Activity {
         if (quote.shortened) {
             Toast.makeText(this, quote.shortenedNotice(), Toast.LENGTH_SHORT).show();
         }
+    }
+
+    // Shown instead of the input row while an offline conversation is open for reading (O1_OFFLINE_SECTION).
+    private View readOnlyBar() {
+        readOnlyBar = new LinearLayout(this);
+        readOnlyBar.setOrientation(LinearLayout.HORIZONTAL);
+        readOnlyBar.setGravity(Gravity.CENTER_VERTICAL);
+        readOnlyBar.setPadding(dp(16), dp(10), dp(12), dp(12));
+        readOnlyBar.setBackgroundColor(MENU_BACKGROUND);
+        readOnlyText = text("", 13, HINT);
+        readOnlyBar.addView(readOnlyText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        readOnlyBack = text("", 14, TEXT);
+        readOnlyBack.setPadding(dp(14), dp(10), dp(14), dp(10));
+        readOnlyBack.setMinHeight(dp(48));
+        readOnlyBack.setGravity(Gravity.CENTER);
+        GradientDrawable outline = new GradientDrawable();
+        outline.setCornerRadius(dp(20));
+        outline.setStroke(dp(1), Color.parseColor("#5A5A80"));
+        readOnlyBack.setBackground(outline);
+        readOnlyBack.setOnClickListener(view -> {
+            viewedOfflineId = null;
+            refresh();
+        });
+        LinearLayout.LayoutParams back = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        back.setMargins(dp(10), 0, 0, 0);
+        readOnlyBar.addView(readOnlyBack, back);
+        readOnlyBar.setVisibility(View.GONE);
+        return readOnlyBar;
     }
 
     private View inputRow() {
@@ -567,6 +602,10 @@ public class ConversationActivity extends Activity {
         LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
         line.setMargins(0, dp(8), 0, dp(8));
         menu.addView(separator, line);
+        menu.addView(menuItem("\uD83D\uDD52  Scheduled jobs", view -> {
+            slideMenu(false);
+            startActivity(new Intent(this, ScheduledJobsActivity.class));
+        }));
         menu.addView(menuItem("\u2699  Settings", view -> {
             slideMenu(false);
             startActivity(new Intent(this, SettingsActivity.class));
@@ -575,18 +614,26 @@ public class ConversationActivity extends Activity {
         return menu;
     }
 
+    // Tapping an offline chat only shows it: selecting an offline tab is dropped at once (SessionDirectory.refreshSelection).
     private void refresh() {
         List<SessionDirectory.Session> sessions = VoiceService.sessionsNow;
         menuSessions.removeAllViews();
         SessionDirectory.Session selected = null;
+        SessionDirectory.Session viewed = null;
         boolean anyOpen = false;
+        List<SessionDirectory.Session> offline = new java.util.ArrayList<>();
         for (SessionDirectory.Session session : sessions) {
             if (session.green) {
                 menuSessions.addView(sessionRow(session));
                 anyOpen = true;
+            } else if (!session.messages.isEmpty()) {
+                offline.add(session);
             }
             if (session.selected) {
                 selected = session;
+            }
+            if (!session.green && session.id.equals(viewedOfflineId)) {
+                viewed = session;
             }
         }
         if (!anyOpen) {
@@ -594,7 +641,25 @@ public class ConversationActivity extends Activity {
             none.setPadding(dp(20), dp(8), dp(20), dp(8));
             menuSessions.addView(none);
         }
-        showConversation(selected);
+        if (!offline.isEmpty()) {
+            TextView heading = text("Offline", 12, HINT);
+            heading.setPadding(dp(20), dp(16), dp(20), dp(4));
+            menuSessions.addView(heading);
+            for (SessionDirectory.Session session : offline) {
+                menuSessions.addView(sessionRow(session));
+            }
+        }
+        if (viewed == null) {
+            viewedOfflineId = null;
+        }
+        showConversation(viewed != null ? viewed : selected);
+        boolean reading = viewed != null;
+        String voiceName = selected != null && selected.green ? selected.name : null;
+        readOnlyText.setText(voiceName == null ? "This tab is offline. Read only."
+            : "This tab is offline. Read only; the voice stays with " + voiceName + ".");
+        readOnlyBack.setText(voiceName == null ? "Close" : "Back to " + voiceName);
+        readOnlyBar.setVisibility(reading ? View.VISIBLE : View.GONE);
+        inputRowView.setVisibility(reading ? View.GONE : View.VISIBLE);
     }
 
     private void showConversation(SessionDirectory.Session session) {
@@ -995,7 +1060,7 @@ public class ConversationActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(20), dp(12), dp(16), dp(12));
-        if (session.selected) {
+        if (viewedOfflineId == null ? session.selected : session.id.equals(viewedOfflineId)) {
             row.setBackgroundColor(Color.parseColor("#2A2A40"));
         }
         View led = dot(session.green ? GREEN : GREY);
@@ -1014,7 +1079,13 @@ public class ConversationActivity extends Activity {
         labels.addView(text(session.green ? "connected" : "offline, " + when, 12, HINT));
         row.addView(labels);
         row.setOnClickListener(view -> {
-            send("select " + session.id);
+            if (session.green) {
+                viewedOfflineId = null;
+                send("select " + session.id);
+            } else {
+                viewedOfflineId = session.id;
+                refresh();
+            }
             slideMenu(false);
         });
         return row;

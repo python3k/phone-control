@@ -29,8 +29,30 @@ pcphone (client/pcphone.js) ---- TCP 127.0.0.1:47321, token ----> VoiceService
 | `MainActivity` | activity (launcher) | Opened by the app icon: starts the app and shows the conversation page (`ConversationActivity`) |
 | `ConversationActivity` | activity | The conversation page: the selected Claude session's chat, and a menu sliding in from the left edge with the open Termux tabs with Claude connected (one entry per tab, named after the conversation title the tab shows), Settings and Exit. Sessions are kept by `SessionDirectory`; voice turns go only to the selected session. A list behind the send button switches the microphone (the same app-owned switch as the floating panel's microphone button) and the camera on or off; the camera pane shares the camera with the floating pane (`CameraService.previewSinks`), with tap to focus and a lens switch (`CameraLens`: wide, ultra-wide, tele; every start on wide). A tap on a message shows Copy (whole message) and Reply under it (`BubbleActions`); a long press selects text with Android's handles, and the text toolbar gets a Reply for the selected part (`SelectableText`). A reply goes out as `[reply to Claude's message of HH:MM: "quote"] text` (`ReplyQuote`) and the sent bubble shows the quote on top. A message in the main chat also gets a Thread button: its thread opens in place under it, indented, with its own small input, and the message shows "💬 N replies" to open or close it (one level, no thread in a thread). A turn typed there reaches Claude as `[typed] [thread:ID] text`. A message Claude edited shows "edited HH:MM" under it; a tap lists its earlier versions |
 | `CameraModeActivity` | activity | The camera switch, opened from the camera notification and when the camera permission is needed |
+| `ScheduledJobsActivity` | activity | Scheduled jobs, opened from the conversation page's menu or a job's notification: the list, a job's detail (full prompt, Execute / Snooze / Dismiss, history) and the add and edit form |
+| `JobAlarmReceiver` | broadcast receiver (not exported) | Woken by the alarm clock of the next scheduled or snoozed occurrence, and by a notification's Snooze |
+| `JobSystemEventReceiver` | broadcast receiver | Boot, app update, clock and time zone changes: sets the alarm again; firings that passed while the phone was off turn missed |
 
 The floating panel is not a separate app: it is the accessibility service drawing over other apps.
+
+## Scheduled jobs
+
+A scheduled job is a prompt saved for a named Claude session. It lives in its own SQLite database in the app's private
+storage (`JobDatabase`, `JobStore`), with three tables: `job` (title, target session, prompt, on or off), `schedule`
+(one per job: once, daily, chosen weekdays, monthly or a cron expression, with its time zone) and `occurrence` (one row
+per firing, with its status: scheduled, due, snoozed, executed, dismissed, missed). The rules are pure classes with
+checks: `JobRule` and `CronExpression` work out the next time (DST included), `OccurrencePlan` decides arrivals, missed
+firings and what to plan next.
+
+`JobAgenda` runs every change on one worker thread: it keeps one scheduled occurrence ahead for each job that is on,
+turns occurrences whose time came into due (or missed when noticed more than 10 minutes late) and posts their
+notification (`JobNotifier`, channel "Scheduled jobs"), and sets one `AlarmManager.setAlarmClock` for the earliest
+wake (`JobAlarm`). Editing a job drops only its planned occurrence; past ones stay as history.
+
+Nothing is sent on its own. Execute sends `job-deliver ID` to `VoiceService`, which hands the prompt to the connected
+session with the job's name (selected or not) as a typed turn, `[typed] [scheduled job] PROMPT` in its `pcphone
+listen`, and adds it to that session's chat. If the session is offline the occurrence stays due. `pcphone job ...`
+reaches the same store through `JobCommand`.
 
 ## One process
 

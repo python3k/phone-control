@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 const net = require('net');
+const JOB_OPTIONS = ['title', 'session', 'prompt', 'at', 'repeat', 'time', 'days', 'day', 'cron'];
 
 const PORT = 47321;
 const HOST = '127.0.0.1';
 const RECONNECT_DELAY_MS = 2000;
+const SAY_LIMIT_MS = 120 * 1000;
 const CAMERA_DIR = '/tmp/pcphone-camera';
 const CAMERA_KEEP_DEFAULT = 30;
 const LOG_FOLLOW_EVERY_MS = 1000;
@@ -27,7 +29,8 @@ const usage = [
   'pcphone audio                                 show which audio devices are connected and whether the car route is in use',
   'pcphone pause | resume | status | quit',
   'pcphone sound on|off       the voice (sound out), apart from the microphone; off at every start',
-  'pcphone received                              the AI tells the app it got the request: the green dot pulses for 5 seconds',
+  'pcphone received                              the AI tells the app it got the request: the green dot pulses for 5 seconds and the chat shows typing dots until the AI replies (at most 5 minutes)',
+  'pcphone idle                                  the AI is done without a reply in the chat: the typing dots stop',
   'pcphone tap X Y | swipe X1 Y1 X2 Y2 [MS]     tap or swipe at screen pixels',
   'pcphone back | home | recents | notifications',
   'pcphone click TEXT | type TEXT                click the item named TEXT, type into the focused field',
@@ -40,7 +43,9 @@ const usage = [
   'pcphone log [LINES] [--follow] [--save FILE]   the app log: states, starts and stops, what is received, sent and handed over, and once a second the microphone level; the last LINES (100), live with --follow, or everything kept (about 10 MB) with --save; never what the user said or typed',
   'pcphone capture SECONDS [FILE]                 save the exact sound the speech detector gets now (1 to 30 seconds, call mode only) as FILE (/tmp/pcphone-capture.wav), and its score per 32 ms as FILE.json (-1: skipped while the app spoke); it contains what was said: delete it after use',
   'pcphone current | apps | open NAME            front app, launchable apps, open an app by name or package',
-  'pcphone whisper-selftest                      transcribe the bundled sample with the built-in Whisper engine and show the speed'
+  'pcphone whisper-selftest                      transcribe the bundled sample with the built-in Whisper engine and show the speed',
+  'pcphone job add --title T --session S --prompt -|TEXT (--at "YYYY-MM-DD HH:MM" | --repeat daily|weekdays|monthly --time HH:MM [--days mon,wed,fri] [--day N] | --cron "30 8 * * 1-5")   save a scheduled job: a prompt for the named session (- reads it from stdin); when due the user gets a notification and only the user\'s Execute sends it, as [typed] [scheduled job] PROMPT',
+  'pcphone job list | show ID | edit ID [options of add] | remove ID | on ID | off ID   list, show (full prompt and history), change, delete, switch a scheduled job on or off; one JSON line per job'
 ].join('\n');
 
 function optionValue(name) {
@@ -56,6 +61,52 @@ function readToken() {
     console.error('cannot read the access token file ' + file + ' (' + error.message + ')');
     process.exit(4);
   }
+}
+
+// The Claude Code process this command runs under, found by walking up the process parents: { pid, start } or null.
+// Only a command started by a living Claude conversation announces itself as that conversation. A helper started
+// from a conversation and then detached (a logger, a nohup script) inherits CLAUDE_CODE_SESSION_ID but has no Claude
+// among its parents, so it connects anonymously and never shows up in the app's menu or gets selected by name.
+function claudeAncestor() {
+  const fs = require('fs');
+  try {
+    let pid = String(process.ppid);
+    for (let depth = 0; depth < 40 && pid && pid !== '0' && pid !== '1'; depth++) {
+      const args = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0');
+      const isClaude = require('path').basename(args[0]) === 'claude'
+        || args.some((arg) => arg.includes('@anthropic-ai/claude-code'));
+      if (isClaude) {
+        return { pid, start: processStart(pid) };
+      }
+      const stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
+      pid = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1];
+    }
+  } catch (unreadable) {
+    return null;
+  }
+  return null;
+}
+
+function processStart(pid) {
+  try {
+    const stat = require('fs').readFileSync('/proc/' + pid + '/stat', 'utf8');
+    return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+  } catch (gone) {
+    return null;
+  }
+}
+
+// A waiting command (say, listen, events, camera-watch, log --follow) ends by itself when the Claude that started it
+// is gone, instead of lingering as an orphan that keeps a connection to the app open. The start time guards against
+// a reused pid. Detached helpers have no Claude parent and are not affected.
+const CLAUDE_PARENT = claudeAncestor();
+const ORPHAN_CHECK_MS = 5000;
+if (CLAUDE_PARENT) {
+  setInterval(() => {
+    if (processStart(CLAUDE_PARENT.pid) !== CLAUDE_PARENT.start) {
+      process.exit(0);
+    }
+  }, ORPHAN_CHECK_MS).unref();
 }
 
 // The conversation's entry is the Termux tab it runs in: the "bash -l" whose parent is the Termux app, found by
@@ -161,7 +212,7 @@ function connect(onEvent, onClose, onError) {
   socket.setEncoding('utf8');
   socket.write('auth ' + readToken() + '\n');
   const sessionId = process.env.CLAUDE_CODE_SESSION_ID;
-  if (sessionId) {
+  if (sessionId && CLAUDE_PARENT) {
     const name = sessionTitle(sessionId).replace(/[\r\n]/g, ' ');
     socket.write('hello ' + termuxTab(sessionId) + ' 1 ' + name + '\n');
   }
@@ -253,6 +304,11 @@ if (command === 'listen' || command === 'events') {
       finishSay(event.reason === 'sound_off' ? 'shown in the chat only (sound off)' : 'not spoken (not the selected session)');
     }
   }, () => process.exit(0));
+  // The app answers spoke or stopped when the voice ends (at most 20 s held while the user talks, then the speech
+  // itself). Never wait longer than SAY_LIMIT_MS: the message is in the chat by then, and the voice goes on anyway.
+  setTimeout(() => {
+    finishSay('no answer from the app within ' + (SAY_LIMIT_MS / 1000) + ' s; the message is in the chat');
+  }, SAY_LIMIT_MS).unref();
   if (plain) {
     socket.write('say ' + text.replace(/[\r\n]+/g, ' ') + '\n');
   } else {
@@ -291,7 +347,7 @@ if (command === 'listen' || command === 'events') {
 } else if (command === 'quit') {
   clearCameraFrames(CAMERA_DIR);
   oneShot(command);
-} else if (command === 'pause' || command === 'resume' || command === 'received') {
+} else if (command === 'pause' || command === 'resume' || command === 'received' || command === 'idle') {
   oneShot(command);
 } else if (command === 'sound' && (rest[0] === 'on' || rest[0] === 'off')) {
   oneShot('sound ' + rest[0]);
@@ -333,6 +389,8 @@ if (command === 'listen' || command === 'events') {
   savedPictureCommand();
 } else if (command === 'photo') {
   photoCommand();
+} else if (command === 'job') {
+  jobCommand();
 } else if (SCREEN_COMMANDS.includes(command)) {
   screenCommand();
 } else if (command === 'status') {
@@ -642,6 +700,49 @@ function editCommand() {
   }, () => process.exit(0));
   const payload = { text, plain: rest.includes('--plain') };
   socket.write('edit ' + id + ' ' + Buffer.from(JSON.stringify(payload), 'utf8').toString('base64') + '\n');
+  exitWithoutAnswerAfter(15000);
+}
+
+function jobCommand() {
+  const op = rest[0];
+  const request = { op };
+  let index = 1;
+  if (['show', 'edit', 'remove', 'on', 'off'].includes(op)) {
+    if (!/^\d+$/.test(rest[1] || '')) {
+      console.error('give the number of the job, see pcphone job list');
+      process.exit(1);
+    }
+    request.id = Number(rest[1]);
+    index = 2;
+  } else if (op !== 'add' && op !== 'list') {
+    console.error(usage.split('\n').filter((line) => line.startsWith('pcphone job')).join('\n'));
+    process.exit(1);
+  }
+  for (; index < rest.length; index += 2) {
+    const name = rest[index].replace(/^--/, '');
+    if (!rest[index].startsWith('--') || !JOB_OPTIONS.includes(name) || rest[index + 1] === undefined) {
+      console.error('unknown or empty option ' + rest[index] + '; options: --' + JOB_OPTIONS.join(' --'));
+      process.exit(1);
+    }
+    request[name] = rest[index + 1];
+  }
+  if (request.prompt === '-') {
+    request.prompt = require('fs').readFileSync(0, 'utf8').replace(/\n+$/, '');
+  }
+  const socket = connect((event) => {
+    if (event.event !== 'job' && event.event !== 'jobs') {
+      return;
+    }
+    if (event.event === 'jobs') {
+      for (const job of event.jobs) {
+        console.log(JSON.stringify(job));
+      }
+    } else {
+      console.log(JSON.stringify(event.ok ? (event.job || { ok: true, op: event.op, id: event.id }) : event));
+    }
+    process.exit(event.ok ? 0 : 1);
+  }, () => process.exit(0));
+  socket.write('job ' + Buffer.from(JSON.stringify(request), 'utf8').toString('base64') + '\n');
   exitWithoutAnswerAfter(15000);
 }
 
