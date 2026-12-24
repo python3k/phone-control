@@ -110,9 +110,13 @@ public final class SessionDirectoryCheck {
         expect("a message alone does not make it busy", false, work.busy("busy1", 1500));
         work.markBusy("busy1", 2000);
         expect("busy after the AI's received", true, work.busy("busy1", 2000));
-        expect("still busy after 10 minutes", true, work.busy("busy1", 2000 + 10 * 60 * 1000));
+        expect("still busy after 4 minutes", true, work.busy("busy1", 2000 + 4 * 60 * 1000));
         expect("no longer busy after the limit", false, work.busy("busy1", 2000 + SessionDirectory.BUSY_LIMIT_MS));
         expect("the copy says busy", true, work.newestFirst(3000).get(0).busy);
+        work.markBusy("busy1", 3000);
+        work.clearBusy("busy1");
+        expect("idle stops the dots without a reply", false, work.busy("busy1", 3500));
+        work.markBusy("busy1", 3600);
         work.addMessage("busy1", SessionDirectory.FROM_CLAUDE, "answer", false, -1, false, 4000);
         expect("not busy after the reply", false, work.busy("busy1", 4000));
         work.markBusy("busy1", 5000);
