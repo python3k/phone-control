@@ -18,6 +18,11 @@ final class DrawingBoard {
         void show(List<DrawShape> shapes);
     }
 
+    // A camera surface that also shows the vision overlay, apart from the drawn scene (it never counts as shapes).
+    interface VisionSurface {
+        void showVision(List<VisionMark> marks);
+    }
+
     interface Listener {
         void cleared(DrawTarget target, String reason);
     }
@@ -29,6 +34,7 @@ final class DrawingBoard {
     private final Map<DrawTarget, Surface> surfaces = new EnumMap<>(DrawTarget.class);
     private final Map<DrawTarget, Integer> counts = new ConcurrentHashMap<>();
     private final Runnable expire = this::expireNow;
+    private List<VisionMark> visionMarks = java.util.Collections.emptyList();
     private volatile Listener listener;
 
     private DrawingBoard() {
@@ -45,6 +51,20 @@ final class DrawingBoard {
     void attach(DrawTarget target, Surface surface) {
         surfaces.put(target, surface);
         surface.show(scenes.get(target).live(now()));
+        if (target.camera && surface instanceof VisionSurface) {
+            ((VisionSurface) surface).showVision(visionMarks);
+        }
+    }
+
+    // The same marks on every camera target shown: their numbers are shares of the camera picture.
+    void showVision(List<VisionMark> marks) {
+        visionMarks = new java.util.ArrayList<>(marks);
+        for (DrawTarget target : DrawTarget.values()) {
+            Surface surface = surfaces.get(target);
+            if (target.camera && surface instanceof VisionSurface) {
+                ((VisionSurface) surface).showVision(visionMarks);
+            }
+        }
     }
 
     void detach(DrawTarget target, Surface surface) {

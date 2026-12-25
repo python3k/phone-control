@@ -9,7 +9,7 @@ import android.view.View;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN }
+    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF }
 
     private static final float GRID = 24f;
     private static final float LIT_BULB_RADIUS = 2.1f;
@@ -144,6 +144,12 @@ final class GlyphView extends View {
             drawTrash(canvas);
         } else if (glyph == Glyph.CHEVRON_DOWN) {
             drawChevronDown(canvas);
+        } else if (glyph == Glyph.SCAN) {
+            drawScan(canvas);
+        } else if (glyph == Glyph.TRANSLATE) {
+            drawTranslate(canvas, true);
+        } else if (glyph == Glyph.TRANSLATE_OFF) {
+            drawTranslate(canvas, false);
         }
         canvas.restore();
     }
@@ -417,5 +423,52 @@ final class GlyphView extends View {
         canvas.drawLine(9.5f, 4.5f, 14.5f, 4.5f, stroke);
         canvas.drawLine(14.5f, 4.5f, 16f, 7f, stroke);
         canvas.drawCircle(12f, 13.5f, 3.6f, fill);
+    }
+
+    // Vision transcription (mockup V1_SCAN): a small picture, a sun and mountains, inside four scan-corner brackets.
+    private void drawScan(Canvas canvas) {
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        stroke.setStrokeWidth(2f);
+        Path corners = new Path();
+        corners.moveTo(2.6f, 6.5f);
+        corners.lineTo(2.6f, 2.6f);
+        corners.lineTo(6.5f, 2.6f);
+        corners.moveTo(17.5f, 2.6f);
+        corners.lineTo(21.4f, 2.6f);
+        corners.lineTo(21.4f, 6.5f);
+        corners.moveTo(21.4f, 17.5f);
+        corners.lineTo(21.4f, 21.4f);
+        corners.lineTo(17.5f, 21.4f);
+        corners.moveTo(6.5f, 21.4f);
+        corners.lineTo(2.6f, 21.4f);
+        corners.lineTo(2.6f, 17.5f);
+        canvas.drawPath(corners, stroke);
+        stroke.setStrokeWidth(1.7f);
+        rect.set(6f, 7.5f, 18f, 16.5f);
+        canvas.drawRoundRect(rect, 1.3f, 1.3f, stroke);
+        canvas.drawCircle(9.5f, 10.6f, 1.4f, fill);
+        Path mountains = new Path();
+        mountains.moveTo(7f, 15.4f);
+        mountains.lineTo(10.3f, 12.9f);
+        mountains.lineTo(12.9f, 14.6f);
+        mountains.lineTo(15.3f, 12.1f);
+        mountains.lineTo(17.2f, 14.6f);
+        stroke.setStrokeWidth(1.4f);
+        canvas.drawPath(mountains, stroke);
+    }
+
+    // Translation, as before commit 702d3a7: a Chinese character and a Latin A; crossed out when off.
+    private void drawTranslate(Canvas canvas, boolean on) {
+        fill.setTextAlign(Paint.Align.CENTER);
+        fill.setTextSize(11f);
+        canvas.drawText("\u6587", 8f, 11.5f, fill);
+        fill.setTextSize(12f);
+        canvas.drawText("A", 16.5f, 20.5f, fill);
+        if (!on) {
+            cut.setStrokeWidth(5.2f);
+            canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, cut);
+            stroke.setStrokeWidth(2.4f);
+            canvas.drawLine(4.5f, 3.5f, 19.5f, 20.5f, stroke);
+        }
     }
 }

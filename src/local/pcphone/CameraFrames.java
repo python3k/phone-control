@@ -155,6 +155,7 @@ final class CameraFrames {
         failuresInARow = 0;
         frameCount++;
         announceFrame(photo, KIND_INTERVAL, frameCount, false);
+        VisionMode.shared.pictureTaken(photo, VisionKind.INTERVAL);
         scheduleNextFrame();
     }
 
@@ -194,6 +195,7 @@ final class CameraFrames {
     }
 
     private void keepSnapshot(CapturedPhoto photo) {
+        VisionMode.shared.pictureTaken(photo, VisionKind.SNAPSHOT);
         frameCount++;
         int id = frameCount;
         AppLog.info("delegate to storage: save picture id=" + id);

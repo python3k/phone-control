@@ -179,9 +179,9 @@ pcphone say --thread 42 "Answer"     # answers in the thread under message 42
 A message the user types in a thread arrives through `pcphone listen` as `[typed] [thread:42] text`.
 
 Only the user can delete a chat message: tap it, then Delete. It stays in place as "message deleted by user" (its text
-and earlier versions are gone, also from storage) and can no longer be edited. The session that owns it gets the event
-`message_deleted` with the id (never the text); `pcphone listen` prints `[message 42 deleted by the user]`. There is no
-protocol command to delete, and clearing the whole chat history is only in the app's settings.
+and earlier versions are gone, also from storage) and can no longer be edited. The assistant is not told (that would
+cost it tokens for nothing). There is no protocol command to delete, and clearing the whole chat history is only in the
+app's settings.
 
 To rename or delete a whole conversation, swipe in the menu from the left edge and long-press it. **Rename** keeps
 your name, also when the tab renames itself later (leave it empty to go back to the automatic name); the assistant
@@ -206,7 +206,68 @@ assistant can look through the back camera in three ways:
 
 `pcphone camera-watch` prints one JSON line per new picture and saves it as a file, for example
 `{"frame":12,"kind":"interval","file":"/tmp/pcphone-camera/frame-12.jpg","width":960,"height":1280,"source":"preview"}`;
-snapshots carry `"source":"photo"`.
+snapshots carry `"source":"photo"`. Interval frames never push a full still out of `pcphone photo`'s slot: for a minute
+after a still, `pcphone photo more|small|...` still works on that still, while camera-watch fetches each frame with
+`photo newest LEVEL`.
+
+## Vision transcription
+
+Vision transcription turns what the camera sees into known objects that stay on the camera picture as you turn the
+phone. The AI host looks at each picture once; the app remembers what was found, and where, for the rest of the
+session, so turning back to something shows it again without asking the AI.
+
+- **The button**: the scan button (a small picture inside four scan corners) beside the camera buttons on the floating
+  panel, right of the bubble, under the camera button. A yellow ring shows it is on. Next to the bubble on the left, the
+  translation button (文 A) switches English translation of text on and off (off by default). Both are greyed while
+  the camera is off. The same from the command line: `pcphone vision on|off|status|clear`, `pcphone translation on|off`.
+- **Continuous or one-shot**: with vision on, every picture joins one first-in-first-out queue: the interval pictures
+  (the infinity button: continuous) and the camera button's snapshots (one-shot). A snapshot goes to the back of the
+  same queue. The AI host works through the queue one picture at a time, so the picture gets richer step by step.
+  Switching continuous off stops new interval pictures, but the queue keeps draining. The queue holds 20; over that the
+  oldest interval picture is dropped, never a snapshot (`vision_dropped` in `pcphone status`).
+- **What you see**: each object gets a yellow outline and a small label; text is outlined with its original words, or,
+  with translation on, covered by a dark box with the English translation. A chip at the top left says what is going
+  on: `🔍 transcribing · 3 waiting · 5 known`, `🔍 finishing queue · 1 waiting · 6 known`, `✓ up to date · 6 known`,
+  or `⏸ no AI watching` when no AI host takes the items.
+- **Session only**: the queue and the known objects live in memory only, never on disk. They go with `pcphone vision
+  clear`, when another conversation is selected (or the selected one goes offline or is deleted) and when the app quits.
+  Switching vision off hides the overlay and stops adding pictures; what is known stays until the session ends.
+
+What the AI host does (any host can, through the protocol): run `pcphone vision-watch` while vision is on. It prints one
+JSON line per item and waits for the answer before handing out the next:
+
+```
+{"id":7,"kind":"interval","file":"/tmp/pcphone-camera/vision/item-7.jpg","width":960,"height":1280,"translate":false,
+ "waiting":2,"known":[{"id":3,"label":"coffee cup","kind":"object","box":{"x":0.61,"y":0.7,"w":0.18,"h":0.16}}],"rules":"..."}
+```
+
+`known` lists the objects already known that should be in this picture, at their projected place, so the host adds new
+objects or detail instead of repeating them. It answers with the objects it found (boxes are 0..1 of the picture):
+
+```bash
+pcphone vision-result 7 '{"objects":[{"label":"menu","kind":"text","text":"CARTE DU JOUR","box":{"x":0.1,"y":0.05,"w":0.8,"h":0.1}},
+  {"same_as":3,"detail":"white, half full"}]}'
+pcphone vision-skip 7          # nothing useful in it
+```
+
+Fields: `label`, `kind` (`text` or `object`), `text` (the original words of a text), `translation` (English, only when
+the item says `"translate":true`), `detail`, `box`, and `same_as` (the id of a known object it refines; then no box is
+needed). People are labelled only `person`, never who they are: the app cannot check this, the protocol asks it. When
+translation is switched on, the known texts without a translation come as one item of kind `translate` with `texts`
+and no picture; answer it with `same_as` and `translation` per text. An item without an answer within 120 s is
+offered once more, then dropped. `pcphone vision-next` hands out one item without watching.
+
+How it works: each picture keeps the phone's orientation at capture (the rotation-vector sensor), the lens's field of
+view (focal length and sensor size from the camera, or an assumed 24 mm equivalent; `vision_fov_source` in `pcphone
+vision status`) and how the picture was turned. A box becomes a direction in the world; objects with the same label
+and kind in nearly the same direction are merged, keeping the richest text and detail. The overlay projects the known
+directions back into the picture with the current orientation, at most 10 times a second and only when the phone has
+turned.
+
+Limits: P1 is for a **stationary** camera (3DoF): it is accurate when you turn the phone from one spot. Walking or
+moving sideways makes the placements drift, since the app knows directions, not distances. The store already has room
+for where each object was seen from and how far it is, for a later placement that follows the phone with GPS (walking,
+as a passenger) or ARCore; the app has no location permission yet.
 
 ## Drawing
 

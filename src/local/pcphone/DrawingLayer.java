@@ -13,7 +13,7 @@ import java.util.List;
 
 // Draws one target's shapes on a Canvas. It never takes a touch, so taps reach the views below it. It redraws on its
 // own only while a stroke is being traced on or fading out; otherwise only when the scene changes.
-class DrawingLayer extends View implements DrawingBoard.Surface {
+class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.VisionSurface {
 
     interface Area {
         // null while there is nothing to draw on (no camera picture yet)
@@ -21,6 +21,10 @@ class DrawingLayer extends View implements DrawingBoard.Surface {
     }
 
     private static final int LABEL_BACKDROP = 0xB0000000;
+    private static final int VISION_YELLOW = 0xFFFFD400;
+    private static final int VISION_COVER = 0xEB191923;
+    private static final int VISION_CHIP = 0xE014141E;
+    private static final int VISION_CHIP_EDGE = 0xFF444444;
 
     private final Area area;
     private final float density;
@@ -30,6 +34,10 @@ class DrawingLayer extends View implements DrawingBoard.Surface {
     private final Paint backdrop = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private List<DrawShape> shapes = new ArrayList<>();
+    private List<VisionMark> marks = new ArrayList<>();
+    private final Paint visionFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint visionLine = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint visionWords = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     DrawingLayer(Context context, Area area) {
         super(context);
@@ -52,15 +60,24 @@ class DrawingLayer extends View implements DrawingBoard.Surface {
     }
 
     @Override
+    public void showVision(List<VisionMark> wanted) {
+        marks = new ArrayList<>(wanted);
+        invalidate();
+    }
+
+    @Override
     protected void onDraw(Canvas canvas) {
         PictureFit fit = area.of(getWidth(), getHeight());
-        if (fit == null || shapes.isEmpty()) {
+        if (fit == null || (shapes.isEmpty() && marks.isEmpty())) {
             return;
         }
         long now = SystemClock.uptimeMillis();
         boolean moving = false;
         canvas.save();
         canvas.clipRect(fit.left, fit.top, fit.left + fit.width, fit.top + fit.height);
+        for (VisionMark mark : marks) {
+            drawVision(canvas, mark, fit);
+        }
         for (DrawShape shape : shapes) {
             float alpha = shape.alphaAt(now);
             if (alpha <= 0f) {
@@ -99,6 +116,74 @@ class DrawingLayer extends View implements DrawingBoard.Surface {
         if (shape.label != null) {
             drawLabel(canvas, shape.label, at[0], at[1], 14f, shape.color, alpha, true);
         }
+    }
+
+    // The vision overlay as in the approved mockup: text covered by a dark box with its yellow translation (T1),
+    // objects outlined in yellow with a small dark label, and the status chip at the top left.
+    private void drawVision(Canvas canvas, VisionMark mark, PictureFit fit) {
+        if (mark.kind == VisionMark.Kind.CHIP) {
+            drawChip(canvas, mark.text, fit);
+            return;
+        }
+        RectF box = new RectF(fit.x((float) mark.box.x), fit.y((float) mark.box.y),
+            fit.x((float) (mark.box.x + mark.box.w)), fit.y((float) (mark.box.y + mark.box.h)));
+        if (mark.kind == VisionMark.Kind.COVER) {
+            visionFill.setColor(VISION_COVER);
+            canvas.drawRoundRect(box, 4 * density, 4 * density, visionFill);
+            float size = Math.max(9 * scaledDensity, Math.min(18 * scaledDensity, box.height() * 0.7f));
+            visionWords.setTextSize(size);
+            visionWords.setColor(VISION_YELLOW);
+            visionWords.setTextAlign(Paint.Align.CENTER);
+            String text = fitted(mark.text, visionWords, box.width() - 4 * density);
+            Paint.FontMetrics metrics = visionWords.getFontMetrics();
+            canvas.drawText(text, box.centerX(), box.centerY() - (metrics.ascent + metrics.descent) / 2, visionWords);
+            visionWords.setTextAlign(Paint.Align.LEFT);
+            return;
+        }
+        visionLine.setStyle(Paint.Style.STROKE);
+        visionLine.setColor(VISION_YELLOW);
+        visionLine.setStrokeWidth(2.5f * density);
+        canvas.drawRoundRect(box, 6 * density, 6 * density, visionLine);
+        visionWords.setTextSize(11 * scaledDensity);
+        visionWords.setColor(VISION_YELLOW);
+        String label = fitted(mark.text, visionWords, Math.max(box.width(), 120 * density));
+        Paint.FontMetrics metrics = visionWords.getFontMetrics();
+        float pad = 5 * density;
+        float height = metrics.descent - metrics.ascent + 2 * density;
+        float top = box.top - height - 2 * density >= fit.top ? box.top - height - 2 * density : box.top + 2 * density;
+        RectF backing = new RectF(box.left, top, box.left + visionWords.measureText(label) + 2 * pad, top + height);
+        visionFill.setColor(VISION_COVER);
+        canvas.drawRoundRect(backing, 4 * density, 4 * density, visionFill);
+        canvas.drawText(label, backing.left + pad, top + density - metrics.ascent, visionWords);
+    }
+
+    private void drawChip(Canvas canvas, String text, PictureFit fit) {
+        visionWords.setTextSize(12 * scaledDensity);
+        visionWords.setColor(0xFFFFFFFF);
+        Paint.FontMetrics metrics = visionWords.getFontMetrics();
+        float pad = 10 * density;
+        float inset = 8 * density;
+        String shown = fitted(text, visionWords, fit.width - 2 * inset - 2 * pad);
+        RectF chip = new RectF(fit.left + inset, fit.top + inset, fit.left + inset + visionWords.measureText(shown) + 2 * pad,
+            fit.top + inset + metrics.descent - metrics.ascent + 10 * density);
+        visionFill.setColor(VISION_CHIP);
+        canvas.drawRoundRect(chip, chip.height() / 2, chip.height() / 2, visionFill);
+        visionLine.setStyle(Paint.Style.STROKE);
+        visionLine.setColor(VISION_CHIP_EDGE);
+        visionLine.setStrokeWidth(density);
+        canvas.drawRoundRect(chip, chip.height() / 2, chip.height() / 2, visionLine);
+        canvas.drawText(shown, chip.left + pad, chip.top + 5 * density - metrics.ascent, visionWords);
+    }
+
+    private static String fitted(String text, Paint paint, float width) {
+        if (text == null) {
+            return "";
+        }
+        if (paint.measureText(text) <= width) {
+            return text;
+        }
+        int keep = paint.breakText(text, true, Math.max(0, width - paint.measureText("\u2026")), null);
+        return text.substring(0, Math.max(0, keep)) + "\u2026";
     }
 
     private void drawStroke(Canvas canvas, float[] points) {

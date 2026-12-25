@@ -20,14 +20,25 @@ final class CapturedPhoto {
     private final int rotationDegrees;
     private final long capturedAtMs;
     private final CameraSource source;
+    private final int deviceTurn;
 
     CapturedPhoto(byte[] sensorJpeg, int sensorWidth, int sensorHeight, int rotationDegrees, long capturedAtMs, CameraSource source) {
+        this(sensorJpeg, sensorWidth, sensorHeight, rotationDegrees, capturedAtMs, source, 0);
+    }
+
+    // deviceTurn: the quarter turn (0, 90, 180, 270) the upright picture got for how the phone was held
+    CapturedPhoto(byte[] sensorJpeg, int sensorWidth, int sensorHeight, int rotationDegrees, long capturedAtMs, CameraSource source, int deviceTurn) {
         this.sensorJpeg = sensorJpeg;
         this.sensorWidth = sensorWidth;
         this.sensorHeight = sensorHeight;
         this.rotationDegrees = rotationDegrees;
         this.capturedAtMs = capturedAtMs;
         this.source = source;
+        this.deviceTurn = deviceTurn;
+    }
+
+    int deviceTurn() {
+        return deviceTurn;
     }
 
     static CapturedPhoto fromFile(byte[] sensorJpeg, PictureName name) {

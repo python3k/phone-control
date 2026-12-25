@@ -36,6 +36,8 @@ public class CameraService extends Service {
     private boolean switching;
     private static final int NO_ROTATION_YET = -1;
     private volatile int shownRotation = NO_ROTATION_YET;
+    private volatile int shownWidth;
+    private volatile int shownHeight;
     private static final long SWITCH_CLOSE_WAIT_MS = 1500;
 
     @Override
@@ -117,6 +119,38 @@ public class CameraService extends Service {
         CameraService service = current;
         LiveCamera camera = service == null ? null : service.live;
         return camera == null ? "" : camera.frameSizeText();
+    }
+
+    // How the camera looks now, for the vision overlay: null while it is not running or no picture was shown yet.
+    static CameraView view() {
+        CameraService service = current;
+        LiveCamera camera = service == null ? null : service.live;
+        if (camera == null || !service.ready || service.shownWidth == 0) {
+            return null;
+        }
+        CameraFov fov = camera.fov();
+        return new CameraView(fov == null ? CameraFov.assumed(lens) : fov, camera.deviceTurn(), service.shownWidth, service.shownHeight);
+    }
+
+    static CameraFov currentFov() {
+        CameraService service = current;
+        LiveCamera camera = service == null ? null : service.live;
+        CameraFov fov = camera == null ? null : camera.fov();
+        return fov == null ? CameraFov.assumed(lens) : fov;
+    }
+
+    static final class CameraView {
+        final CameraFov fov;
+        final int turn;
+        final int width;
+        final int height;
+
+        CameraView(CameraFov fov, int turn, int width, int height) {
+            this.fov = fov;
+            this.turn = turn;
+            this.width = width;
+            this.height = height;
+        }
     }
 
     boolean focusOn(FocusSpot spot) {
@@ -236,6 +270,8 @@ public class CameraService extends Service {
     private void showPreview(PreviewFrame frame) {
         int previous = shownRotation;
         shownRotation = frame.rotation;
+        shownWidth = frame.picture.getWidth();
+        shownHeight = frame.picture.getHeight();
         if (previous != NO_ROTATION_YET && previous != frame.rotation) {
             mainHandler.post(() -> DrawingBoard.shared.cameraChanged("rotation"));
         }

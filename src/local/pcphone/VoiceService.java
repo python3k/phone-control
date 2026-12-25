@@ -60,7 +60,7 @@ public class VoiceService extends Service {
         "muted_by_user", "paused", "listening", "speaking", "transcribing", "captions_on",
         "audio_route", "car_route", "car_route_blocked_by", "voice_output", "voice_output_reason", "microphone_silent", "phone_microphone_muted",
         "claude_connected", "barge_in", "call_guard", "call_active", "whisper_model", "whisper_languages", "wait_s",
-        "camera_mode", "camera_interval_on", "camera_interval_s", "camera_source"
+        "camera_mode", "camera_interval_on", "camera_interval_s", "camera_source", "vision_on", "translation_on"
     };
     private static final int PORT = 47321;
     private static final String CHANNEL_ID = "pcphone";
@@ -101,6 +101,8 @@ public class VoiceService extends Service {
     static final String ACTION_TOGGLE_MUTE = "local.pcphone.TOGGLE_MUTE";
     static final String ACTION_TOGGLE_SOUND = "local.pcphone.TOGGLE_SOUND";
     static final String ACTION_SNAPSHOT = "local.pcphone.SNAPSHOT";
+    static final String ACTION_TOGGLE_VISION = "local.pcphone.TOGGLE_VISION";
+    static final String ACTION_TOGGLE_TRANSLATION = "local.pcphone.TOGGLE_TRANSLATION";
     static final String ACTION_TOGGLE_CAPTIONS = "local.pcphone.TOGGLE_CAPTIONS";
     static final String ACTION_DIAGNOSE_TAP = "local.pcphone.DIAGNOSE_TAP";
     static final String ACTION_CONFIG = "local.pcphone.CONFIG";
@@ -136,12 +138,14 @@ public class VoiceService extends Service {
     private static final long SESSIONS_SAVE_DELAY_MS = 1000;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private String visionSessionId;
     private boolean cameraReceiverRegistered;
     private final CameraFrames cameraFrames = new CameraFrames(this, this::broadcastRaw, this::reportCameraError);
     private final BroadcastReceiver cameraModeReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             cameraFrames.cameraChanged();
+            VisionMode.shared.cameraChanged();
         }
     };
     private final List<PrintWriter> clients = new CopyOnWriteArrayList<>();
@@ -237,6 +241,7 @@ public class VoiceService extends Service {
         if (!started) {
             started = true;
             DrawingBoard.shared.listen((target, reason) -> broadcast(event("draw_cleared").put("target", target.code).put("reason", reason)));
+            VisionMode.shared.start(this);
             SharedPreferences settings = getSharedPreferences(SETTINGS, MODE_PRIVATE);
             waitMs = settings.getLong(WAIT_KEY, DEFAULT_WAIT_MS);
             cameraFrames.setIntervalSource(CameraSource.forInterval(settings.getString(CAMERA_SOURCE_KEY, CameraSource.INTERVAL_DEFAULT.code())));
@@ -297,10 +302,20 @@ public class VoiceService extends Service {
             setSound(!soundOn, "switched on the floating panel");
         } else if (ACTION_SNAPSHOT.equals(action)) {
             cameraFrames.takeSnapshot();
+        } else if (ACTION_TOGGLE_VISION.equals(action)) {
+            reportVisionRefusal(VisionMode.shared.setOn(!VisionMode.shared.on(), "switched on the floating panel"));
+        } else if (ACTION_TOGGLE_TRANSLATION.equals(action)) {
+            reportVisionRefusal(VisionMode.shared.setTranslation(!VisionMode.shared.translationOn(), "switched on the floating panel"));
         } else if (ACTION_TOGGLE_CAPTIONS.equals(action)) {
             toggleCaptions();
         } else if (ACTION_DIAGNOSE_TAP.equals(action)) {
             requestDiagnose();
+        }
+    }
+
+    private void reportVisionRefusal(String refusal) {
+        if (refusal != null) {
+            reportCameraError(refusal);
         }
     }
 
@@ -314,6 +329,8 @@ public class VoiceService extends Service {
         AppLog.info("voice service is stopping");
         running = false;
         DrawingBoard.shared.listen(null);
+        VisionMode.shared.setOn(false, "the app quits");
+        VisionMode.shared.clear("the app quits");
         captionsNow = false;
         if (audioManager != null) {
             audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
@@ -676,6 +693,7 @@ public class VoiceService extends Service {
         AtomicReference<String> sessionName = new AtomicReference<>(SessionDirectory.UNNAMED);
         AtomicBoolean explicitName = new AtomicBoolean();
         AtomicBoolean sessionOpened = new AtomicBoolean();
+        AtomicReference<Object> visionWatcher = new AtomicReference<>();
         try (Socket open = socket;
              BufferedReader reader = new BufferedReader(new InputStreamReader(open.getInputStream(), StandardCharsets.UTF_8));
              PrintWriter out = new PrintWriter(new OutputStreamWriter(open.getOutputStream(), StandardCharsets.UTF_8), true)) {
@@ -754,6 +772,12 @@ public class VoiceService extends Service {
                     new JobCommand(this, json -> sendTo(out, json)).run(command.trim());
                 } else if (SavedPicturesCommand.handles(command.trim())) {
                     new SavedPicturesCommand(this, json -> sendTo(out, json)).run(command.trim());
+                } else if (VisionCommand.handles(command.trim())) {
+                    String visionLine = command.trim();
+                    if (visionLine.equals("vision-watch")) {
+                        visionWatcher.set(out);
+                    }
+                    mainHandler.post(() -> new VisionCommand(out, json -> sendTo(out, json)).run(visionLine));
                 } else if (DrawCommand.handles(command.trim())) {
                     String drawLine = command.trim();
                     mainHandler.post(() -> new DrawCommand(json -> sendTo(out, json)).run(drawLine));
@@ -775,6 +799,10 @@ public class VoiceService extends Service {
             clientSessions.keySet().removeIf(client -> !clients.contains(client));
             if (subscribed.get()) {
                 mainHandler.post(() -> changeSubscribers(-1));
+            }
+            Object watcher = visionWatcher.get();
+            if (watcher != null) {
+                mainHandler.post(() -> VisionMode.shared.unwatch(watcher));
             }
             if (sessionOpened.get()) {
                 String closedId = sessionId.get();
@@ -1049,7 +1077,6 @@ public class VoiceService extends Service {
             unreadPhrases.removeIf(phrase -> phrase.id == undelivered && phrase.forSession(sessionId));
         }
         publishSessions();
-        broadcastTo(event("message_deleted").put("id", messageId).put("by", "user"), sessionId);
     }
 
     // Reached only by the menu's Rename (this service is not exported), never by a socket command.
@@ -1108,6 +1135,16 @@ public class VoiceService extends Service {
         return id;
     }
 
+    // Vision objects belong to the selected conversation: once another one is selected, or none (it went offline or
+    // was deleted), the session has ended and they go.
+    private void endVisionSessionIfSwitched() {
+        String selected = sessions.selected();
+        if (visionSessionId != null && !visionSessionId.equals(selected)) {
+            VisionMode.shared.clear("the conversation changed");
+        }
+        visionSessionId = selected;
+    }
+
     private JSONObject sessionsJson() {
         JSONObjectBuilder builder = event("sessions");
         org.json.JSONArray list = new org.json.JSONArray();
@@ -1126,6 +1163,7 @@ public class VoiceService extends Service {
     }
 
     private void publishSessions() {
+        endVisionSessionIfSwitched();
         sessionsNow = Collections.unmodifiableList(sessions.newestFirst(System.currentTimeMillis()));
         sendBroadcast(new Intent(ACTION_SESSIONS_CHANGED).setPackage(getPackageName()));
         mainHandler.removeCallbacks(saveSessionsTask);
@@ -2060,6 +2098,12 @@ public class VoiceService extends Service {
         builder.put("camera_test_route", CameraEye.route.name());
         builder.put("camera_test_result", CameraEye.lastResult);
         builder.put("draw_shapes", new JSONObject(DrawingBoard.shared.counts()));
+        builder.put("vision_on", VisionMode.shared.on());
+        builder.put("translation_on", VisionMode.shared.translationOn());
+        builder.put("vision_queue", VisionMode.shared.waiting());
+        builder.put("vision_busy", VisionMode.shared.busy());
+        builder.put("vision_known", VisionMode.shared.known());
+        builder.put("vision_dropped", VisionMode.shared.dropped());
         builder.put("stalls", stalls);
         builder.put("capture_frames", whisperListening.frameCount());
         builder.put("capture_gated_frames", whisperListening.gatedFrameCount());

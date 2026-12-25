@@ -14,6 +14,7 @@ final class PhotoCommand {
 
     private static final String DISCARD = "discard";
     private static final String HEAVIER = "more";
+    private static final String NEWEST = "newest ";
     private static final Executor ENCODER = Executors.newSingleThreadExecutor();
 
     private final Consumer<JSONObject> reply;
@@ -30,6 +31,8 @@ final class PhotoCommand {
             } else if (choice.equals(DISCARD)) {
                 HeldPhoto.discard();
                 reply.accept(answer(true));
+            } else if (choice.startsWith(NEWEST)) {
+                sendNewest(PhotoLevel.fromCode(choice.substring(NEWEST.length()).trim()));
             } else if (choice.equals(HEAVIER)) {
                 sendHeld(HeldPhoto.lastSentLevel().nextHeavier());
             } else {
@@ -55,6 +58,21 @@ final class PhotoCommand {
             return;
         }
         encodeAndReply(photo, level);
+    }
+
+    private void sendNewest(PhotoLevel level) {
+        CapturedPhoto photo = HeldPhoto.freshNewest();
+        if (photo == null) {
+            fail("no recent picture");
+            return;
+        }
+        ENCODER.execute(() -> {
+            try {
+                reply.accept(encoded(photo, level));
+            } catch (OutOfMemoryError e) {
+                fail("not enough memory for level " + level.code() + ", use a lighter level");
+            }
+        });
     }
 
     private void encodeAndReply(CapturedPhoto photo, PhotoLevel level) {

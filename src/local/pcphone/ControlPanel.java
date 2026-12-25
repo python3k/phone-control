@@ -58,6 +58,8 @@ final class ControlPanel {
     private static final int ACK_PULSE_CYCLES = 4; // provisional: bright and back to normal this many times in that time
     private static final int FIX_ARMED_RING = 0xFFE65100;
     private static final int FIX_ARMED_RING_DP = 3;
+    private static final int VISION_RING = 0xFFFFD400;
+    private static final int VISION_RING_DP = 3;
     private static final String PREFERENCES = "control_panel";
     private static final String PREFERENCE_X = "bubble_x";
     private static final String PREFERENCE_Y = "bubble_y";
@@ -75,6 +77,8 @@ final class ControlPanel {
     private final Runnable onCameraInterval;
     private final Runnable onScreenshot;
     private final Runnable onDiagnose;
+    private final Runnable onVision;
+    private final Runnable onTranslation;
     private final Handler touchHandler = new Handler(Looper.getMainLooper());
     private final float density;
     private final FrameLayout root;
@@ -87,6 +91,9 @@ final class ControlPanel {
     private final GlyphView intervalIcon;
     private final FrameLayout interval;
     private final FrameLayout snapshot;
+    private final FrameLayout vision;
+    private final FrameLayout translation;
+    private final GlyphView translationIcon;
     private final FrameLayout screenshot;
     private final FrameLayout diagnose;
     private final FrameLayout termux;
@@ -115,6 +122,8 @@ final class ControlPanel {
     private boolean claudeConnected;
     private boolean cameraOn;
     private boolean cameraIntervalOn;
+    private boolean visionOn;
+    private boolean translationOn;
     private boolean captionsOn;
     private boolean diagnoseFixArmed;
     private boolean eyeLongPressFired;
@@ -129,7 +138,7 @@ final class ControlPanel {
     private float lastRawY;
 
     ControlPanel(Context context, WindowManager windowManager, Runnable onMuteSwitch, Runnable onSoundSwitch,
-                 Runnable onCameraEye, Runnable onCameraEyeLongPress, Runnable onCameraInterval, Runnable onSnapshot, Runnable onOpenTermux, Runnable onToggleCaptions, Runnable onOpenSettings, Runnable onScreenshot, Runnable onDiagnose) {
+                 Runnable onCameraEye, Runnable onCameraEyeLongPress, Runnable onCameraInterval, Runnable onSnapshot, Runnable onOpenTermux, Runnable onToggleCaptions, Runnable onOpenSettings, Runnable onScreenshot, Runnable onDiagnose, Runnable onVision, Runnable onTranslation) {
         this.context = context;
         this.windowManager = windowManager;
         this.onMuteSwitch = onMuteSwitch;
@@ -143,6 +152,8 @@ final class ControlPanel {
         this.onCameraInterval = onCameraInterval;
         this.onScreenshot = onScreenshot;
         this.onDiagnose = onDiagnose;
+        this.onVision = onVision;
+        this.onTranslation = onTranslation;
         this.density = context.getResources().getDisplayMetrics().density;
         root = new FrameLayout(context);
         bubble = new FrameLayout(context);
@@ -162,6 +173,12 @@ final class ControlPanel {
         GlyphView snapshotIcon = new GlyphView(context);
         snapshotIcon.setGlyph(GlyphView.Glyph.SNAPSHOT);
         snapshot = option(snapshotIcon);
+        GlyphView visionIcon = new GlyphView(context);
+        visionIcon.setGlyph(GlyphView.Glyph.SCAN);
+        vision = option(visionIcon);
+        translationIcon = new GlyphView(context);
+        translationIcon.setGlyph(GlyphView.Glyph.TRANSLATE_OFF);
+        translation = option(translationIcon);
         GlyphView termuxIcon = new GlyphView(context);
         termuxIcon.setGlyph(GlyphView.Glyph.TERMINAL);
         termux = option(termuxIcon);
@@ -208,6 +225,8 @@ final class ControlPanel {
         eye.setOnTouchListener((view, motion) -> onEyeTouch(view, motion));
         interval.setOnTouchListener((view, motion) -> onTapTouch(view, motion, cameraOn, onCameraInterval));
         snapshot.setOnTouchListener((view, motion) -> onTapTouch(view, motion, cameraOn, onSnapshot));
+        vision.setOnTouchListener((view, motion) -> onTapTouch(view, motion, cameraOn, onVision));
+        translation.setOnTouchListener((view, motion) -> onTapTouch(view, motion, cameraOn, onTranslation));
         termux.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onOpenTermux));
         captions.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onToggleCaptions));
         settings.setOnTouchListener((view, motion) -> onTapTouch(view, motion, true, onOpenSettings));
@@ -218,6 +237,8 @@ final class ControlPanel {
         root.addView(eye);
         root.addView(interval);
         root.addView(snapshot);
+        root.addView(vision);
+        root.addView(translation);
         root.addView(termux);
         root.addView(captions);
         root.addView(settings);
@@ -344,6 +365,12 @@ final class ControlPanel {
         applyLook();
     }
 
+    void setVisionState(boolean on, boolean translating) {
+        visionOn = on;
+        translationOn = translating;
+        applyLook();
+    }
+
     private void applyLook() {
         GradientDrawable bubbleShape = circle(RED);
         bubble.setBackground(bubbleShape);
@@ -353,6 +380,10 @@ final class ControlPanel {
         intervalIcon.setGlyph(cameraIntervalOn ? GlyphView.Glyph.INTERVAL : GlyphView.Glyph.INTERVAL_OFF);
         interval.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
         snapshot.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
+        vision.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
+        translation.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
+        vision.setBackground(visionLook());
+        translationIcon.setGlyph(translationOn ? GlyphView.Glyph.TRANSLATE : GlyphView.Glyph.TRANSLATE_OFF);
         captionsIcon.setGlyph(captionsOn ? GlyphView.Glyph.CAPTIONS : GlyphView.Glyph.CAPTIONS_OFF);
         GradientDrawable diagnoseShape = circle(RED);
         if (diagnoseFixArmed) {
@@ -360,6 +391,15 @@ final class ControlPanel {
         }
         diagnose.setBackground(diagnoseShape);
         applyDot();
+    }
+
+    // Vision on: a yellow ring around the red button (mockup V1_SCAN).
+    private GradientDrawable visionLook() {
+        GradientDrawable shape = circle(RED);
+        if (visionOn) {
+            shape.setStroke(dp(VISION_RING_DP), VISION_RING);
+        }
+        return shape;
     }
 
     private void applyMouth() {
@@ -386,6 +426,8 @@ final class ControlPanel {
         eye.setVisibility(visibility);
         interval.setVisibility(visibility);
         snapshot.setVisibility(visibility);
+        vision.setVisibility(visibility);
+        translation.setVisibility(visibility);
         termux.setVisibility(visibility);
         captions.setVisibility(visibility);
         settings.setVisibility(visibility);
@@ -395,6 +437,8 @@ final class ControlPanel {
         place(eye, 0, -NEAR_DP, OPTION_DP);
         place(interval, -NEAR_DP, -NEAR_DP, OPTION_DP);
         place(snapshot, NEAR_DP, -NEAR_DP, OPTION_DP);
+        place(vision, NEAR_DP, 0, OPTION_DP);
+        place(translation, -NEAR_DP, 0, OPTION_DP);
         place(mute, 0, NEAR_DP, OPTION_DP);
         place(sound, NEAR_DP, NEAR_DP, OPTION_DP);
         place(termux, 0, 2 * NEAR_DP, OPTION_DP);
@@ -605,12 +649,12 @@ final class ControlPanel {
         if (type == MotionEvent.ACTION_DOWN && enabledNow) {
             view.setBackground(circle(PRESSED_COLOR));
         } else if (type == MotionEvent.ACTION_UP) {
-            view.setBackground(circle(RED));
+            view.setBackground(view == vision ? visionLook() : circle(RED));
             if (enabledNow) {
                 action.run();
             }
         } else if (type == MotionEvent.ACTION_CANCEL) {
-            view.setBackground(circle(RED));
+            view.setBackground(view == vision ? visionLook() : circle(RED));
         }
         return true;
     }

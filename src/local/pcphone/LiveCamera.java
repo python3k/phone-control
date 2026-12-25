@@ -76,6 +76,7 @@ final class LiveCamera {
     private Consumer<String> pendingFrameFailure;
     private int sensorOrientation;
     private volatile int deviceOrientation;
+    private volatile CameraFov fov;
     private long lastPreviewAtMs;
     private boolean closed;
     private Consumer<CapturedPhoto> pendingPhoto;
@@ -224,6 +225,7 @@ final class LiveCamera {
             }
             CameraCharacteristics characteristics = manager.getCameraCharacteristics(cameraId);
             sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION);
+            fov = fovOf(characteristics);
             tapFocus = new TapFocus(characteristics);
             StreamConfigurationMap map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
             jpegSize = largestFourByThree(map.getOutputSizes(ImageFormat.JPEG));
@@ -387,7 +389,7 @@ final class LiveCamera {
         Consumer<CapturedPhoto> deliver = pendingPhoto;
         pendingPhoto = null;
         pendingFailure = null;
-        deliver.accept(new CapturedPhoto(bytes, jpegSize.getWidth(), jpegSize.getHeight(), uprightRotation(), SystemClock.elapsedRealtime(), CameraSource.PHOTO));
+        deliver.accept(new CapturedPhoto(bytes, jpegSize.getWidth(), jpegSize.getHeight(), uprightRotation(), SystemClock.elapsedRealtime(), CameraSource.PHOTO, deviceOrientation));
     }
 
     private void openFrameReader(Size[] yuvSizes, Size previewSize) {
@@ -429,7 +431,7 @@ final class LiveCamera {
         image.close();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         new YuvImage(nv21, ImageFormat.NV21, width, height, null).compressToJpeg(new Rect(0, 0, width, height), FRAME_JPEG_QUALITY, out);
-        finishFrame(new CapturedPhoto(out.toByteArray(), width, height, uprightRotation(), SystemClock.elapsedRealtime(), CameraSource.PREVIEW));
+        finishFrame(new CapturedPhoto(out.toByteArray(), width, height, uprightRotation(), SystemClock.elapsedRealtime(), CameraSource.PREVIEW, deviceOrientation));
     }
 
     private void deliverPaneFrame(Consumer<CapturedPhoto> onPhoto, Consumer<String> onFailure) {
@@ -440,7 +442,7 @@ final class LiveCamera {
         }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         upright.compress(Bitmap.CompressFormat.JPEG, FRAME_JPEG_QUALITY, out);
-        onPhoto.accept(new CapturedPhoto(out.toByteArray(), upright.getWidth(), upright.getHeight(), 0, SystemClock.elapsedRealtime(), CameraSource.PREVIEW));
+        onPhoto.accept(new CapturedPhoto(out.toByteArray(), upright.getWidth(), upright.getHeight(), 0, SystemClock.elapsedRealtime(), CameraSource.PREVIEW, deviceOrientation));
     }
 
     private void finishFrame(CapturedPhoto frame) {
@@ -518,6 +520,24 @@ final class LiveCamera {
             }
         }
         return out;
+    }
+
+    private CameraFov fovOf(CameraCharacteristics characteristics) {
+        float[] focal = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+        android.util.SizeF sensor = characteristics.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+        if (focal == null || focal.length == 0 || sensor == null) {
+            return CameraFov.assumed(lens);
+        }
+        return CameraFov.fromCamera(focal[0], sensor.getWidth(), sensor.getHeight(), lens.zoom(), lens);
+    }
+
+    // null until the camera has opened
+    CameraFov fov() {
+        return fov;
+    }
+
+    int deviceTurn() {
+        return deviceOrientation;
     }
 
     private int uprightRotation() {

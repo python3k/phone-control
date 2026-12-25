@@ -72,7 +72,7 @@ No component sets `android:process`, so all of them run in one process. Conseque
   (`id N`); with it the same session can replace the text in place (`pcphone edit ID TEXT`, nothing spoken, earlier
   versions kept, only Claude's own messages, refused once the user deleted it) or answer in its thread (`pcphone say
   --thread ID TEXT`). Deleting a message, and clearing the chat history, is not in the protocol: only the app's own
-  screens can do it, and the owning session is told with `message_deleted id=N` (no text). A conversation
+  screens can do it, and the assistant is not told. A conversation
   keeps 200 messages; over that the oldest message without thread replies goes first, so a reply never loses its parent.
 - Renaming and deleting a whole conversation are not in the protocol either: the menu's long-press sends a
   non-exported intent to `VoiceService`. A user name is stored (`R` line) and wins over later `hello` names, which are
@@ -82,6 +82,12 @@ No component sets `android:process`, so all of them run in one process. Conseque
   accessibility overlay, `ScreenDrawing`), `camera-chat` or `camera-pane` (a `DrawingLayer` over the camera picture).
   `DrawingBoard` keeps one scene per target and removes shapes when their time is up; the rules (`DrawRequest`,
   `DrawScene`, `PictureFit`, `HandStroke`) are pure classes with checks.
+- Vision transcription (`VisionMode`, `VisionCommand`): `vision on|off|status|clear`, `translation on|off`,
+  `vision-watch`, `vision-next`, `vision-result ID {json}`, `vision-skip ID`. Pictures taken while vision is on join one
+  FIFO queue (`VisionQueue`), handed out one at a time; results become world directions (`ObjectPlacement`, today
+  `StationaryPlacement`, 3DoF from the rotation-vector sensor and the lens's `CameraFov`) in an in-memory store
+  (`VisionStore`), redrawn over the camera targets as a separate overlay layer (`VisionOverlay`, `VisionMark`). Nothing
+  is written to disk; it is cleared when the selected conversation changes and when the app quits.
 - `pcphone listen` and `pcphone events` keep the connection open. The app pushes each recognised phrase or event at
   once; there is no polling. After a dropped connection the client reconnects after 2 seconds.
 
