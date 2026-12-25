@@ -261,8 +261,8 @@ public class ConversationActivity extends Activity {
         messagesScroll.addView(messages);
         FrameLayout messageArea = new FrameLayout(this);
         messageArea.addView(messagesScroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END);
-        corner.setMargins(0, 0, dp(10), dp(8));
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        corner.setMargins(0, 0, 0, dp(8));
         messageArea.addView(scrollToBottomButton(), corner);
         page.addView(messageArea, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         messagesScroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> updateScrollButton());

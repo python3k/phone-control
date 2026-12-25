@@ -40,7 +40,7 @@ public final class ScrollToBottomCheck {
         String page = read("src/local/pcphone/ConversationActivity.java");
         expect("the button has its content description", true, page.contains("setContentDescription(\"Scroll to the latest message\")"));
         expect("it draws the down chevron", true, page.contains("GlyphView.Glyph.CHEVRON_DOWN"));
-        expect("its touch target is 48 dp", true, page.contains("new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END)"));
+        expect("its touch target is 48 dp, centred at the bottom", true, page.contains("new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL)"));
         expect("a tap scrolls smoothly", true, page.contains("messagesScroll.smoothScrollTo("));
         expect("it is re-evaluated on scroll", true, page.contains("setOnScrollChangeListener((view, x, y, oldX, oldY) -> updateScrollButton())"));
         expect("reading history keeps the place on a redraw", true, page.contains("|| readingHistory;"));
