@@ -21,6 +21,8 @@ final class VisionStore {
         int added;
         int updated;
         int ignored;
+        // per result object, in order: the known object it became or refined, or 0 when ignored
+        final List<Long> objectIds = new ArrayList<>();
     }
 
     static final class Placed {
@@ -43,6 +45,7 @@ final class VisionStore {
             VisionObject known = each.sameAs != VisionResult.NO_SAME_AS ? objects.get(each.sameAs) : null;
             if (known == null && each.sameAs != VisionResult.NO_SAME_AS && sighting == null) {
                 merge.ignored++;
+                merge.objectIds.add(0L);
                 continue;
             }
             if (known == null && sighting != null && each.label != null) {
@@ -51,11 +54,13 @@ final class VisionStore {
             if (known != null) {
                 refine(known, each, sighting, pose, each.sameAs == known.id, nowMs);
                 merge.updated++;
+                merge.objectIds.add(known.id);
             } else if (sighting != null && each.label != null) {
-                add(each, sighting, pose, nowMs);
+                merge.objectIds.add(add(each, sighting, pose, nowMs).id);
                 merge.added++;
             } else {
                 merge.ignored++;
+                merge.objectIds.add(0L);
             }
         }
         return merge;
@@ -103,6 +108,10 @@ final class VisionStore {
         objects.clear();
     }
 
+    java.util.Set<Long> ids() {
+        return new java.util.HashSet<>(objects.keySet());
+    }
+
     static double sameDegrees(Sighting a, Sighting b) {
         return Math.min(MAX_SAME_DEGREES, Math.max(MIN_SAME_DEGREES, 0.5 * Math.max(a.sizeDegrees(), b.sizeDegrees())));
     }
@@ -141,7 +150,7 @@ final class VisionStore {
         }
     }
 
-    private void add(VisionResult.Found found, Sighting sighting, CapturePose pose, long nowMs) {
+    private VisionObject add(VisionResult.Found found, Sighting sighting, CapturePose pose, long nowMs) {
         if (objects.size() >= MAX_OBJECTS) {
             dropLeastRecentlySeen();
         }
@@ -151,6 +160,7 @@ final class VisionStore {
         object.detail = found.detail;
         object.seenFrom = pose == null ? null : pose.position;
         objects.put(object.id, object);
+        return object;
     }
 
     private void dropLeastRecentlySeen() {

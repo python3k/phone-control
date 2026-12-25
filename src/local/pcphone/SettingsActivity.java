@@ -29,6 +29,8 @@ public class SettingsActivity extends Activity {
     private static final String[] WAIT_CHOICES = {"0.5", "1", "1.5", "2", "3", "5", "8", "15"};
 
     private static final long SERVICE_START_WAIT_MS = 700;
+    static final String AR_ANCHOR_TITLE = "Anchor boxes in 3D (AR)";
+    static final String AR_ANCHOR_NOTE = "Uses about 250 MB memory and more battery";
 
     private LinearLayout rows;
     private String languages = LanguageAllowList.AUTO;
@@ -124,9 +126,26 @@ public class SettingsActivity extends Activity {
         rows.addView(switchRow("Talk over the AI to interrupt it (barge-in)", stored.getBoolean(VoiceService.BARGE_IN_KEY, false), "config barge-in ", "on", "off"));
         rows.addView(switchRow("Pause listening during calls", stored.getBoolean(VoiceService.CALL_GUARD_KEY, true), "config call-guard ", "on", "off"));
         rows.addView(switchRow("Echo canceller (phone microphone)", stored.getBoolean(VoiceService.ECHO_CANCELLER_KEY, VoiceService.ECHO_CANCELLER_DEFAULT), "config echo-canceller ", "on", "off"));
+        rows.addView(text("Camera", 19, TEXT));
+        rows.addView(arAnchorRow(stored.getBoolean(VoiceService.AR_ANCHOR_KEY, VoiceService.AR_ANCHOR_DEFAULT)));
         rows.addView(clearChatsRow());
         rows.addView(picturesRow());
         rows.addView(licensesRow());
+    }
+
+    // Scan frame with this on runs ARCore, so boxes stay on their objects as the phone moves; greyed with the reason
+    // when ARCore cannot run on this phone.
+    private View arAnchorRow(boolean on) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        String unavailable = ArSupport.unavailableReason(this);
+        Switch toggle = (Switch) switchRow(AR_ANCHOR_TITLE, on && unavailable == null, "config ar-anchor ", "on", "off");
+        toggle.setPadding(0, dp(14), 0, 0);
+        toggle.setEnabled(unavailable == null);
+        row.addView(toggle);
+        row.addView(text(unavailable == null ? AR_ANCHOR_NOTE : unavailable, 13, HINT));
+        row.setAlpha(unavailable == null ? 1f : 0.5f);
+        return row;
     }
 
     private View clearChatsRow() {

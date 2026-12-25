@@ -9,10 +9,19 @@ final class VisionMark {
     final Kind kind;
     final VisionBox box;
     final String text;
+    final int dot;
+    final boolean dashed;
 
     VisionMark(Kind kind, VisionBox box, String text) {
+        this(kind, box, text, 0, false);
+    }
+
+    // dot: the chip's state colour (0 none); dashed: an outline while AR tracking is lost.
+    VisionMark(Kind kind, VisionBox box, String text, int dot, boolean dashed) {
         this.kind = kind;
         this.box = box;
         this.text = text;
+        this.dot = dot;
+        this.dashed = dashed;
     }
 }

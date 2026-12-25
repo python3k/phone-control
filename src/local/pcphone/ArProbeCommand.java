@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 
 final class ArProbeCommand {
 
+    static final String AR_VISION_BUSY = "AR vision is running (Scan frame with the AR switch on): turn Scan frame off first";
     static final String CAMERA_BUSY = "the camera view is on and holds the camera (CameraService/LiveCamera): turn it off first";
 
     private final Context context;
@@ -46,6 +47,10 @@ final class ArProbeCommand {
     private void start() throws JSONException {
         if (ArProbe.running()) {
             reply.accept(failure("the AR probe is already running"));
+            return;
+        }
+        if (ArVision.active() || CameraService.arRunning()) {
+            reply.accept(failure(AR_VISION_BUSY));
             return;
         }
         if (CameraService.modeOn()) {

@@ -86,6 +86,10 @@ final class VisionMode {
         }
         on = wanted;
         AppLog.info("vision transcription " + (wanted ? "on" : "off") + ": " + why);
+        if (!wanted) {
+            CameraService.arDetachAll("Scan frame off");
+        }
+        CameraService.visionChanged();
         cameraChanged();
         stateChanged();
         return null;
@@ -121,6 +125,7 @@ final class VisionMode {
         int known = store.size();
         store.clear();
         int forgotten = queue.forgetPoses();
+        CameraService.arDetachAll("orientation restarted");
         AppLog.info("vision orientation restarted: cleared known=" + known + " forgot poses=" + forgotten);
         stateChanged();
     }
@@ -137,9 +142,11 @@ final class VisionMode {
         CapturePose pose = rotation == null ? null
             : new CapturePose(rotation, turn, CameraService.currentFov(), size.width, size.height, display, null, now);
         VisionItem item = new VisionItem(nextItemId++, kind, pose, now);
+        item.ar = photo.ar();
         AppLog.info(VisionDiag.picture(item.id, kind, rotation, turn, display, orientation.sensorName()));
         pictures.put(item.id, photo);
         for (VisionItem gone : queue.offer(item)) {
+            gone.ar = null;
             pictures.remove(gone.id);
             AppLog.info("vision queue full: dropped interval picture id=" + gone.id);
         }
@@ -186,10 +193,47 @@ final class VisionMode {
             return;
         }
         VisionStore.Merge merge = store.merge(found, item.pose, placement, SystemClock.uptimeMillis());
+        anchor(found, merge, item.ar);
         finish(id);
         AppLog.info("vision result id=" + id + " added=" + merge.added + " updated=" + merge.updated + " ignored=" + merge.ignored);
         reply.accept(json("vision_result").put("ok", true).put("id", id).put("added", merge.added).put("updated", merge.updated)
             .put("ignored", merge.ignored).put("known", store.size()).put("waiting", queue.waitingCount()).json);
+        stateChanged();
+    }
+
+    // While AR runs, each box of the result is anchored where its picture saw it; same_as or a refined object
+    // replaces that object's anchor.
+    private void anchor(List<VisionResult.Found> found, VisionStore.Merge merge, ArCapture capture) {
+        if (!CameraService.arRunning()) {
+            return;
+        }
+        CameraService.arKeepOnly(store.ids());
+        if (capture == null) {
+            return;
+        }
+        int anchored = 0;
+        int approx = 0;
+        for (int i = 0; i < found.size() && i < merge.objectIds.size(); i++) {
+            long objectId = merge.objectIds.get(i);
+            VisionBox box = found.get(i).box;
+            if (objectId == 0 || box == null) {
+                continue;
+            }
+            ArPlacement.Request request = ArPlacement.anchorRequest(box, capture);
+            CameraService.arAnchor(objectId, request.points);
+            anchored++;
+            approx += request.approx ? 1 : 0;
+        }
+        AppLog.info("vision ar anchored=" + anchored + " approx=" + approx + " depth=" + (capture.depth == null ? "none" : capture.depthWidth + "x" + capture.depthHeight));
+    }
+
+    void arFrame() {
+        if (on) {
+            redraw(true);
+        }
+    }
+
+    void arChanged() {
         stateChanged();
     }
 
@@ -209,6 +253,7 @@ final class VisionMode {
         List<Long> held = queue.clear();
         pictures.clear();
         store.clear();
+        CameraService.arDetachAll(reason);
         AppLog.info("vision cleared: " + reason + " items=" + held.size());
         stateChanged();
     }
@@ -216,7 +261,7 @@ final class VisionMode {
     JSONObject status(String eventName) {
         return json(eventName).put("vision_on", on).put("translation_on", translationOn).put("vision_queue", waitingNow)
             .put("vision_busy", busyNow).put("vision_known", knownNow).put("vision_dropped", droppedNow)
-            .put("vision_listener", listenerNow).put("vision_placement", StationaryPlacement.NAME)
+            .put("vision_listener", listenerNow).put("vision_placement", CameraService.arView() != null ? ArPlacement.NAME : StationaryPlacement.NAME)
             .put("vision_sensor", orientation != null && orientation.available())
             .put("vision_fov_deg", Math.round(CameraService.currentFov().longSideDegrees()))
             .put("vision_fov_source", CameraService.currentFov().source).json;
@@ -243,6 +288,10 @@ final class VisionMode {
     }
 
     private void finish(long id) {
+        VisionItem item = queue.inFlight();
+        if (item != null && item.id == id) {
+            item.ar = null;
+        }
         queue.finish(id);
         pictures.remove(id);
         redraw(true);
@@ -281,7 +330,7 @@ final class VisionMode {
             stateChanged();
             return;
         }
-        line.put("known", knownIn(item.pose));
+        line.put("known", item.ar != null && CameraService.arView() != null ? knownInAr(item.ar) : knownIn(item.pose));
         CapturedPhoto photo = pictures.get(item.id);
         if (photo == null) {
             finish(item.id);
@@ -312,6 +361,20 @@ final class VisionMode {
             VisionBox box = placed.box.clipped();
             if (box != null) {
                 known.put(objectJson(placed.object, box));
+            }
+        }
+        return known;
+    }
+
+    private JSONArray knownInAr(ArCapture capture) {
+        JSONArray known = new JSONArray();
+        ArView view = CameraService.arView();
+        for (VisionObject object : store.all()) {
+            float[] points = view == null ? null : view.anchors.get(object.id);
+            VisionBox box = points == null ? null : ArPlacement.place(points, capture);
+            box = box == null ? null : box.clipped();
+            if (box != null && known.length() < MAX_KNOWN_PER_ITEM) {
+                known.put(objectJson(object, box));
             }
         }
         return known;
@@ -381,6 +444,13 @@ final class VisionMode {
             return;
         }
         forcePending = false;
+        ArView arView = CameraService.arView();
+        if (on && arView != null) {
+            drawnRotation = null;
+            drawnAtMs = now;
+            arRedraw(arView, now);
+            return;
+        }
         CameraService.CameraView view = CameraService.view();
         double[] rotation = orientation == null ? null : orientation.latest();
         if (on && now - diagAtMs >= VisionDiag.VIEW_EVERY_MS) {
@@ -402,7 +472,35 @@ final class VisionMode {
         CameraFrames frames = CameraFrames.current;
         String chip = VisionOverlay.chip(queue.busy(), queue.waitingCount(), queue.waitingOf(VisionKind.SNAPSHOT), store.size(),
             frames != null && frames.intervalOn(), listeners.present());
-        DrawingBoard.shared.showVision(VisionOverlay.marks(store.placedIn(pose, placement), translationOn, chip));
+        ArStatus.Mode arMode = ArStatus.mode();
+        String arChip = ArStatus.chip(arMode, ArStatus.reason(), store.size());
+        DrawingBoard.shared.showVision(VisionOverlay.marks(store.placedIn(pose, placement), translationOn,
+            arChip == null ? chip : arChip, arChip == null ? 0 : ArStatus.dot(arMode), false));
+    }
+
+    // AR replaces the stationary placement: every anchored object is projected with the frame's own pose and camera
+    // model, through the same picture shares the panes map; dashed while tracking is lost.
+    private void arRedraw(ArView view, long now) {
+        List<VisionStore.Placed> placed = arPlaced(view);
+        if (now - diagAtMs >= VisionDiag.VIEW_EVERY_MS) {
+            diagAtMs = now;
+            AppLog.info(VisionDiag.ar(placed.size(), store.size(), placed.isEmpty() ? null : placed.get(0).box, ArMath.translation(view.pose)));
+        }
+        ArStatus.Mode mode = ArStatus.mode();
+        String chip = ArStatus.chip(mode, ArStatus.reason(), store.size());
+        DrawingBoard.shared.showVision(VisionOverlay.marks(placed, translationOn, chip, ArStatus.dot(mode), !view.tracking));
+    }
+
+    private List<VisionStore.Placed> arPlaced(ArView view) {
+        List<VisionStore.Placed> placed = new java.util.ArrayList<>();
+        for (VisionObject object : store.all()) {
+            float[] points = view.anchors.get(object.id);
+            VisionBox box = points == null ? null : ArPlacement.place(points, view);
+            if (box != null) {
+                placed.add(new VisionStore.Placed(object, box));
+            }
+        }
+        return placed;
     }
 
     private void logView(CameraService.CameraView view, double[] rotation, long now) {

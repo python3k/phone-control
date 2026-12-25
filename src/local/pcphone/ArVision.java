@@ -1,0 +1,650 @@
+package local.pcphone;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.ImageFormat;
+import android.graphics.Matrix;
+import android.graphics.Rect;
+import android.graphics.YuvImage;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.media.Image;
+import android.os.Debug;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Surface;
+
+import com.google.ar.core.Anchor;
+import com.google.ar.core.ArCoreApk;
+import com.google.ar.core.Camera;
+import com.google.ar.core.CameraIntrinsics;
+import com.google.ar.core.Config;
+import com.google.ar.core.Frame;
+import com.google.ar.core.Pose;
+import com.google.ar.core.Session;
+import com.google.ar.core.TrackingState;
+import com.google.ar.core.exceptions.NotYetAvailableException;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+
+// AR vision: an ARCore session on its own offscreen GL thread inside CameraService, in place of LiveCamera while Scan
+// frame runs with the AR switch on. It feeds the panes from ARCore's CPU image, hands out interval pictures with
+// their pose, camera model and depth, holds the anchors of known objects and publishes where they are each frame.
+// Every ARCore call happens on its thread; other threads only queue tasks and read the published view.
+final class ArVision implements Runnable {
+
+    interface Listener {
+        void preview(PreviewFrame frame);
+
+        void viewChanged();
+
+        void speed(double metresPerSecond);
+
+        void stateChanged();
+
+        void ended(String reason, boolean failed);
+    }
+
+    private interface Task {
+        void run(Session session, Frame frame) throws Exception;
+    }
+
+    static final long PREVIEW_EVERY_MS = 66;
+    static final long HEAP_LOG_EVERY_MS = 10_000;
+    static final long SPEED_EVERY_MS = 1000;
+    static final long FRAME_GIVE_UP_MS = 2000;
+    static final long FRAME_AFTER_PHOTO_GIVE_UP_MS = 4000;
+    private static final long ORIENTATION_EVERY_MS = 3000;
+    private static final int RESUME_ATTEMPTS = 10;
+    private static final long RESUME_RETRY_MS = 300;
+    private static final long AVAILABILITY_WAIT_MS = 3000;
+    private static final long AVAILABILITY_POLL_MS = 200;
+    private static final long IDLE_SLEEP_MS = 4;
+    private static final long PAUSED_SLEEP_MS = 20;
+    private static final int DISPLAY_WIDTH = 480;
+    private static final int DISPLAY_HEIGHT = 640;
+    private static final int PREVIEW_JPEG_QUALITY = 60;
+    private static final int FRAME_JPEG_QUALITY = 95;
+    private static final int DEFAULT_SENSOR_ORIENTATION = 90;
+    private static final float BYTES_PER_MB = 1024f * 1024f;
+
+    private static final class Held {
+        final Anchor anchor;
+        final float[] local;
+
+        Held(Anchor anchor, float[] local) {
+            this.anchor = anchor;
+            this.local = local;
+        }
+    }
+
+    private static final class FrameRequest {
+        final Consumer<CapturedPhoto> onPhoto;
+        final Consumer<String> onFailure;
+        final long giveUpAtMs;
+
+        FrameRequest(Consumer<CapturedPhoto> onPhoto, Consumer<String> onFailure, long giveUpAtMs) {
+            this.onPhoto = onPhoto;
+            this.onFailure = onFailure;
+            this.giveUpAtMs = giveUpAtMs;
+        }
+    }
+
+    private static volatile ArVision running;
+
+    private final Context context;
+    private final Listener listener;
+    private final Thread thread;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ConcurrentLinkedQueue<Task> tasks = new ConcurrentLinkedQueue<>();
+    private final Map<Long, Held> anchors = new HashMap<>();
+    private final ExecutorService pictures = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean previewBusy = new AtomicBoolean();
+    private final Runnable readOrientation = this::readOrientation;
+    private volatile boolean wanted = true;
+    private volatile String stopReason = "stopped";
+    private volatile boolean failed;
+    private volatile boolean cameraPaused;
+    private volatile ArView latestView;
+    private volatile int deviceTurn;
+    private volatile FrameRequest pendingFrame;
+    private int sensorOrientation = DEFAULT_SENSOR_ORIENTATION;
+    private boolean everTracked;
+    private ArStatus.Mode shownMode;
+    private String shownReason = "";
+    private long lastPreviewAtMs;
+    private long nextHeapLogAtMs;
+    private long speedFromMs;
+    private float[] speedFrom;
+
+    private ArVision(Context context, Listener listener) {
+        this.context = context;
+        this.listener = listener;
+        this.thread = new Thread(this, "ar-vision");
+    }
+
+    static ArVision start(Context context, Listener listener) {
+        ArVision vision = new ArVision(context, listener);
+        running = vision;
+        ArStatus.set(ArStatus.Mode.STARTING, "");
+        ArStatus.anchors(0);
+        AppLog.info("ar vision starting");
+        vision.mainHandler.post(vision.readOrientation);
+        vision.thread.start();
+        return vision;
+    }
+
+    static boolean active() {
+        ArVision vision = running;
+        return vision != null && vision.thread.isAlive();
+    }
+
+    // Asks the thread to end; never waits. Listener.ended runs once the session, anchors and GL are released.
+    void stop(String reason) {
+        if (wanted) {
+            stopReason = reason;
+            wanted = false;
+        }
+    }
+
+    boolean alive() {
+        return thread.isAlive();
+    }
+
+    ArView latestView() {
+        return latestView;
+    }
+
+    int deviceTurn() {
+        return deviceTurn;
+    }
+
+    void takeFrame(Consumer<CapturedPhoto> onPhoto, Consumer<String> onFailure, long giveUpMs) {
+        if (pendingFrame != null) {
+            onFailure.accept("an AR frame is already being taken");
+            return;
+        }
+        FrameRequest request = new FrameRequest(onPhoto, onFailure, SystemClock.elapsedRealtime() + giveUpMs);
+        pendingFrame = request;
+        if (!wanted && pendingFrame == request) {
+            pendingFrame = null;
+            onFailure.accept("AR ended");
+        }
+    }
+
+    // The latest frame's capture, then ARCore lets go of the camera; whenPaused gets the capture (null when not
+    // tracking) on the main thread.
+    void pauseCamera(Consumer<ArCapture> whenPaused, Consumer<String> onFailure) {
+        tasks.add((session, frame) -> {
+            ArCapture capture = frame == null || frame.getCamera().getTrackingState() != TrackingState.TRACKING ? null : capture(frame, frame.getCamera());
+            try {
+                session.pause();
+            } catch (RuntimeException problem) {
+                mainHandler.post(() -> onFailure.accept("AR did not pause: " + problem.getClass().getSimpleName()));
+                return;
+            }
+            cameraPaused = true;
+            showState(ArStatus.Mode.PAUSED, "full photo");
+            AppLog.info("ar vision paused for a full photo");
+            mainHandler.post(() -> whenPaused.accept(capture));
+        });
+    }
+
+    void resumeCamera() {
+        resumeCamera(1);
+    }
+
+    // Camera2 may still hold the camera for a moment after the photo: try again a few times, then end AR so the
+    // normal camera comes back instead of a frozen pane.
+    private void resumeCamera(int attempt) {
+        tasks.add((session, frame) -> {
+            if (!cameraPaused) {
+                return;
+            }
+            try {
+                session.resume();
+            } catch (Exception problem) {
+                if (attempt >= RESUME_ATTEMPTS) {
+                    fail("AR did not resume after the photo: " + problem.getClass().getSimpleName());
+                    wanted = false;
+                } else {
+                    mainHandler.postDelayed(() -> resumeCamera(attempt + 1), RESUME_RETRY_MS);
+                }
+                return;
+            }
+            cameraPaused = false;
+            showState(everTracked ? ArStatus.Mode.LOST : ArStatus.Mode.STARTING, "");
+            AppLog.info("ar vision resumed after the full photo (attempt " + attempt + ")");
+        });
+    }
+
+    // The object's anchor at the centre of the three world points; a new anchor for the same object replaces the old.
+    void anchor(long objectId, float[] points) {
+        tasks.add((session, frame) -> {
+            Held old = anchors.remove(objectId);
+            if (old != null) {
+                old.anchor.detach();
+            }
+            Anchor anchor = session.createAnchor(Pose.makeTranslation(points[0], points[1], points[2]));
+            float[] local = new float[9];
+            for (int i = 0; i < 9; i++) {
+                local[i] = points[i] - points[i % 3];
+            }
+            anchors.put(objectId, new Held(anchor, local));
+            ArStatus.anchors(anchors.size());
+        });
+    }
+
+    void keepOnly(Set<Long> objectIds) {
+        tasks.add((session, frame) -> {
+            Iterator<Map.Entry<Long, Held>> each = anchors.entrySet().iterator();
+            while (each.hasNext()) {
+                Map.Entry<Long, Held> entry = each.next();
+                if (!objectIds.contains(entry.getKey())) {
+                    entry.getValue().anchor.detach();
+                    each.remove();
+                }
+            }
+            ArStatus.anchors(anchors.size());
+        });
+    }
+
+    void detachAll(String reason) {
+        tasks.add((session, frame) -> detachAnchors(reason));
+    }
+
+    @Override
+    public void run() {
+        OffscreenGl gl = null;
+        Session session = null;
+        try {
+            ArCoreApk.Availability availability = availability();
+            if (availability != ArCoreApk.Availability.SUPPORTED_INSTALLED) {
+                fail("ARCore is not ready (" + availability + ")");
+                return;
+            }
+            gl = OffscreenGl.create();
+            int texture = gl.externalTexture();
+            session = new Session(context);
+            Config config = new Config(session);
+            config.setFocusMode(Config.FocusMode.AUTO);
+            config.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
+            config.setPlaneFindingMode(Config.PlaneFindingMode.DISABLED);
+            String depth = "off";
+            if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
+                config.setDepthMode(Config.DepthMode.AUTOMATIC);
+                depth = "AUTOMATIC";
+            }
+            session.configure(config);
+            session.setCameraTextureName(texture);
+            session.setDisplayGeometry(Surface.ROTATION_0, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+            sensorOrientation = sensorOrientationOf(session);
+            AppLog.info("ar vision session configured: GLES " + gl.version() + ", depth " + depth + ", planes DISABLED, sensor " + sensorOrientation);
+            session.resume();
+            showState(ArStatus.Mode.STARTING, "");
+            loop(session);
+        } catch (Throwable problem) {
+            fail(problem.getClass().getSimpleName() + ": " + problem.getMessage());
+        } finally {
+            close(session, gl);
+        }
+    }
+
+    private void loop(Session session) throws Exception {
+        long lastTimestamp = 0;
+        nextHeapLogAtMs = SystemClock.elapsedRealtime() + HEAP_LOG_EVERY_MS;
+        while (wanted) {
+            long now = SystemClock.elapsedRealtime();
+            if (now >= nextHeapLogAtMs) {
+                logHeap();
+                nextHeapLogAtMs = now + HEAP_LOG_EVERY_MS;
+            }
+            if (cameraPaused) {
+                runTasks(session, null);
+                giveUpFrameIfLate(now);
+                Thread.sleep(PAUSED_SLEEP_MS);
+                continue;
+            }
+            Frame frame = session.update();
+            boolean fresh = frame.getTimestamp() != lastTimestamp && frame.getTimestamp() != 0;
+            if (fresh) {
+                lastTimestamp = frame.getTimestamp();
+                Camera camera = frame.getCamera();
+                boolean tracking = camera.getTrackingState() == TrackingState.TRACKING;
+                trackingChanged(camera, tracking);
+                if (tracking) {
+                    measureSpeed(camera, now);
+                }
+                serveFrame(frame, camera, tracking);
+                if (now - lastPreviewAtMs >= PREVIEW_EVERY_MS && previewBusy.compareAndSet(false, true)) {
+                    lastPreviewAtMs = now;
+                    publish(frame, camera, tracking);
+                }
+            }
+            runTasks(session, frame);
+            giveUpFrameIfLate(now);
+            if (!fresh) {
+                Thread.sleep(IDLE_SLEEP_MS);
+            }
+        }
+    }
+
+    private void runTasks(Session session, Frame frame) {
+        for (Task task = tasks.poll(); task != null; task = tasks.poll()) {
+            try {
+                task.run(session, frame);
+            } catch (Exception problem) {
+                AppLog.info("ar vision task failed: " + problem.getClass().getSimpleName() + ": " + problem.getMessage());
+            }
+        }
+    }
+
+    private void trackingChanged(Camera camera, boolean tracking) {
+        if (tracking) {
+            if (!everTracked) {
+                AppLog.info("ar vision first TRACKING");
+            }
+            everTracked = true;
+            showState(ArStatus.Mode.TRACKING, "");
+        } else if (everTracked) {
+            showState(ArStatus.Mode.LOST, ArStatus.lostReason(camera.getTrackingFailureReason().name()));
+        } else {
+            showState(ArStatus.Mode.STARTING, "");
+        }
+    }
+
+    private void showState(ArStatus.Mode mode, String reason) {
+        if (mode == shownMode && reason.equals(shownReason)) {
+            return;
+        }
+        shownMode = mode;
+        shownReason = reason;
+        ArStatus.set(mode, reason);
+        AppLog.info("ar vision state " + mode.code + (reason.isEmpty() ? "" : " (" + reason + ")"));
+        listener.stateChanged();
+    }
+
+    private void measureSpeed(Camera camera, long now) {
+        float[] position = camera.getPose().getTranslation();
+        if (speedFrom == null) {
+            speedFrom = position;
+            speedFromMs = now;
+            return;
+        }
+        long elapsed = now - speedFromMs;
+        if (elapsed < SPEED_EVERY_MS) {
+            return;
+        }
+        double dx = position[0] - speedFrom[0];
+        double dy = position[1] - speedFrom[1];
+        double dz = position[2] - speedFrom[2];
+        speedFrom = position;
+        speedFromMs = now;
+        listener.speed(Math.sqrt(dx * dx + dy * dy + dz * dz) * 1000.0 / elapsed);
+    }
+
+    // An interval picture from the CPU image, with what is needed to anchor its boxes later.
+    private void serveFrame(Frame frame, Camera camera, boolean tracking) {
+        FrameRequest request = pendingFrame;
+        if (request == null) {
+            return;
+        }
+        byte[] nv21;
+        int width;
+        int height;
+        try (Image image = frame.acquireCameraImage()) {
+            width = image.getWidth();
+            height = image.getHeight();
+            nv21 = LiveCamera.nv21(image);
+        } catch (NotYetAvailableException e) {
+            return;
+        }
+        pendingFrame = null;
+        int turn = uprightTurn();
+        int device = deviceTurn;
+        ArCapture capture = tracking ? capture(frame, camera) : null;
+        long takenAt = SystemClock.elapsedRealtime();
+        pictures.execute(() -> {
+            try {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                new YuvImage(nv21, ImageFormat.NV21, width, height, null).compressToJpeg(new Rect(0, 0, width, height), FRAME_JPEG_QUALITY, out);
+                CapturedPhoto photo = new CapturedPhoto(out.toByteArray(), width, height, turn, takenAt, CameraSource.PREVIEW, device);
+                photo.attachAr(capture);
+                request.onPhoto.accept(photo);
+            } catch (RuntimeException | OutOfMemoryError problem) {
+                request.onFailure.accept("the AR frame could not be encoded: " + problem.getClass().getSimpleName());
+            }
+        });
+    }
+
+    private void giveUpFrameIfLate(long now) {
+        FrameRequest request = pendingFrame;
+        if (request != null && now >= request.giveUpAtMs) {
+            pendingFrame = null;
+            request.onFailure.accept(cameraPaused ? "AR is paused" : "AR gave no frame in time");
+        }
+    }
+
+    // The preview picture and, with it, the view the overlay projects into, so boxes and picture match.
+    private void publish(Frame frame, Camera camera, boolean tracking) {
+        byte[] nv21;
+        int width;
+        int height;
+        try (Image image = frame.acquireCameraImage()) {
+            width = image.getWidth();
+            height = image.getHeight();
+            nv21 = LiveCamera.nv21(image);
+        } catch (NotYetAvailableException | RuntimeException e) {
+            previewBusy.set(false);
+            return;
+        }
+        float[] pose = new float[16];
+        camera.getPose().toMatrix(pose, 0);
+        ArView view = new ArView(pose, model(camera), uprightTurn(), deviceTurn, tracking, anchorPoints());
+        pictures.execute(() -> {
+            try {
+                Bitmap upright = uprightBitmap(nv21, width, height, view.turn);
+                latestView = view;
+                listener.preview(new PreviewFrame(upright, view.turn));
+                listener.viewChanged();
+            } catch (RuntimeException | OutOfMemoryError problem) {
+                AppLog.info("ar vision preview failed: " + problem.getClass().getSimpleName());
+            } finally {
+                previewBusy.set(false);
+            }
+        });
+    }
+
+    private Map<Long, float[]> anchorPoints() {
+        Map<Long, float[]> points = new HashMap<>();
+        for (Map.Entry<Long, Held> entry : anchors.entrySet()) {
+            Anchor anchor = entry.getValue().anchor;
+            if (anchor.getTrackingState() == TrackingState.STOPPED) {
+                continue;
+            }
+            Pose pose = anchor.getPose();
+            float[] local = entry.getValue().local;
+            float[] world = new float[9];
+            for (int at = 0; at < 9; at += 3) {
+                float[] point = pose.transformPoint(new float[] {local[at], local[at + 1], local[at + 2]});
+                world[at] = point[0];
+                world[at + 1] = point[1];
+                world[at + 2] = point[2];
+            }
+            points.put(entry.getKey(), world);
+        }
+        return points;
+    }
+
+    private ArCapture capture(Frame frame, Camera camera) {
+        float[] pose = new float[16];
+        camera.getPose().toMatrix(pose, 0);
+        short[] depth = null;
+        int depthWidth = 0;
+        int depthHeight = 0;
+        try (Image image = frame.acquireDepthImage16Bits()) {
+            depthWidth = image.getWidth();
+            depthHeight = image.getHeight();
+            depth = depthCopy(image);
+        } catch (NotYetAvailableException | RuntimeException e) {
+            depth = null;
+        }
+        return new ArCapture(pose, model(camera), uprightTurn(), depth, depthWidth, depthHeight);
+    }
+
+    private static ArCameraModel model(Camera camera) {
+        CameraIntrinsics intrinsics = camera.getImageIntrinsics();
+        float[] focal = intrinsics.getFocalLength();
+        float[] principal = intrinsics.getPrincipalPoint();
+        int[] size = intrinsics.getImageDimensions();
+        return ArCameraModel.fromPixels(focal[0], focal[1], principal[0], principal[1], size[0], size[1]);
+    }
+
+    private static short[] depthCopy(Image image) {
+        Image.Plane plane = image.getPlanes()[0];
+        ByteBuffer buffer = plane.getBuffer().order(ByteOrder.nativeOrder());
+        int width = image.getWidth();
+        int height = image.getHeight();
+        short[] copy = new short[width * height];
+        for (int row = 0; row < height; row++) {
+            for (int column = 0; column < width; column++) {
+                copy[row * width + column] = buffer.getShort(row * plane.getRowStride() + column * plane.getPixelStride());
+            }
+        }
+        return copy;
+    }
+
+    private static Bitmap uprightBitmap(byte[] nv21, int width, int height, int turn) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        new YuvImage(nv21, ImageFormat.NV21, width, height, null).compressToJpeg(new Rect(0, 0, width, height), PREVIEW_JPEG_QUALITY, out);
+        byte[] jpeg = out.toByteArray();
+        Bitmap decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+        if (turn == 0) {
+            return decoded;
+        }
+        Matrix matrix = new Matrix();
+        matrix.postRotate(turn);
+        return Bitmap.createBitmap(decoded, 0, 0, decoded.getWidth(), decoded.getHeight(), matrix, true);
+    }
+
+    private int uprightTurn() {
+        return (sensorOrientation + deviceTurn + 360) % 360;
+    }
+
+    private int sensorOrientationOf(Session session) {
+        try {
+            String id = session.getCameraConfig().getCameraId();
+            Integer orientation = context.getSystemService(CameraManager.class).getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_ORIENTATION);
+            return orientation == null ? DEFAULT_SENSOR_ORIENTATION : orientation;
+        } catch (Exception problem) {
+            AppLog.info("ar vision sensor orientation unknown, assuming " + DEFAULT_SENSOR_ORIENTATION + ": " + problem.getClass().getSimpleName());
+            return DEFAULT_SENSOR_ORIENTATION;
+        }
+    }
+
+    private void readOrientation() {
+        if (!wanted) {
+            return;
+        }
+        DeviceOrientation.readOnce(context, mainHandler, degrees -> {
+            deviceTurn = degrees;
+            if (wanted) {
+                mainHandler.postDelayed(readOrientation, ORIENTATION_EVERY_MS);
+            }
+        });
+    }
+
+    private ArCoreApk.Availability availability() throws InterruptedException {
+        ArCoreApk.Availability availability = ArCoreApk.getInstance().checkAvailability(context);
+        long giveUpAt = SystemClock.elapsedRealtime() + AVAILABILITY_WAIT_MS;
+        while (availability.isTransient() && SystemClock.elapsedRealtime() < giveUpAt) {
+            Thread.sleep(AVAILABILITY_POLL_MS);
+            availability = ArCoreApk.getInstance().checkAvailability(context);
+        }
+        return availability;
+    }
+
+    private void logHeap() {
+        AppLog.info(String.format(java.util.Locale.ROOT, "ar heap MB native=%.1f java=%.1f anchors=%d state=%s",
+            Debug.getNativeHeapAllocatedSize() / BYTES_PER_MB,
+            (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / BYTES_PER_MB,
+            anchors.size(), ArStatus.mode().code));
+    }
+
+    private void detachAnchors(String reason) {
+        int count = anchors.size();
+        for (Held held : anchors.values()) {
+            try {
+                held.anchor.detach();
+            } catch (RuntimeException problem) {
+                AppLog.info("ar vision anchor detach failed: " + problem.getClass().getSimpleName());
+            }
+        }
+        anchors.clear();
+        ArStatus.anchors(0);
+        if (count > 0) {
+            AppLog.info("ar vision anchors detached: " + count + " (" + reason + ")");
+        }
+    }
+
+    private void fail(String why) {
+        AppLog.info("ar vision error: " + why);
+        stopReason = why;
+        failed = true;
+    }
+
+    private void close(Session session, OffscreenGl gl) {
+        wanted = false;
+        tasks.clear();
+        detachAnchors("AR ended");
+        FrameRequest request = pendingFrame;
+        pendingFrame = null;
+        if (request != null) {
+            request.onFailure.accept("AR ended");
+        }
+        if (session != null) {
+            try {
+                session.pause();
+            } catch (Throwable problem) {
+                AppLog.info("ar vision session pause failed: " + problem);
+            }
+            try {
+                session.close();
+            } catch (Throwable problem) {
+                AppLog.info("ar vision session close failed: " + problem);
+            }
+        }
+        if (gl != null) {
+            try {
+                gl.release();
+            } catch (Throwable problem) {
+                AppLog.info("ar vision EGL release failed: " + problem);
+            }
+        }
+        pictures.shutdown();
+        latestView = null;
+        mainHandler.removeCallbacks(readOrientation);
+        if (running == this) {
+            running = null;
+        }
+        AppLog.info("ar vision ended: " + stopReason);
+        try {
+            listener.ended(stopReason, failed);
+        } catch (RuntimeException problem) {
+            AppLog.info("ar vision end callback failed: " + problem);
+        }
+    }
+}

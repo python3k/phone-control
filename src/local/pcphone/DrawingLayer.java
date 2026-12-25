@@ -2,6 +2,7 @@ package local.pcphone;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -124,7 +125,7 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     // objects outlined in yellow with a small dark label, and the status chip at the top left.
     private void drawVision(Canvas canvas, VisionMark mark, PictureFit fit) {
         if (mark.kind == VisionMark.Kind.CHIP) {
-            drawChip(canvas, mark.text, fit);
+            drawChip(canvas, mark.text, mark.dot, fit);
             return;
         }
         RectF box = new RectF(fit.x((float) mark.box.x), fit.y((float) mark.box.y),
@@ -143,7 +144,9 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         visionLine.setStyle(Paint.Style.STROKE);
         visionLine.setColor(VISION_YELLOW);
         visionLine.setStrokeWidth(2.5f * density);
+        visionLine.setPathEffect(mark.dashed ? new DashPathEffect(new float[] {8 * density, 6 * density}, 0) : null);
         canvas.drawRoundRect(box, 6 * density, 6 * density, visionLine);
+        visionLine.setPathEffect(null);
         visionWords.setTextSize(11 * scaledDensity);
         visionWords.setColor(VISION_YELLOW);
         String label = fitted(mark.text, visionWords, Math.max(box.width(), 120 * density));
@@ -167,14 +170,15 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         canvas.drawText(text, x, baseline, visionWords);
     }
 
-    private void drawChip(Canvas canvas, String text, PictureFit fit) {
+    private void drawChip(Canvas canvas, String text, int dot, PictureFit fit) {
         visionWords.setTextSize(12 * scaledDensity);
         visionWords.setColor(0xFFFFFFFF);
         Paint.FontMetrics metrics = visionWords.getFontMetrics();
         float pad = 10 * density;
         float inset = 8 * density;
-        String shown = fitted(text, visionWords, fit.width - 2 * inset - 2 * pad);
-        RectF chip = new RectF(fit.left + inset, fit.top + inset, fit.left + inset + visionWords.measureText(shown) + 2 * pad,
+        float dotRoom = dot == 0 ? 0 : 14 * density;
+        String shown = fitted(text, visionWords, fit.width - 2 * inset - 2 * pad - dotRoom);
+        RectF chip = new RectF(fit.left + inset, fit.top + inset, fit.left + inset + visionWords.measureText(shown) + 2 * pad + dotRoom,
             fit.top + inset + metrics.descent - metrics.ascent + 10 * density);
         visionFill.setColor(VISION_CHIP);
         canvas.drawRoundRect(chip, chip.height() / 2, chip.height() / 2, visionFill);
@@ -182,7 +186,11 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         visionLine.setColor(VISION_CHIP_EDGE);
         visionLine.setStrokeWidth(density);
         canvas.drawRoundRect(chip, chip.height() / 2, chip.height() / 2, visionLine);
-        canvas.drawText(shown, chip.left + pad, chip.top + 5 * density - metrics.ascent, visionWords);
+        if (dot != 0) {
+            visionFill.setColor(dot);
+            canvas.drawCircle(chip.left + pad + 4 * density, chip.centerY(), 4 * density, visionFill);
+        }
+        canvas.drawText(shown, chip.left + pad + dotRoom, chip.top + 5 * density - metrics.ascent, visionWords);
     }
 
     private static String fitted(String text, Paint paint, float width) {

@@ -28,6 +28,14 @@ final class VisionDiag {
             + " first=" + first(first, view);
     }
 
+    // "vision diag ar placed=a/b first=(x,y) pose=x,y,z": anchored objects in view, the first one's box centre and
+    // where the camera is in the AR world.
+    static String ar(int placed, int stored, VisionBox first, float[] position) {
+        return PREFIX + "ar placed=" + placed + "/" + stored
+            + " first=" + (first == null ? "none" : "(" + f2(first.centreX()) + "," + f2(first.centreY()) + ")")
+            + " pose=" + f2(position[0]) + "," + f2(position[1]) + "," + f2(position[2]);
+    }
+
     static String pose(double[] r, int turn, int displayRotation, String sensor) {
         return "turn=" + turn + " disp=" + displayRotation + " fwd=" + direction(new double[] {-r[2], -r[5], -r[8]})
             + " up=(" + f2(r[1]) + "," + f2(r[4]) + "," + f2(r[7]) + ") sensor=" + sensor;

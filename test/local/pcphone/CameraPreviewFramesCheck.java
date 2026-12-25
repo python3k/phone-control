@@ -96,9 +96,9 @@ public final class CameraPreviewFramesCheck {
         expect("the interval does not call the still path itself", false, interval.contains("takeNewPhoto"));
         expect("the snapshot stays a still", true, method(frames, "private void attemptSnapshot(").contains("service.takeNewPhoto("));
         String service = read("src/local/pcphone/CameraService.java");
-        String take = method(service, "void takePicture(");
+        String take = method(service, "private void capture(");
         expect("preview goes to the preview frame", true, take.contains("if (source == CameraSource.PREVIEW) {\n                live.takePreviewFrame("));
-        expect("takeNewPhoto is a still", true, method(service, "void takeNewPhoto(").contains("takePicture(CameraSource.PHOTO,"));
+        expect("takeNewPhoto is a still", true, method(service, "void takeNewPhoto(").contains("capture(CameraSource.PHOTO, true,"));
         String command = read("src/local/pcphone/PhotoCommand.java");
         expect("pcphone photo takes a still", true, command.contains("CameraService.current.takeNewPhoto("));
         String camera = read("src/local/pcphone/LiveCamera.java");

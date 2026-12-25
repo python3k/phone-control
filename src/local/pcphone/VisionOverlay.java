@@ -14,6 +14,10 @@ final class VisionOverlay {
     }
 
     static List<VisionMark> marks(List<VisionStore.Placed> placed, boolean translationOn, String chip) {
+        return marks(placed, translationOn, chip, 0, false);
+    }
+
+    static List<VisionMark> marks(List<VisionStore.Placed> placed, boolean translationOn, String chip, int chipDot, boolean dashed) {
         List<VisionMark> marks = new ArrayList<>();
         for (VisionStore.Placed each : placed) {
             if (marks.size() >= MAX_MARKS) {
@@ -25,13 +29,13 @@ final class VisionOverlay {
             }
             VisionObject object = each.object;
             if (translationOn && object.text && object.translation != null) {
-                marks.add(new VisionMark(VisionMark.Kind.COVER, box, object.translation));
+                marks.add(new VisionMark(VisionMark.Kind.COVER, box, object.translation, 0, dashed));
             } else {
-                marks.add(new VisionMark(VisionMark.Kind.OUTLINE, box, object.shownName()));
+                marks.add(new VisionMark(VisionMark.Kind.OUTLINE, box, object.shownName(), 0, dashed));
             }
         }
         if (chip != null) {
-            marks.add(new VisionMark(VisionMark.Kind.CHIP, null, chip));
+            marks.add(new VisionMark(VisionMark.Kind.CHIP, null, chip, chipDot, false));
         }
         return marks;
     }

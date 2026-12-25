@@ -11,6 +11,7 @@ final class CameraSwitchButton {
 
     private static final int RED = 0xFFC62828;
     static final int SEE_THROUGH = 0x66000000;
+    private static final float AR_DIMMED = 0.35f;
 
     private CameraSwitchButton() {
     }
@@ -57,7 +58,10 @@ final class CameraSwitchButton {
         GlyphView icon = (GlyphView) button.getTag();
         icon.setGlyph(lens == CameraLens.ULTRA_WIDE ? GlyphView.Glyph.LENS_ULTRA_WIDE
             : lens == CameraLens.TELE ? GlyphView.Glyph.LENS_TELE : GlyphView.Glyph.LENS_WIDE);
-        button.setContentDescription("Camera lens: " + lens.label + ". Tap for the next lens");
+        boolean inAr = CameraService.arRunning();
+        button.setEnabled(!inAr);
+        button.setAlpha(inAr ? AR_DIMMED : 1f);
+        button.setContentDescription(inAr ? "Camera lens: not available while AR runs" : "Camera lens: " + lens.label + ". Tap for the next lens");
     }
 
     static FrameLayout.LayoutParams atRightEdge(Context context, int sizeDp, int marginDp) {

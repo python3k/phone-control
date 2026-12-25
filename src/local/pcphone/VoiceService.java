@@ -60,7 +60,8 @@ public class VoiceService extends Service {
         "muted_by_user", "paused", "listening", "speaking", "transcribing", "captions_on",
         "audio_route", "car_route", "car_route_blocked_by", "voice_output", "voice_output_reason", "microphone_silent", "phone_microphone_muted",
         "claude_connected", "barge_in", "call_guard", "call_active", "whisper_model", "whisper_languages", "wait_s",
-        "camera_mode", "camera_interval_on", "camera_interval_s", "camera_source", "vision_on", "translation_on"
+        "camera_mode", "camera_interval_on", "camera_interval_s", "camera_source", "vision_on", "translation_on",
+        "ar_anchor", "ar_mode"
     };
     private static final int PORT = 47321;
     private static final String CHANNEL_ID = "pcphone";
@@ -94,6 +95,8 @@ public class VoiceService extends Service {
     static final String LANGUAGES_KEY = "whisper_languages";
     static final String ECHO_CANCELLER_KEY = "echo_canceller";
     static final boolean ECHO_CANCELLER_DEFAULT = true;
+    static final String AR_ANCHOR_KEY = "ar_anchor";
+    static final boolean AR_ANCHOR_DEFAULT = true;
     private static final long REJECTED_CONNECTION_DELAY_MS = 1000;
     static final String ACTION_TOGGLE_MICROPHONE = "local.pcphone.TOGGLE_MICROPHONE";
     private static final long PROCESS_KILL_DELAY_MS = 500;
@@ -1405,6 +1408,8 @@ public class VoiceService extends Service {
             setCameraInterval(trimmed.substring("config camera-interval ".length()));
         } else if (trimmed.startsWith("config camera-source ")) {
             setCameraSource(trimmed.substring("config camera-source ".length()).trim());
+        } else if (trimmed.startsWith("config ar-anchor ")) {
+            setArAnchor(trimmed.substring("config ar-anchor ".length()).trim());
         } else if (trimmed.startsWith("say ")) {
             mainHandler.post(this::markClaudeSeen);
             speak(trimmed.substring(4));
@@ -1779,6 +1784,21 @@ public class VoiceService extends Service {
         cameraFrames.setIntervalSeconds(value);
     }
 
+    static boolean arAnchorOn(Context context) {
+        return context.getSharedPreferences(SETTINGS, MODE_PRIVATE).getBoolean(AR_ANCHOR_KEY, AR_ANCHOR_DEFAULT);
+    }
+
+    private void setArAnchor(String value) {
+        if (!value.equals("on") && !value.equals("off")) {
+            broadcast(event("error").put("where", "config").put("message", "ar-anchor must be on or off"));
+            return;
+        }
+        getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putBoolean(AR_ANCHOR_KEY, value.equals("on")).apply();
+        AppLog.info("AR anchoring switched " + value);
+        CameraService.arSettingChanged();
+        broadcast(event("state"));
+    }
+
     private void setCameraSource(String code) {
         CameraSource source = CameraSource.fromCode(code);
         if (source == null) {
@@ -2112,6 +2132,10 @@ public class VoiceService extends Service {
         builder.put("vision_known", VisionMode.shared.known());
         builder.put("vision_dropped", VisionMode.shared.dropped());
         builder.put("vision_listener", VisionMode.shared.listenerPresent());
+        builder.put("ar_anchor", arAnchorOn(this));
+        builder.put("ar_mode", ArStatus.mode().code);
+        builder.put("ar_reason", ArStatus.reason());
+        builder.put("ar_anchors", ArStatus.anchors());
         builder.put("stalls", stalls);
         builder.put("capture_frames", whisperListening.frameCount());
         builder.put("capture_gated_frames", whisperListening.gatedFrameCount());

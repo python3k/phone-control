@@ -497,7 +497,7 @@ final class LiveCamera {
         return Bitmap.createBitmap(decoded, 0, 0, decoded.getWidth(), decoded.getHeight(), matrix, true);
     }
 
-    private static byte[] nv21(Image image) {
+    static byte[] nv21(Image image) {
         int width = image.getWidth();
         int height = image.getHeight();
         byte[] out = new byte[width * height * 3 / 2];

@@ -21,6 +21,7 @@ final class CapturedPhoto {
     private final long capturedAtMs;
     private final CameraSource source;
     private final int deviceTurn;
+    private volatile ArCapture ar;
 
     CapturedPhoto(byte[] sensorJpeg, int sensorWidth, int sensorHeight, int rotationDegrees, long capturedAtMs, CameraSource source) {
         this(sensorJpeg, sensorWidth, sensorHeight, rotationDegrees, capturedAtMs, source, 0);
@@ -39,6 +40,19 @@ final class CapturedPhoto {
 
     int deviceTurn() {
         return deviceTurn;
+    }
+
+    int rotationDegrees() {
+        return rotationDegrees;
+    }
+
+    // Set once, by AR vision, before the picture is handed on; null for every picture taken without AR.
+    void attachAr(ArCapture capture) {
+        ar = capture;
+    }
+
+    ArCapture ar() {
+        return ar;
     }
 
     static CapturedPhoto fromFile(byte[] sensorJpeg, PictureName name) {

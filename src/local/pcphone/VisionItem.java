@@ -7,6 +7,7 @@ final class VisionItem {
     final long id;
     final VisionKind kind;
     CapturePose pose;
+    ArCapture ar;
     final long queuedAtMs;
     int offers;
     long deadlineMs;

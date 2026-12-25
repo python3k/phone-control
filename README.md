@@ -321,6 +321,74 @@ recorded in the script.
 itself, refuses while the camera view is on, logs one `arprobe` line per second to the app log and stops after 10
 minutes.
 
+## AR vision (parked)
+
+Status: parked on the `ar-vision` branch, not installed, kept for reference until there is a suitable use case. It
+suits interacting with a still room on foot. It does not suit driving or a moving camera: nothing there stays put
+long enough to be worth anchoring.
+
+What it does: with Settings, Camera, "Anchor boxes in 3D (AR)" on (the default; `pcphone config ar-anchor on|off`),
+switching Scan frame on while the camera is on hands the camera to ARCore. The boxes of vision transcription then stay
+on their objects as the phone moves and turns, instead of drifting as the 3DoF placement does when you walk. Scan frame
+off, the switch off, the camera off or the camera service stopping all bring back the normal camera. With the switch off
+Scan frame works as before.
+
+How it works:
+
+- `ArVision` runs a plain ARCore `Session` on its own offscreen EGL thread inside the camera service (`OffscreenGl`, as
+  the probe proved). Plane finding is off; depth is `AUTOMATIC`.
+- Preview: ARCore's CPU image (640x480 YUV, `acquireCameraImage`) is turned upright and handed to the same preview
+  sinks LiveCamera feeds, about 15 times a second. Both panes keep their image views and overlay unchanged; nothing
+  is drawn with GL.
+- Interval pictures come from the same CPU image. Each one keeps the camera pose, the camera model of that image
+  (`CameraIntrinsics` as shares of the picture), its upright turn and a copy of the 16-bit depth image. These are
+  dropped when the queue item is done.
+- The camera button pauses AR, takes a full photo with Camera2 (main lens) and resumes AR. If that photo fails, an AR
+  frame is used instead.
+- When the AI's result arrives, each box centre is turned into a world point. The depth is the median of a small
+  window around the centre; failing that, the median inside the box; failing that, 2 m along the ray (marked approx).
+  The stored camera model turns centre and depth into a point in front of the camera, and the stored pose places it
+  in the world. An anchor is created there; the box's right and bottom edges at the same depth give its size.
+  `same_as` or a refined object replaces its anchor.
+- Every preview frame publishes the anchors' current world points with that frame's pose. The overlay projects them
+  into the picture through the same picture shares the panes use, so it replaces the stationary placement while AR
+  runs. Points behind the camera are skipped. Boxes are dashed while tracking is lost. Anchors are detached on Scan
+  frame off, `vision clear`, a conversation change and at session end.
+- While AR runs, the lens button and tap-focus are greyed out. A chip at the top left shows the state: "AR starting",
+  "AR tracking · N known", "AR lost (too dark / move slower / not enough detail)", "Full photo, AR paused" or "AR paused,
+  moving fast".
+- Auto-pause: above about 10 km/h (two one-second AR pose speeds in a row, or GPS speed if a location permission is
+  ever granted; the app asks for none) AR stops and Scan frame falls back to the 3DoF placement. AR resumes after
+  30 s without a fast sample.
+
+Status fields: `ar_anchor` (the switch), `ar_mode` (`off`, `starting`, `tracking`, `lost`, `paused`, `moving`,
+`unavailable`), `ar_reason` and `ar_anchors`. The app log has `ar heap MB` every 10 s,
+`vision ar anchored=N approx=M`, and `vision diag ar placed=a/b first=(x,y) pose=x,y,z` every second.
+`pcphone arprobe` refuses while AR vision runs.
+
+Measured with the probe on a Galaxy S21+ (Android 14): a plain session with an offscreen GL context works from the
+camera service, tracking after about 1.6 s, about 30 fps, depth `AUTOMATIC` available. The native heap swung between
+about 205 and 275 MB over 10 minutes, with no steady growth, and dropped when tracking paused. AR vision itself has not
+been run on the phone.
+
+Known limits: about 250 MB of memory and noticeably more battery while it runs; objects must stay put (a moving object
+keeps its anchor where it was seen); no driving; anchors live only as long as the session; tracking fails in the dark
+and on blank walls. The full photo assumes the photo sees what the last AR frame saw (same main lens, 4:3); the phone
+may move during the roughly one-second pause.
+
+To test it on the phone later (needs the user's yes before installing):
+
+1. Build and install this branch. Check `ar_anchor` is true in `pcphone status`.
+2. In a lit, textured room: camera on, Scan frame on. The chip should go from amber "AR starting" to green "AR
+   tracking" within a few seconds, and `ar_mode` should read `tracking`.
+3. Turn on interval pictures and let an AI answer a few items. Walk sideways about a metre and turn back: the boxes
+   should stay on their objects. Check `vision ar anchored` and `vision diag ar` in `pcphone log`.
+4. Cover the lens or dim the room: the chip turns red "AR lost (too dark)" and the boxes become dashed.
+5. Press the camera button: the chip shows "Full photo, AR paused", then tracking returns.
+6. Scan frame off: the normal camera returns, and lens switching and tap-focus work again. Repeat with
+   `pcphone config ar-anchor off`: Scan frame works as before.
+7. Watch `ar heap MB` for 10 minutes for steady growth.
+
 ## Checks
 
 Each file in `test/local/pcphone/` is a small Java program with a `main` method that checks one of the app's rules.
