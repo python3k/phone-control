@@ -1,6 +1,6 @@
 package local.pcphone;
 
-// One thing the vision overlay draws on a camera picture (0..1 of the picture): a text covered by a dark box with its
+// One thing the vision overlay draws on a camera picture (0..1 of the picture): a text overlaid with its outlined
 // translation (T1), an outline with a small label, or the status chip.
 final class VisionMark {
 

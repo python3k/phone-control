@@ -23,6 +23,7 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     private static final int LABEL_BACKDROP = 0xB0000000;
     private static final int VISION_YELLOW = 0xFFFFD400;
     private static final int VISION_COVER = 0xEB191923;
+    private static final int VISION_OUTLINE = 0xE6000000;
     private static final int VISION_CHIP = 0xE014141E;
     private static final int VISION_CHIP_EDGE = 0xFF444444;
 
@@ -38,6 +39,7 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     private final Paint visionFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint visionLine = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint visionWords = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint visionOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     DrawingLayer(Context context, Area area) {
         super(context);
@@ -118,7 +120,7 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         }
     }
 
-    // The vision overlay as in the approved mockup: text covered by a dark box with its yellow translation (T1),
+    // The vision overlay: text overlaid with its yellow translation, outlined in dark on a transparent background,
     // objects outlined in yellow with a small dark label, and the status chip at the top left.
     private void drawVision(Canvas canvas, VisionMark mark, PictureFit fit) {
         if (mark.kind == VisionMark.Kind.CHIP) {
@@ -128,15 +130,13 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         RectF box = new RectF(fit.x((float) mark.box.x), fit.y((float) mark.box.y),
             fit.x((float) (mark.box.x + mark.box.w)), fit.y((float) (mark.box.y + mark.box.h)));
         if (mark.kind == VisionMark.Kind.COVER) {
-            visionFill.setColor(VISION_COVER);
-            canvas.drawRoundRect(box, 4 * density, 4 * density, visionFill);
             float size = Math.max(9 * scaledDensity, Math.min(18 * scaledDensity, box.height() * 0.7f));
             visionWords.setTextSize(size);
             visionWords.setColor(VISION_YELLOW);
             visionWords.setTextAlign(Paint.Align.CENTER);
             String text = fitted(mark.text, visionWords, box.width() - 4 * density);
             Paint.FontMetrics metrics = visionWords.getFontMetrics();
-            canvas.drawText(text, box.centerX(), box.centerY() - (metrics.ascent + metrics.descent) / 2, visionWords);
+            drawTranslation(canvas, text, box.centerX(), box.centerY() - (metrics.ascent + metrics.descent) / 2, size);
             visionWords.setTextAlign(Paint.Align.LEFT);
             return;
         }
@@ -155,6 +155,16 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         visionFill.setColor(VISION_COVER);
         canvas.drawRoundRect(backing, 4 * density, 4 * density, visionFill);
         canvas.drawText(label, backing.left + pad, top + density - metrics.ascent, visionWords);
+    }
+
+    private void drawTranslation(Canvas canvas, String text, float x, float baseline, float size) {
+        visionOutline.set(visionWords);
+        visionOutline.setStyle(Paint.Style.STROKE);
+        visionOutline.setStrokeJoin(Paint.Join.ROUND);
+        visionOutline.setStrokeWidth(Math.max(2 * density, size * 0.18f));
+        visionOutline.setColor(VISION_OUTLINE);
+        canvas.drawText(text, x, baseline, visionOutline);
+        canvas.drawText(text, x, baseline, visionWords);
     }
 
     private void drawChip(Canvas canvas, String text, PictureFit fit) {

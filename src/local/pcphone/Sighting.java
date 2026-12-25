@@ -36,9 +36,4 @@ final class Sighting {
     double sizeDegrees() {
         return Math.max(widthDegrees(), heightDegrees());
     }
-
-    // The running mean of this sighting (weight sightings already merged) and a new one.
-    Sighting blend(Sighting next, int weight) {
-        return new Sighting(Vectors.mean(centre, next.centre, weight), Vectors.mean(right, next.right, weight), Vectors.mean(down, next.down, weight));
-    }
 }

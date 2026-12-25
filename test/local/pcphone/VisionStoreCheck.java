@@ -81,6 +81,9 @@ public final class VisionStoreCheck {
         expect("still two known", 2, store.size());
         expect("the detail is added", "white, half full", store.get(cup).detail);
         expect("two sightings", 2, store.get(cup).sightings);
+        Sighting latest = PLACEMENT.sight(VisionResult.parse("{\"objects\":[{\"label\":\"c\",\"box\":{\"x\":0.47,\"y\":0.45,\"w\":0.1,\"h\":0.1}}]}").get(0).box, north(0));
+        expect("the latest sighting replaces the direction, no average", true, Vectors.angleDegrees(store.get(cup).sighting.centre, latest.centre) < 1e-9);
+        expect("and the box: it lands where it was seen last", 0.47, round(PLACEMENT.place(store.get(cup).sighting, north(0)).x));
         VisionStore.Merge elsewhere = store.merge(VisionResult.parse("{\"objects\":["
             + "{\"label\":\"coffee cup\",\"box\":{\"x\":0.45,\"y\":0.45,\"w\":0.1,\"h\":0.1}}]}"), north(40), PLACEMENT, 3);
         expect("same label far away: a second cup", 1, elsewhere.added);
@@ -170,6 +173,16 @@ public final class VisionStoreCheck {
                 || text.contains("openFileOutput") || text.contains("getFilesDir") || text.contains("Files.write");
             expect(name + " never writes to disk", false, persists);
         }
+        expect("sightings are no longer averaged", false, read("src/local/pcphone/VisionStore.java").contains("blend(")
+            || read("src/local/pcphone/Sighting.java").contains("blend("));
+        String layer = read("src/local/pcphone/DrawingLayer.java");
+        int cover = layer.indexOf("if (mark.kind == VisionMark.Kind.COVER) {");
+        String coverBranch = cover < 0 ? "" : layer.substring(cover, layer.indexOf("return;", cover));
+        expect("the translation has no filled panel behind it", true, cover >= 0 && !coverBranch.contains("drawRoundRect") && !coverBranch.contains("visionFill"));
+        expect("the yellow translation keeps a dark outline", true, coverBranch.contains("drawTranslation(canvas, text"));
+        expect("the outline is a dark stroke under the yellow fill", true, layer.contains("visionOutline.setStyle(Paint.Style.STROKE)")
+            && layer.contains("visionOutline.setColor(VISION_OUTLINE)"));
+        expect("object labels keep their dark backing", true, layer.contains("canvas.drawRoundRect(backing, 4 * density, 4 * density, visionFill)"));
         String panel = read("src/local/pcphone/ControlPanel.java");
         expect("the panel has the vision button with the scan glyph", true, panel.contains("GlyphView.Glyph.SCAN") && panel.contains("place(vision,"));
         expect("the panel has the translation button", true, panel.contains("GlyphView.Glyph.TRANSLATE_OFF") && panel.contains("place(translation,"));

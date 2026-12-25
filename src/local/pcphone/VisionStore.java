@@ -9,8 +9,8 @@ import java.util.Map;
 
 // The session's known objects. A result merges in: same_as refines that object; otherwise an object with the same
 // label and kind seen in nearly the same direction is the same object, refined; anything else is new. Refining keeps
-// the richest (longest) text, translation and detail and averages the direction. In memory only: cleared on
-// "vision clear", when the conversation changes and when the app quits.
+// the richest (longest) text, translation and detail; the latest sighting replaces the direction and box. In memory
+// only: cleared on "vision clear", when the conversation changes and when the app quits.
 final class VisionStore {
 
     static final int MAX_OBJECTS = 200;
@@ -132,7 +132,7 @@ final class VisionStore {
         object.translation = richer(object.translation, found.translation);
         object.detail = richer(object.detail, found.detail);
         if (sighting != null) {
-            object.sighting = object.sighting.blend(sighting, object.sightings);
+            object.sighting = sighting;
             object.sightings++;
             object.lastSeenMs = nowMs;
             if (pose != null && pose.position != null) {

@@ -21,10 +21,6 @@ final class Vectors {
         return Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, dot(unit(a), unit(b))))));
     }
 
-    static double[] mean(double[] old, double[] next, int weight) {
-        return unit(new double[] {old[0] * weight + next[0], old[1] * weight + next[1], old[2] * weight + next[2]});
-    }
-
     // Row-major 3x3 matrix times a vector.
     static double[] times(double[] m, double[] v) {
         return new double[] {
