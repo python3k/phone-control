@@ -14,7 +14,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.Layout;
+import android.text.TextWatcher;
 import android.text.format.DateUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -61,6 +63,8 @@ public class ConversationActivity extends Activity {
     private static final int EDGE_DP = 16;
     private static final int MENU_MAX_DP = 320;
     private static final long SLIDE_MS = 180;
+    private static final long DRAFT_SAVE_DELAY_MS = 500;
+    private static final String DRAFTS = "drafts";
 
     private FrameLayout root;
     private LinearLayout menu;
@@ -83,6 +87,8 @@ public class ConversationActivity extends Activity {
     private static final int PANE_RING = 0xFFFFD400;
     private static final float DISABLED_ALPHA = 0.35f;
     private final Runnable refreshTask = this::refresh;
+    private final Runnable saveDraftsTask = this::saveDrafts;
+    private DraftStore drafts;
     private FrameLayout cameraPane;
     private ImageView cameraView;
     private DrawingLayer cameraDrawing;
@@ -152,6 +158,7 @@ public class ConversationActivity extends Activity {
         super.onCreate(savedInstanceState);
         AppLog.info("conversation page opened");
         bubbleActions = new BubbleActions(this, MENU_BACKGROUND);
+        drafts = new DraftStore(new PreferenceDrafts(getSharedPreferences(DRAFTS, MODE_PRIVATE)));
         menuWidth = Math.min(dp(MENU_MAX_DP), (int) (getResources().getDisplayMetrics().widthPixels * 0.8f));
         root = new FrameLayout(this);
         root.setBackgroundColor(BACKGROUND);
@@ -179,6 +186,7 @@ public class ConversationActivity extends Activity {
 
     @Override
     protected void onPause() {
+        saveDrafts();
         CameraService.previewSinks.remove(cameraSink);
         DrawingBoard.shared.detach(DrawTarget.CAMERA_CHAT, cameraDrawing);
         unregisterReceiver(changes);
@@ -197,7 +205,41 @@ public class ConversationActivity extends Activity {
             slideMenu(false);
             return;
         }
-        super.onBackPressed();
+        saveDrafts();
+        moveTaskToBack(true);
+    }
+
+    private void saveDraftsSoon() {
+        root.removeCallbacks(saveDraftsTask);
+        root.postDelayed(saveDraftsTask, DRAFT_SAVE_DELAY_MS);
+    }
+
+    private void saveDrafts() {
+        root.removeCallbacks(saveDraftsTask);
+        if (shownSession == null) {
+            return;
+        }
+        drafts.save(shownSession.id, input.getText().toString());
+        for (Map.Entry<Long, EditText> thread : threadInputs.entrySet()) {
+            drafts.saveThread(shownSession.id, thread.getKey(), thread.getValue().getText().toString());
+        }
+    }
+
+    private TextWatcher draftWatcher() {
+        return new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence text, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence text, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable text) {
+                saveDraftsSoon();
+            }
+        };
     }
 
     // The menu follows the finger from the left edge, like Termux's drawer; anywhere else touches go to the page.
@@ -453,6 +495,7 @@ public class ConversationActivity extends Activity {
         field.setCornerRadius(dp(22));
         input.setBackground(field);
         input.setOnKeyListener((view, keyCode, event) -> event.getAction() == KeyEvent.ACTION_DOWN && browseHistory(keyCode));
+        input.addTextChangedListener(draftWatcher());
         row.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout sendPill = new LinearLayout(this);
         sendPill.setOrientation(LinearLayout.HORIZONTAL);
@@ -705,6 +748,7 @@ public class ConversationActivity extends Activity {
         jumpToBottomOnce = true;
         send("chat-send " + (reply == null ? text : reply.line(text)));
         input.setText("");
+        drafts.save(shownSession.id, "");
         history = null;
         showReply(null);
     }
@@ -855,7 +899,9 @@ public class ConversationActivity extends Activity {
             seenMessageCount = 0;
             unseenMessages = false;
         }
-        if (shownSession == null || session == null || !shownSession.id.equals(session.id)) {
+        boolean switching = shownSession == null || session == null || !shownSession.id.equals(session.id);
+        if (switching) {
+            saveDrafts();
             history = null;
             bubbleActions.forget();
             showReply(null);
@@ -864,6 +910,9 @@ public class ConversationActivity extends Activity {
         }
         bubbleActions.chatRedrawn();
         shownSession = session;
+        if (switching) {
+            restoreDrafts(session);
+        }
         title.setText(session == null ? "No conversation selected" : session.name);
         canSend = session != null && session.green;
         input.setEnabled(canSend);
@@ -911,6 +960,15 @@ public class ConversationActivity extends Activity {
                 messagesScroll.fullScroll(View.FOCUS_DOWN);
                 updateScrollButton();
             });
+        }
+    }
+
+    private void restoreDrafts(SessionDirectory.Session session) {
+        String text = session == null ? "" : drafts.restore(session.id);
+        input.setText(text);
+        input.setSelection(text.length());
+        if (session != null) {
+            openThreads.addAll(drafts.threadsWithDrafts(session.id));
         }
     }
 
@@ -1187,6 +1245,10 @@ public class ConversationActivity extends Activity {
             round.setColor(MENU_BACKGROUND);
             round.setCornerRadius(dp(20));
             field.setBackground(round);
+            String draft = shownSession == null ? "" : drafts.restoreThread(shownSession.id, parentId);
+            field.setText(draft);
+            field.setSelection(draft.length());
+            field.addTextChangedListener(draftWatcher());
             threadInputs.put(parentId, field);
         } else if (field.getParent() != null) {
             ((ViewGroup) field.getParent()).removeView(field);
@@ -1220,6 +1282,7 @@ public class ConversationActivity extends Activity {
         }
         send("chat-thread " + parentId + " " + text);
         field.setText("");
+        drafts.saveThread(shownSession.id, parentId, "");
     }
 
     private View quotedBody(ReplyQuote quote, String text) {
