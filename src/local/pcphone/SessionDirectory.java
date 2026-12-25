@@ -90,6 +90,8 @@ final class SessionDirectory {
         boolean selected;
         long busySinceMs;
         boolean busy;
+        // The thread (its first message's id) the request being worked on was typed in, or MAIN_CHAT: the dots go there.
+        long busyThreadOf = MAIN_CHAT;
         final List<Message> messages = new ArrayList<>();
 
         Session(String id, String name, long lastSeenMs) {
@@ -327,7 +329,25 @@ final class SessionDirectory {
         Session session = id == null ? null : sessions.get(id);
         if (session != null) {
             session.busySinceMs = now;
+            session.busyThreadOf = lastUserThread(session);
         }
+    }
+
+    // The AI acknowledges the user's newest turn, so the dots go where that turn was sent.
+    private static long lastUserThread(Session session) {
+        for (int i = session.messages.size() - 1; i >= 0; i--) {
+            Message message = session.messages.get(i);
+            if (FROM_USER.equals(message.from)) {
+                return message.threadOf;
+            }
+        }
+        return MAIN_CHAT;
+    }
+
+    // Busy, and the dots belong in this place: MAIN_CHAT or a thread's first message id.
+    boolean busyIn(String id, long threadOf, long now) {
+        Session session = sessions.get(id);
+        return busy(id, now) && session.busyThreadOf == threadOf;
     }
 
     // The AI is done without a reply in the chat (for example a snapshot with no question): the dots stop now.
@@ -374,6 +394,7 @@ final class SessionDirectory {
             copy.selected = session.id.equals(selectedId);
             copy.busySinceMs = session.busySinceMs;
             copy.busy = busy(session.id, now);
+            copy.busyThreadOf = session.busyThreadOf;
             for (Message message : session.messages) {
                 copy.messages.add(message.copy());
             }
