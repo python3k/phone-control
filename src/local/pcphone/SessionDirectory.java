@@ -23,6 +23,10 @@ final class SessionDirectory {
 
     enum DeleteResult { DELETED, ALREADY_DELETED, NO_SUCH_MESSAGE }
 
+    enum ConversationDeleteResult { DELETED, CONNECTED, NO_SUCH_CONVERSATION }
+
+    static final int MAX_NAME_LENGTH = 60;
+
     static final class Version {
         final long atMs;
         final String text;
@@ -92,6 +96,8 @@ final class SessionDirectory {
     static final class Session {
         final String id;
         String name;
+        String automaticName;
+        boolean userNamed;
         long lastSeenMs;
         int openConnections;
         boolean green;
@@ -105,6 +111,7 @@ final class SessionDirectory {
         Session(String id, String name, long lastSeenMs) {
             this.id = id;
             this.name = name;
+            this.automaticName = name;
             this.lastSeenMs = lastSeenMs;
         }
     }
@@ -130,7 +137,10 @@ final class SessionDirectory {
     void connectionOpened(String id, String name, boolean explicitName, long now) {
         Session session = sessionFor(id, name, now);
         if (explicitName) {
-            session.name = name;
+            session.automaticName = name;
+            if (!session.userNamed) {
+                session.name = name;
+            }
         }
         session.openConnections++;
         session.lastSeenMs = now;
@@ -221,7 +231,8 @@ final class SessionDirectory {
     String greenIdNamed(String name, long now) {
         Session newest = null;
         for (Session session : sessions.values()) {
-            if (session.name.equalsIgnoreCase(name) && green(session.id, now) && (newest == null || session.lastSeenMs > newest.lastSeenMs)) {
+            boolean named = session.name.equalsIgnoreCase(name) || session.automaticName.equalsIgnoreCase(name);
+            if (named && green(session.id, now) && (newest == null || session.lastSeenMs > newest.lastSeenMs)) {
                 newest = session;
             }
         }
@@ -326,6 +337,43 @@ final class SessionDirectory {
         return DeleteResult.DELETED;
     }
 
+    // Only the menu's Rename calls this (never the local protocol). The user's name wins over every later hello name;
+    // an empty name gives the conversation back its automatic name. Returns the name now shown, null when unknown.
+    String renameByUser(String id, String wanted) {
+        Session session = id == null ? null : sessions.get(id);
+        if (session == null) {
+            return null;
+        }
+        String name = cleanName(wanted);
+        session.userNamed = !name.isEmpty();
+        session.name = name.isEmpty() ? session.automaticName : name;
+        return session.name;
+    }
+
+    static String cleanName(String wanted) {
+        String name = wanted == null ? "" : wanted.replaceAll("\\s+", " ").trim();
+        return name.length() > MAX_NAME_LENGTH ? name.substring(0, MAX_NAME_LENGTH).trim() : name;
+    }
+
+    // Only the menu's Delete calls this (never the local protocol). A connected tab is refused: it is still talking to
+    // this conversation and would come straight back. Messages, versions and threads go with the entry, for good.
+    ConversationDeleteResult deleteConversationByUser(String id, long now) {
+        if (id == null || !sessions.containsKey(id)) {
+            return ConversationDeleteResult.NO_SUCH_CONVERSATION;
+        }
+        if (green(id, now)) {
+            return ConversationDeleteResult.CONNECTED;
+        }
+        sessions.remove(id).messages.clear();
+        if (id.equals(selectedId)) {
+            selectedId = null;
+        }
+        if (id.equals(greyReported)) {
+            greyReported = null;
+        }
+        return ConversationDeleteResult.DELETED;
+    }
+
     // The phrase of a user's message the AI has not received yet, -1 when there is none.
     long undeliveredPhrase(String id, long messageId) {
         Session session = id == null ? null : sessions.get(id);
@@ -425,6 +473,8 @@ final class SessionDirectory {
         List<Session> copies = new ArrayList<>();
         for (Session session : sessions.values()) {
             Session copy = new Session(session.id, session.name, session.lastSeenMs);
+            copy.automaticName = session.automaticName;
+            copy.userNamed = session.userNamed;
             copy.openConnections = session.openConnections;
             copy.green = green(session.id, now);
             copy.selected = session.id.equals(selectedId);
@@ -448,6 +498,9 @@ final class SessionDirectory {
         for (Session session : sessions.values()) {
             text.append("S\t").append(escape(session.id)).append('\t').append(escape(session.name)).append('\t')
                 .append(session.lastSeenMs).append('\n');
+            if (session.userNamed) {
+                text.append("R\t").append(escape(session.automaticName)).append('\n');
+            }
             for (Message message : session.messages) {
                 text.append("M\t").append(message.atMs).append('\t').append(escape(message.from)).append('\t')
                     .append(message.typed ? 1 : 0).append('\t').append(message.delivered ? 1 : 0).append('\t')
@@ -482,6 +535,9 @@ final class SessionDirectory {
                 } else if (fields[0].equals("S") && fields.length == 4) {
                     current = new Session(unescape(fields[1]), unescape(fields[2]), Long.parseLong(fields[3]));
                     directory.sessions.put(current.id, current);
+                } else if (fields[0].equals("R") && fields.length == 2 && current != null) {
+                    current.automaticName = unescape(fields[1]);
+                    current.userNamed = true;
                 } else if (fields[0].equals("M") && (fields.length == 8 || fields.length == 9) && current != null) {
                     current.messages.add(new Message(0, Long.parseLong(fields[1]), unescape(fields[2]), unescape(fields[7]),
                         fields[3].equals("1"), Long.parseLong(fields[6]), fields[4].equals("1"), fields[5].equals("1"),

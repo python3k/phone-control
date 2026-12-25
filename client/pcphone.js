@@ -18,12 +18,12 @@ const PHOTO_CHOICES = ['more', 'small', 'medium', 'large', 'full', 'discard'];
 const SCREEN_COMMANDS = ['tap', 'swipe', 'back', 'home', 'recents', 'notifications', 'click', 'type', 'read', 'shot', 'current', 'apps', 'open'];
 
 const usage = [
-  'pcphone listen [--once] [--timeout SECONDS]   print each phrase as a line of text; when the user deletes a message of this session in the chat it prints [message N deleted by the user] (the text is gone; only the user can delete)',
+  'pcphone listen [--once] [--timeout SECONDS]   print each phrase as a line of text; when the user deletes a message of this session in the chat it prints [message N deleted by the user] (the text is gone; only the user can delete), and [conversation renamed by the user: NAME] when the user renames it',
   'pcphone events [--timeout SECONDS]            print every event as JSON',
   'pcphone say TEXT... [--spoken EXPLANATION] [--plain] [--thread ID]   show TEXT in the chat (markdown: headings, bold, lists, tables, code, links; TEXT - reads it from stdin) and speak it while a voice call is on; with --spoken the voice says only EXPLANATION (a short spoken explanation, never markup read out); --plain sends plain text; --thread ID answers in the thread of message ID (a turn typed there arrives as [typed] [thread:ID] text); prints spoke, stopped or why not spoken, then on a second line "id N", the new message\'s id',
   'pcphone edit ID TEXT... [--plain]              replace the text of message ID (an id that pcphone say printed in this same session; only your own messages) in place, without speaking; the chat marks it "edited" and keeps the earlier versions; TEXT - reads it from stdin',
   'pcphone stop-speaking                         stop the spoken answer',
-  'pcphone sessions                             list the Claude sessions (green = connected, * = selected; voice goes only to the selected one)',
+  'pcphone sessions                             list the Claude sessions (green = connected, * = selected; voice goes only to the selected one); a name the user gave in the app wins over the tab title; only the user can rename or delete a conversation, in the app',
   'pcphone select ID|NAME                        select the session that receives your voice and may speak',
   'pcphone camera lens [wide|ultrawide|tele]     show or switch the back camera lens while the camera is on (only when the user asks)',
   'pcphone config [wait SECONDS | audio auto|phone | barge-in on|off | rich-text on|off | call-guard on|off | echo on|off | model base|tiny (base by default) | languages auto|en,nl,...]   show the settings, choose the Whisper model, set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone); the microphone always listens only while an AI is attached; echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
@@ -269,6 +269,8 @@ if (command === 'listen' || command === 'events') {
         });
       } else if (event.event === 'message_deleted') {
         console.log('[message ' + event.id + ' deleted by the user]');
+      } else if (event.event === 'session_renamed') {
+        console.log('[conversation renamed by the user: ' + event.name + ']');
       }
     }, () => setTimeout(attach, RECONNECT_DELAY_MS), () => {});
     socket.write('subscribe\n');

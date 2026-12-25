@@ -183,6 +183,12 @@ and earlier versions are gone, also from storage) and can no longer be edited. T
 `message_deleted` with the id (never the text); `pcphone listen` prints `[message 42 deleted by the user]`. There is no
 protocol command to delete, and clearing the whole chat history is only in the app's settings.
 
+To rename or delete a whole conversation, swipe in the menu from the left edge and long-press it. **Rename** keeps
+your name, also when the tab renames itself later (leave it empty to go back to the automatic name); the assistant
+sees it in `pcphone sessions`. **Delete** asks once and then removes the conversation with all its messages for good.
+Only offline (grey) conversations can be deleted: close the tab first. A scheduled job still reaches a renamed
+session by its automatic name. Neither has a protocol command; only the user can do it.
+
 ## Drawing
 
 The assistant can draw on the screen or on the camera picture, for example to point something out. Drawings never

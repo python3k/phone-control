@@ -74,6 +74,10 @@ No component sets `android:process`, so all of them run in one process. Conseque
   --thread ID TEXT`). Deleting a message, and clearing the chat history, is not in the protocol: only the app's own
   screens can do it, and the owning session is told with `message_deleted id=N` (no text). A conversation
   keeps 200 messages; over that the oldest message without thread replies goes first, so a reply never loses its parent.
+- Renaming and deleting a whole conversation are not in the protocol either: the menu's long-press sends a
+  non-exported intent to `VoiceService`. A user name is stored (`R` line) and wins over later `hello` names, which are
+  kept as the automatic name (jobs still match it); the live session is told `session_renamed name=...`. Delete is a
+  hard delete of an offline entry only (a connected tab is refused, it would come straight back).
 - `draw {json}` and `draw clear [target]` (`DrawCommand`) put shapes on a target: `screen` (a touch-through
   accessibility overlay, `ScreenDrawing`), `camera-chat` or `camera-pane` (a `DrawingLayer` over the camera picture).
   `DrawingBoard` keeps one scene per target and removes shapes when their time is up; the rules (`DrawRequest`,

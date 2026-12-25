@@ -1145,7 +1145,80 @@ public class ConversationActivity extends Activity {
             }
             slideMenu(false);
         });
+        row.setOnLongClickListener(view -> {
+            showConversationActions(view, session);
+            return true;
+        });
         return row;
+    }
+
+    // Rename and Delete are the user's only: the service takes them as intents, never as protocol commands.
+    private void showConversationActions(View anchor, SessionDirectory.Session session) {
+        PopupMenu actions = new PopupMenu(this, anchor);
+        actions.getMenu().add(0, 1, 0, "Rename");
+        actions.getMenu().add(0, 2, 1, session.green ? "Delete (only when offline)" : "Delete").setEnabled(!session.green);
+        actions.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == 1) {
+                askNewName(session);
+            } else {
+                confirmDeleteConversation(session);
+            }
+            return true;
+        });
+        actions.show();
+    }
+
+    private void askNewName(SessionDirectory.Session session) {
+        EditText field = new EditText(this);
+        field.setSingleLine(true);
+        field.setText(session.name);
+        field.setSelectAllOnFocus(true);
+        field.setHint(session.automaticName);
+        field.setTextColor(TEXT);
+        field.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(SessionDirectory.MAX_NAME_LENGTH)});
+        LinearLayout holder = new LinearLayout(this);
+        holder.setOrientation(LinearLayout.VERTICAL);
+        holder.setPadding(dp(20), dp(8), dp(20), 0);
+        holder.addView(field);
+        TextView note = text("Your name stays, also when the tab renames itself. Leave it empty for the automatic name.", 12, HINT);
+        note.setPadding(0, dp(4), 0, 0);
+        holder.addView(note);
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+            .setTitle("Rename conversation")
+            .setView(holder)
+            .setPositiveButton("Save", (shown, button) -> renameConversation(session, field.getText().toString()))
+            .setNegativeButton("Cancel", null);
+        if (session.userNamed) {
+            dialog.setNeutralButton("Automatic name", (shown, button) -> renameConversation(session, ""));
+        }
+        AlertDialog shown = dialog.show();
+        field.requestFocus();
+        shown.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+    }
+
+    private void renameConversation(SessionDirectory.Session session, String name) {
+        startForegroundService(new Intent(this, VoiceService.class)
+            .setAction(VoiceService.ACTION_RENAME_CONVERSATION)
+            .putExtra(VoiceService.EXTRA_SESSION_ID, session.id)
+            .putExtra(VoiceService.EXTRA_NAME, name));
+    }
+
+    private void confirmDeleteConversation(SessionDirectory.Session session) {
+        int count = session.messages.size();
+        new AlertDialog.Builder(this)
+            .setTitle("Delete conversation")
+            .setMessage("Delete conversation " + session.name + "? Its " + count + (count == 1 ? " message is" : " messages are")
+                + " removed for good.")
+            .setPositiveButton("Delete", (shown, button) -> {
+                if (session.id.equals(viewedOfflineId)) {
+                    viewedOfflineId = null;
+                }
+                startForegroundService(new Intent(this, VoiceService.class)
+                    .setAction(VoiceService.ACTION_DELETE_CONVERSATION)
+                    .putExtra(VoiceService.EXTRA_SESSION_ID, session.id));
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private TextView menuItem(String label, View.OnClickListener onClick) {

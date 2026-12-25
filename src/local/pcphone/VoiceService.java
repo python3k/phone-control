@@ -106,6 +106,9 @@ public class VoiceService extends Service {
     static final String EXTRA_CONFIG_LINE = "line";
     static final String ACTION_DELETE_MESSAGE = "local.pcphone.DELETE_MESSAGE";
     static final String ACTION_CLEAR_CHATS = "local.pcphone.CLEAR_CHATS";
+    static final String ACTION_RENAME_CONVERSATION = "local.pcphone.RENAME_CONVERSATION";
+    static final String ACTION_DELETE_CONVERSATION = "local.pcphone.DELETE_CONVERSATION";
+    static final String EXTRA_NAME = "name";
     static final String ONLY_THE_USER_CLEARS = "only the user can delete chat messages or clear the chat history, in the app";
     static final String EXTRA_SESSION_ID = "session";
     static final String EXTRA_MESSAGE_ID = "message";
@@ -272,6 +275,12 @@ public class VoiceService extends Service {
             sessions.clearHistory(System.currentTimeMillis());
             publishSessions();
             AppLog.info("chat history cleared by the user");
+        }
+        if (ACTION_RENAME_CONVERSATION.equals(action)) {
+            renameForUser(intent.getStringExtra(EXTRA_SESSION_ID), intent.getStringExtra(EXTRA_NAME));
+        }
+        if (ACTION_DELETE_CONVERSATION.equals(action)) {
+            deleteConversationForUser(intent.getStringExtra(EXTRA_SESSION_ID));
         }
         handleAction(action);
         return START_STICKY;
@@ -1039,6 +1048,34 @@ public class VoiceService extends Service {
         }
         publishSessions();
         broadcastTo(event("message_deleted").put("id", messageId).put("by", "user"), sessionId);
+    }
+
+    // Reached only by the menu's Rename (this service is not exported), never by a socket command.
+    private void renameForUser(String sessionId, String wanted) {
+        String name = sessions.renameByUser(sessionId, wanted);
+        AppLog.info("conversation renamed by the user id=" + sessionId + (name == null ? ": no such conversation" : ""));
+        if (name == null) {
+            return;
+        }
+        publishSessions();
+        broadcastTo(event("session_renamed").put("name", name).put("by", "user"), sessionId);
+    }
+
+    // Reached only by the menu's Delete (this service is not exported), never by a socket command.
+    private void deleteConversationForUser(String sessionId) {
+        boolean wasSelected = sessionId != null && sessionId.equals(sessions.selected());
+        SessionDirectory.ConversationDeleteResult result = sessions.deleteConversationByUser(sessionId, System.currentTimeMillis());
+        AppLog.info("conversation delete by the user id=" + sessionId + ": " + result);
+        if (result != SessionDirectory.ConversationDeleteResult.DELETED) {
+            return;
+        }
+        unreadPhrases.removeIf(phrase -> sessionId.equals(phrase.sessionId));
+        if (wasSelected) {
+            setMicrophone(false, "the selected conversation was deleted");
+        }
+        publishSessions();
+        mainHandler.removeCallbacks(saveSessionsTask);
+        saveSessions();
     }
 
     private static String editRefusal(SessionDirectory.EditResult result, long id) {
