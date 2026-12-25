@@ -102,6 +102,10 @@ public final class ArProbeCheck {
         expect("ARCore optional", true, manifest.contains("<meta-data android:name=\"com.google.ar.core\" android:value=\"optional\" />"));
         expect("min apk version from the AAR", true,
             manifest.contains("<meta-data android:name=\"com.google.ar.core.min_apk_version\" android:value=\"262630000\" />"));
+        int install = manifest.indexOf("android:name=\"com.google.ar.core.InstallActivity\"");
+        expect("InstallActivity declared (checkAvailability requires it)", true, install > 0);
+        expect("InstallActivity not exported", true, install > 0 && manifest.indexOf("android:exported=\"false\"", install) > install
+            && manifest.indexOf("android:exported=\"false\"", install) < manifest.indexOf("/>", install));
         expect("queries ARCore", true, manifest.contains("<package android:name=\"com.google.ar.core\" />"));
         expect("queries the store", true, manifest.contains("<package android:name=\"com.android.vending\" />"));
         expect("no new permission", 13, count(manifest, "<uses-permission "));

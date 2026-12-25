@@ -117,5 +117,13 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/key_service" />
         </service>
+        <!-- Declared because ARCore's availability check requires it; the probe never opens it. Copied from the ARCore 1.58.0 AAR. -->
+        <activity
+            android:name="com.google.ar.core.InstallActivity"
+            android:configChanges="keyboardHidden|orientation|screenSize"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Material.Light.Dialog.Alert" />
     </application>
 </manifest>
