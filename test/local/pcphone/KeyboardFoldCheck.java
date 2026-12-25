@@ -41,6 +41,11 @@ public final class KeyboardFoldCheck {
         expect("a tall pane keeps the widest gap", 36, PaneFoldRule.buttonGap(1200, 5, 132, 36));
         expect("a short pane shrinks the gaps", 10, PaneFoldRule.buttonGap(720, 5, 132, 36));
         expect("a folded pane has no gap", 0, PaneFoldRule.buttonGap(0, 5, 132, 36));
+        expect("a tall pane: one column", 7, PaneFoldRule.rows(1300, 7, 115, 10));
+        expect("one column", 1, PaneFoldRule.columns(7, 7));
+        expect("a landscape pane: four rows", 4, PaneFoldRule.rows(520, 7, 115, 10));
+        expect("seven buttons in four rows: two columns", 2, PaneFoldRule.columns(7, 4));
+        expect("never zero rows", 1, PaneFoldRule.rows(0, 7, 115, 10));
     }
 
     private static void keyboardIsWatchedByInsets() {

@@ -14,12 +14,14 @@ import java.nio.FloatBuffer;
 import java.util.Collections;
 
 // Cuts the most salient subject out of a picture with U2-Net on ONNX Runtime, on the device and offline. The model
-// is packed in the APK and copied to the app's files once. The session is made on first use and kept for the next
-// picture until release(); call cut() and release() on the same worker thread.
+// is packed in the APK and copied to the app's files once. The session is made when a picture comes and released
+// right after its cut-out, so the model's memory is held only while it cuts; call cut() and release() on the same
+// worker thread. The runtime's environment is a process-wide singleton whose close() does nothing.
 final class NpcCutout {
 
     static final String MODEL_ASSET = "u2net.onnx";
     private static final int THREADS = 4;
+    private static final double BYTES_PER_MB = 1024.0 * 1024.0;
 
     private final Context context;
     private OrtSession session;
@@ -73,6 +75,7 @@ final class NpcCutout {
         if (session == null) {
             return;
         }
+        double nativeBefore = nativeMb();
         try {
             session.close();
         } catch (OrtException problem) {
@@ -82,7 +85,7 @@ final class NpcCutout {
         session = null;
         options = null;
         inputName = null;
-        AppLog.info("npc model released");
+        AppLog.info(String.format(java.util.Locale.ROOT, "npc model released, heap MB native=%.1f->%.1f java=%.1f", nativeBefore, nativeMb(), javaMb()));
     }
 
     private OrtSession session() throws IOException, OrtException {
@@ -102,7 +105,16 @@ final class NpcCutout {
         }
         options = wanted;
         inputName = session.getInputNames().iterator().next();
-        AppLog.info("npc model loaded ms=" + (System.currentTimeMillis() - startedAt) + " input=" + inputName);
+        AppLog.info(String.format(java.util.Locale.ROOT, "npc model loaded ms=%d input=%s, heap MB native=%.1f java=%.1f",
+            System.currentTimeMillis() - startedAt, inputName, nativeMb(), javaMb()));
         return session;
+    }
+
+    private static double nativeMb() {
+        return android.os.Debug.getNativeHeapAllocatedSize() / BYTES_PER_MB;
+    }
+
+    private static double javaMb() {
+        return (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / BYTES_PER_MB;
     }
 }

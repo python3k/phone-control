@@ -25,6 +25,8 @@ public class CameraService extends Service {
     // place opens and closes only its own view; the camera runs while either view is wanted.
     static volatile boolean floatingView;
     static volatile boolean pageView;
+    // The chat pane's pinch zoom; Camera2 applies it outside AR, the pane zooms AR frames itself.
+    static volatile float pinchZoom = PaneZoom.MIN;
 
     private static final String CHANNEL_ID = "pcphone_camera";
     private static final int NOTIFICATION_ID = 2;
@@ -196,6 +198,19 @@ public class CameraService extends Service {
 
     static void npcChanged() {
         visionChanged();
+    }
+
+    static void setPinchZoom(float zoom) {
+        float wanted = PaneZoom.clamp(zoom);
+        if (wanted == pinchZoom) {
+            return;
+        }
+        pinchZoom = wanted;
+        CameraService service = current;
+        LiveCamera camera = service == null ? null : service.live;
+        if (camera != null) {
+            camera.zoomChanged();
+        }
     }
 
     // AR is asked for by Scan frame with the AR switch on (AR vision, parked) or by a figure waiting or placed (AR NPC).
@@ -451,6 +466,7 @@ public class CameraService extends Service {
             live.close();
         }
         HeldPhoto.discard();
+        pinchZoom = PaneZoom.MIN;
         NpcStage.shared.clear("the camera turned off");
         announceChange();
         super.onDestroy();

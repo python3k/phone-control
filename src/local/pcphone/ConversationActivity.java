@@ -69,7 +69,6 @@ public class ConversationActivity extends Activity {
 
     private FrameLayout root;
     private FoldingPage page;
-    private final List<LinearLayout.LayoutParams> paneButtonPlaces = new ArrayList<>();
     private LinearLayout menu;
     private LinearLayout menuSessions;
     private View scrim;
@@ -85,12 +84,16 @@ public class ConversationActivity extends Activity {
     private TextView presence;
     private android.animation.ObjectAnimator typingPulse;
     private static final long BUSY_RECHECK_MS = 60 * 1000;
-    private static final int PANE_BUTTONS = 6;
     private static final int PICK_NPC_PICTURE = 41;
     private static final int NPC_THUMB_DP = 64;
     private static final long LONG_PRESS_MS = 500;
     private static final int PANE_BUTTON_DP = 44;
     private static final int PANE_BUTTON_GAP_DP = 12;
+    private static final int PANE_BUTTON_MIN_GAP_DP = 4;
+    private static final int TOUCH_TARGET_DP = 48;
+    private static final String FIX_TEXT = "\u2713 Fix here";
+    private static final String FIXED_TEXT = "\uD83D\uDD12 Fixed \u00B7 tap to move";
+    private static final long ZOOM_LABEL_MS = 900;
     private static final int PANE_RING_DP = 3;
     private static final int PANE_RING = 0xFFFFD400;
     private static final float DISABLED_ALPHA = 0.35f;
@@ -105,6 +108,12 @@ public class ConversationActivity extends Activity {
     private View visionButton;
     private View translationButton;
     private View npcButton;
+    private PaneButtonColumn paneButtons;
+    private View rotateButton;
+    private TextView npcFix;
+    private TextView zoomLabel;
+    private final PaneZoom paneZoom = new PaneZoom();
+    private final android.graphics.Matrix pictureMatrix = new android.graphics.Matrix();
     private LinearLayout npcTray;
     private ImageView npcThumb;
     private View npcDiscard;
@@ -210,6 +219,20 @@ public class ConversationActivity extends Activity {
         unregisterReceiver(changes);
         NpcStage.shared.unlisten(npcChanged);
         super.onPause();
+    }
+
+    // Rotation is handled here (configChanges in the manifest), so the page, the camera pane and the figure stay.
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration changed) {
+        super.onConfigurationChanged(changed);
+        menuWidth = Math.min(dp(MENU_MAX_DP), (int) (getResources().getDisplayMetrics().widthPixels * 0.8f));
+        menu.getLayoutParams().width = menuWidth;
+        menu.requestLayout();
+        if (!menuOpen) {
+            menu.setTranslationX(-menuWidth);
+        }
+        showRotateButton();
+        AppLog.info("conversation page turned " + (changed.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ? "landscape" : "portrait"));
     }
 
     @Override
@@ -634,28 +657,19 @@ public class ConversationActivity extends Activity {
         cameraPane.setBackgroundColor(Color.BLACK);
         cameraPane.setVisibility(View.GONE);
         cameraView = new ImageView(this);
-        cameraView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        cameraView.setScaleType(ImageView.ScaleType.MATRIX);
         cameraView.setOnTouchListener((view, motion) -> {
-            if (motion.getActionMasked() == MotionEvent.ACTION_UP) {
-                if (motion.getEventTime() - motion.getDownTime() < LONG_PRESS_MS) {
-                    tapOnPicture(motion.getX(), motion.getY());
-                } else {
-                    longPressOnPicture(motion.getX(), motion.getY());
-                }
-            }
+            touchOnPicture(motion);
             return true;
         });
+        cameraView.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> showZoomed());
         cameraPane.addView(cameraView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        cameraDrawing = new DrawingLayer(this, (width, height) -> {
-            PreviewFrame frame = shownFrame;
-            return frame == null ? null : PictureFit.inside(width, height, 0, frame.picture.getWidth(), frame.picture.getHeight());
-        });
+        cameraDrawing = new DrawingLayer(this, (width, height) -> shownFit(width, height));
         cameraPane.addView(cameraDrawing, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.VERTICAL);
-        buttons.setGravity(Gravity.CENTER_HORIZONTAL);
+        PaneButtonColumn buttons = new PaneButtonColumn(this, dp(PANE_BUTTON_DP), dp(PANE_BUTTON_GAP_DP), dp(PANE_BUTTON_MIN_GAP_DP));
+        paneButtons = buttons;
         lensButton = CameraSwitchButton.create(this, 44, true);
-        buttons.addView(lensButton, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        buttons.addButton(lensButton);
         GlyphView snapshotIcon = new GlyphView(this);
         snapshotIcon.setGlyph(GlyphView.Glyph.SNAPSHOT);
         View snapshot = roundButton(snapshotIcon, "Take a picture");
@@ -664,7 +678,7 @@ public class ConversationActivity extends Activity {
                 startService(new Intent(this, VoiceService.class).setAction(VoiceService.ACTION_SNAPSHOT));
             }
         });
-        buttons.addView(snapshot, stacked());
+        buttons.addButton(snapshot);
         intervalIcon = new GlyphView(this);
         View interval = roundButton(intervalIcon, "Picture every few seconds");
         interval.setOnClickListener(view -> {
@@ -673,28 +687,208 @@ public class ConversationActivity extends Activity {
                 frames.toggleInterval();
             }
         });
-        buttons.addView(interval, stacked());
+        buttons.addButton(interval);
         GlyphView visionIcon = new GlyphView(this);
         visionIcon.setGlyph(GlyphView.Glyph.SCAN);
         visionButton = roundButton(visionIcon, "Vision transcription");
         visionButton.setOnClickListener(view -> toggleFromPane(VoiceService.ACTION_TOGGLE_VISION));
-        buttons.addView(visionButton, stacked());
+        buttons.addButton(visionButton);
         translationIcon = new GlyphView(this);
         translationButton = roundButton(translationIcon, "Translation");
         translationButton.setOnClickListener(view -> toggleFromPane(VoiceService.ACTION_TOGGLE_TRANSLATION));
-        buttons.addView(translationButton, stacked());
+        buttons.addButton(translationButton);
         GlyphView npcIcon = new GlyphView(this);
         npcIcon.setGlyph(GlyphView.Glyph.PERSON_ADD);
         npcButton = roundButton(npcIcon, "Add a figure from a picture");
         npcButton.setOnClickListener(view -> pickNpcPicture());
-        buttons.addView(npcButton, stacked());
+        buttons.addButton(npcButton);
+        GlyphView rotateIcon = new GlyphView(this);
+        rotateIcon.setGlyph(GlyphView.Glyph.ROTATE);
+        rotateButton = roundButton(rotateIcon, "Turn the page to landscape");
+        rotateButton.setOnClickListener(view -> toggleOrientation());
+        buttons.addButton(rotateButton);
         FrameLayout.LayoutParams right = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         right.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
         right.setMarginEnd(dp(12));
         cameraPane.addView(buttons, right);
         cameraPane.addView(npcTray(), npcTrayPlace());
+        cameraPane.addView(npcFixButton(), npcFixPlace(false));
+        cameraPane.addView(zoomLabel(), zoomLabelPlace());
         cameraPane.addView(arBadge(), arBadgePlace());
+        showRotateButton();
         return cameraPane;
+    }
+
+    // While a placed figure follows taps: a red "Fix here" pill; once fixed, a dark chip that makes it movable again.
+    private View npcFixButton() {
+        npcFix = text(FIX_TEXT, 15, Color.WHITE);
+        npcFix.setGravity(Gravity.CENTER);
+        npcFix.setMinHeight(dp(TOUCH_TARGET_DP));
+        npcFix.setMinWidth(dp(TOUCH_TARGET_DP));
+        npcFix.setPadding(dp(20), 0, dp(20), 0);
+        npcFix.setVisibility(View.GONE);
+        npcFix.setOnClickListener(view -> {
+            if (NpcStage.shared.fixed()) {
+                NpcStage.shared.unlock();
+            } else {
+                NpcStage.shared.fix();
+            }
+        });
+        return npcFix;
+    }
+
+    private FrameLayout.LayoutParams npcFixPlace(boolean aboveTray) {
+        FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        place.gravity = Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM;
+        place.bottomMargin = dp(aboveTray ? 12 + NPC_THUMB_DP + 8 : 12);
+        return place;
+    }
+
+    private void showNpcFix(boolean trayShown) {
+        NpcStage stage = NpcStage.shared;
+        boolean placing = stage.placing();
+        boolean fixed = stage.fixed();
+        npcFix.setVisibility(placing || fixed ? View.VISIBLE : View.GONE);
+        if (!placing && !fixed) {
+            return;
+        }
+        npcFix.setText(fixed ? FIXED_TEXT : FIX_TEXT);
+        npcFix.setTextSize(fixed ? 14 : 15);
+        npcFix.setContentDescription(fixed ? "Figure fixed, tap to move it again" : "Fix the figure here");
+        GradientDrawable look = new GradientDrawable();
+        look.setColor(fixed ? 0xA6000000 : BUTTON_RED);
+        look.setCornerRadius(dp(TOUCH_TARGET_DP / 2));
+        npcFix.setBackground(look);
+        npcFix.setPadding(dp(fixed ? 16 : 20), 0, dp(fixed ? 16 : 20), 0);
+        FrameLayout.LayoutParams place = (FrameLayout.LayoutParams) npcFix.getLayoutParams();
+        int bottom = npcFixPlace(trayShown).bottomMargin;
+        if (place.bottomMargin != bottom) {
+            place.bottomMargin = bottom;
+            npcFix.setLayoutParams(place);
+        }
+    }
+
+    // A small transient zoom label at the pane's top centre while pinching.
+    private View zoomLabel() {
+        zoomLabel = text("", 12, Color.WHITE);
+        GradientDrawable chip = new GradientDrawable();
+        chip.setColor(0x99000000);
+        chip.setCornerRadius(dp(10));
+        zoomLabel.setBackground(chip);
+        zoomLabel.setPadding(dp(8), dp(3), dp(8), dp(3));
+        zoomLabel.setAlpha(0f);
+        zoomLabel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return zoomLabel;
+    }
+
+    private FrameLayout.LayoutParams zoomLabelPlace() {
+        FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        place.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
+        place.topMargin = dp(8);
+        return place;
+    }
+
+    private void flashZoomLabel() {
+        zoomLabel.setText(PaneZoom.label(paneZoom.zoom()));
+        zoomLabel.animate().cancel();
+        zoomLabel.setAlpha(1f);
+        zoomLabel.animate().alpha(0f).setStartDelay(ZOOM_LABEL_MS).setDuration(300).start();
+    }
+
+    // Two fingers zoom; a touch that had two fingers is never a tap or a long press, so a pinch cannot move a figure.
+    private void touchOnPicture(MotionEvent motion) {
+        switch (motion.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                paneZoom.fingerDown();
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                if (motion.getPointerCount() == 2) {
+                    paneZoom.pinchStart(span(motion));
+                }
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (motion.getPointerCount() >= 2 && paneZoom.pinchMove(span(motion))) {
+                    zoomChanged();
+                }
+                break;
+            case MotionEvent.ACTION_POINTER_UP:
+                if (motion.getPointerCount() == 2) {
+                    paneZoom.pinchEnd();
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+                if (paneZoom.pinched()) {
+                    break;
+                }
+                if (motion.getEventTime() - motion.getDownTime() < LONG_PRESS_MS) {
+                    tapOnPicture(motion.getX(), motion.getY());
+                } else {
+                    longPressOnPicture(motion.getX(), motion.getY());
+                }
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                paneZoom.pinchEnd();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private static float span(MotionEvent motion) {
+        return (float) Math.hypot(motion.getX(0) - motion.getX(1), motion.getY(0) - motion.getY(1));
+    }
+
+    private void zoomChanged() {
+        CameraService.setPinchZoom(paneZoom.zoom());
+        showZoomed();
+        flashZoomLabel();
+    }
+
+    // AR frames are zoomed here around the pane's centre; Camera2 frames arrive zoomed by the camera.
+    private float digitalZoom(PreviewFrame frame) {
+        return frame != null && frame.fromAr ? paneZoom.zoom() : 1f;
+    }
+
+    // Where the shown picture lies in the pane, zoom included: the picture, the overlay and taps all use it.
+    private PictureFit shownFit(int width, int height) {
+        PreviewFrame frame = shownFrame;
+        PictureFit fit = frame == null ? null : PictureFit.inside(width, height, 0, frame.picture.getWidth(), frame.picture.getHeight());
+        return fit == null ? null : fit.zoomed(digitalZoom(frame), width, height);
+    }
+
+    private void showZoomed() {
+        PreviewFrame frame = shownFrame;
+        PictureFit fit = shownFit(cameraView.getWidth(), cameraView.getHeight());
+        if (frame == null || fit == null) {
+            return;
+        }
+        pictureMatrix.setScale(fit.width / frame.picture.getWidth(), fit.height / frame.picture.getHeight());
+        pictureMatrix.postTranslate(fit.left, fit.top);
+        cameraView.setImageMatrix(pictureMatrix);
+        cameraDrawing.invalidate();
+    }
+
+    private void resetZoom() {
+        boolean was = paneZoom.reset();
+        CameraService.setPinchZoom(PaneZoom.MIN);
+        if (was) {
+            showZoomed();
+        }
+    }
+
+    // Two states: portrait and landscape; auto-rotate is ignored while one is chosen.
+    private void toggleOrientation() {
+        boolean landscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        setRequestedOrientation(landscape ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        AppLog.info("conversation page asks for " + (landscape ? "portrait" : "landscape"));
+    }
+
+    private void showRotateButton() {
+        if (rotateButton == null) {
+            return;
+        }
+        boolean landscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        rotateButton.setContentDescription(landscape ? "Turn the page to portrait" : "Turn the page to landscape");
     }
 
     // The cut-out waiting to be placed (with an X to discard it) and its state, at the pane's bottom left.
@@ -781,6 +975,7 @@ public class ConversationActivity extends Activity {
         npcDiscard.setVisibility(waiting != null ? View.VISIBLE : View.GONE);
         npcText.setText(message);
         npcText.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+        showNpcFix(npcTray.getVisibility() == View.VISIBLE);
         cameraDrawing.invalidate();
     }
 
@@ -814,11 +1009,12 @@ public class ConversationActivity extends Activity {
         NpcStage.shared.upload(data.getData());
     }
 
-    // With a figure waiting, a tap places it there; otherwise a tap focuses, as before.
+    // With a figure waiting, a tap places it there; with a placed figure not yet fixed, a tap moves it there; otherwise
+    // a tap focuses, as before. The pane point goes back through the zoom to the picture.
     private void tapOnPicture(float x, float y) {
         PreviewFrame frame = shownFrame;
-        if (frame != null && NpcStage.shared.hasPending()) {
-            PictureFit fit = PictureFit.inside(cameraView.getWidth(), cameraView.getHeight(), 0, frame.picture.getWidth(), frame.picture.getHeight());
+        if (frame != null && NpcStage.shared.takesTaps()) {
+            PictureFit fit = shownFit(cameraView.getWidth(), cameraView.getHeight());
             float across = fit == null ? -1 : fit.across(x);
             float down = fit == null ? -1 : fit.down(y);
             if (across >= 0 && across <= 1 && down >= 0 && down <= 1 && NpcStage.shared.placeAt(across, down, frame.rotation)) {
@@ -833,7 +1029,7 @@ public class ConversationActivity extends Activity {
         if (frame == null) {
             return;
         }
-        PictureFit fit = PictureFit.inside(cameraView.getWidth(), cameraView.getHeight(), 0, frame.picture.getWidth(), frame.picture.getHeight());
+        PictureFit fit = shownFit(cameraView.getWidth(), cameraView.getHeight());
         if (fit != null) {
             NpcStage.shared.removeAt(fit.across(x), fit.down(y), frame.picture.getWidth(), frame.picture.getHeight());
         }
@@ -866,17 +1062,8 @@ public class ConversationActivity extends Activity {
         return circle;
     }
 
-    private LinearLayout.LayoutParams stacked() {
-        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(PANE_BUTTON_DP), dp(PANE_BUTTON_DP));
-        paneButtonPlaces.add(place);
-        return place;
-    }
-
     private void placePaneButtons(int paneHeight) {
-        int gap = PaneFoldRule.buttonGap(paneHeight, PANE_BUTTONS, dp(PANE_BUTTON_DP), dp(PANE_BUTTON_GAP_DP));
-        for (LinearLayout.LayoutParams place : paneButtonPlaces) {
-            place.topMargin = gap;
-        }
+        paneButtons.fitTo(paneHeight);
     }
 
     private void showCameraPane(boolean on) {
@@ -893,6 +1080,7 @@ public class ConversationActivity extends Activity {
             DrawingBoard.shared.detach(DrawTarget.CAMERA_CHAT, cameraDrawing);
             cameraView.setImageDrawable(null);
             shownFrame = null;
+            resetZoom();
         }
     }
 
@@ -918,8 +1106,8 @@ public class ConversationActivity extends Activity {
                 PreviewFrame before = shownFrame;
                 cameraView.setImageBitmap(frame.picture);
                 shownFrame = frame;
-                if (before == null || before.picture.getWidth() != frame.picture.getWidth() || before.picture.getHeight() != frame.picture.getHeight()) {
-                    cameraDrawing.invalidate();
+                if (before == null || before.fromAr != frame.fromAr || before.picture.getWidth() != frame.picture.getWidth() || before.picture.getHeight() != frame.picture.getHeight()) {
+                    showZoomed();
                 }
             }
         });

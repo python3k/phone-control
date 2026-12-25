@@ -32,6 +32,28 @@ final class PictureFit {
         return new PictureFit(border + (roomWidth - shownWidth) / 2, border + (roomHeight - shownHeight) / 2, shownWidth, shownHeight);
     }
 
+    // The same fit scaled by zoom around the view's centre (digital zoom); its across() and down() undo the zoom.
+    PictureFit zoomed(float zoom, int viewWidth, int viewHeight) {
+        if (zoom == 1f) {
+            return this;
+        }
+        float centreX = viewWidth / 2f;
+        float centreY = viewHeight / 2f;
+        return new PictureFit(centreX + (left - centreX) * zoom, centreY + (top - centreY) * zoom, width * zoom, height * zoom);
+    }
+
+    // The part of the fit inside the view: a zoomed picture is cut at the view's edges.
+    PictureFit visibleIn(int viewWidth, int viewHeight) {
+        float visibleLeft = Math.max(0, left);
+        float visibleTop = Math.max(0, top);
+        float visibleRight = Math.min(viewWidth, left + width);
+        float visibleBottom = Math.min(viewHeight, top + height);
+        if (visibleLeft == left && visibleTop == top && visibleRight == left + width && visibleBottom == top + height) {
+            return this;
+        }
+        return new PictureFit(visibleLeft, visibleTop, Math.max(0, visibleRight - visibleLeft), Math.max(0, visibleBottom - visibleTop));
+    }
+
     float x(float across) {
         return left + across * width;
     }

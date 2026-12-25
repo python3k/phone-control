@@ -9,7 +9,7 @@ import android.view.View;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD }
+    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ROTATE }
 
     private static final float GRID = 24f;
     private static final float LIT_BULB_RADIUS = 2.1f;
@@ -150,6 +150,8 @@ final class GlyphView extends View {
             drawScan(canvas);
         } else if (glyph == Glyph.PERSON_ADD) {
             drawPersonAdd(canvas);
+        } else if (glyph == Glyph.ROTATE) {
+            drawRotate(canvas);
         } else if (glyph == Glyph.TRANSLATE) {
             drawTranslate(canvas, true);
         } else if (glyph == Glyph.TRANSLATE_OFF) {
@@ -439,6 +441,22 @@ final class GlyphView extends View {
         stroke.setStrokeWidth(2.2f);
         canvas.drawLine(18.2f, 14.2f, 18.2f, 21.6f, stroke);
         canvas.drawLine(14.5f, 17.9f, 21.9f, 17.9f, stroke);
+    }
+
+    // Portrait or landscape (mockup R1_IN_COLUMN): an upright phone with a curved arrow turning it clockwise.
+    private void drawRotate(Canvas canvas) {
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        stroke.setStrokeWidth(2f);
+        rect.set(3.6f, 8.2f, 12.4f, 21.2f);
+        canvas.drawRoundRect(rect, 1.6f, 1.6f, stroke);
+        rect.set(3f, 4f, 20f, 21f);
+        canvas.drawArc(rect, -120f, 105f, false, stroke);
+        Path head = new Path();
+        head.moveTo(20.54f, 13.39f);
+        head.lineTo(22.41f, 9.58f);
+        head.lineTo(17.01f, 11.02f);
+        head.close();
+        canvas.drawPath(head, fill);
     }
 
     // Vision transcription (mockup V1_SCAN): a small picture, a sun and mountains, inside four scan-corner brackets.

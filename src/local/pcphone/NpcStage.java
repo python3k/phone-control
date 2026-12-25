@@ -12,7 +12,6 @@ import android.os.Looper;
 import android.os.SystemClock;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -24,6 +23,8 @@ import java.util.concurrent.Executors;
 
 // NPCs for the session: a picture the user uploads is cut out ahead of time on a worker thread and kept ready; a tap
 // on the camera picture anchors it there with ARCore and the overlay draws it as an upright billboard each AR frame.
+// The latest placed figure stays movable: each tap re-anchors it at the new spot (no new cut-out) until it is fixed;
+// unlocking makes it movable again. A new upload replaces a movable figure and leaves a fixed one standing for good.
 // A figure waiting or placed asks the camera for AR by itself, without Scan frame; nothing here reaches the AI.
 // Everything is transient: it goes when the conversation or session ends, the camera turns off, or (for placed ones)
 // AR ends. Main thread only, except the status getters and sprites().
@@ -37,12 +38,14 @@ final class NpcStage {
         final NpcMath.Billboard billboard;
         final Bitmap picture;
         final boolean tracking;
+        final boolean movable;
 
-        Sprite(long id, NpcMath.Billboard billboard, Bitmap picture, boolean tracking) {
+        Sprite(long id, NpcMath.Billboard billboard, Bitmap picture, boolean tracking, boolean movable) {
             this.id = id;
             this.billboard = billboard;
             this.picture = picture;
             this.tracking = tracking;
+            this.movable = movable;
         }
 
         double widthPerHeight() {
@@ -70,7 +73,10 @@ final class NpcStage {
     static final String READY_TEXT = "Tap a spot to place";
     static final String UNAVAILABLE_TEXT = "AR not available: ";
     static final String PLACING_TEXT = "Placing\u2026";
-    private static final String CACHE_FOLDER = "npc";
+    static final String NOT_MOVED_TEXT = "Could not move: ";
+    private static final long NONE = 0;
+    // Older builds kept each cut-out here; nothing reads it, so it is only removed.
+    private static final String OLD_CACHE_FOLDER = "npc";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -87,6 +93,11 @@ final class NpcStage {
     private volatile boolean pendingNow;
     private volatile boolean wantsArNow;
     private double[] tapWaiting;
+    private long movableId = NONE;
+    private boolean locked;
+    private volatile long outlinedNow = NONE;
+    private volatile boolean movableNow;
+    private volatile boolean lockedNow;
     private String shownMessage = "";
     private volatile long cutoutMs;
     private volatile double heightM = DEFAULT_HEIGHT_M;
@@ -100,6 +111,8 @@ final class NpcStage {
         }
         context = appContext.getApplicationContext();
         cutout = new NpcCutout(context);
+        File oldCache = new File(context.getCacheDir(), OLD_CACHE_FOLDER);
+        worker.execute(() -> deleteOldCache(oldCache));
         heightM = context.getSharedPreferences(VoiceService.SETTINGS, Context.MODE_PRIVATE)
             .getFloat(HEIGHT_KEY, (float) DEFAULT_HEIGHT_M);
     }
@@ -145,6 +158,48 @@ final class NpcStage {
         return placedNow.size();
     }
 
+    // A placed figure follows taps: the pane shows "Fix here".
+    boolean placing() {
+        return movable() && !locked;
+    }
+
+    // The movable figure is fixed: the pane shows "Fixed, tap to move".
+    boolean fixed() {
+        return movable() && locked;
+    }
+
+    boolean movableNow() {
+        return movableNow;
+    }
+
+    boolean lockedNow() {
+        return lockedNow;
+    }
+
+    // True when a tap goes to a figure: one waiting to be placed, or the movable one while it is not fixed.
+    boolean takesTaps() {
+        return pending != null || placing();
+    }
+
+    void fix() {
+        if (!placing()) {
+            return;
+        }
+        locked = true;
+        tapWaiting = null;
+        AppLog.info("npc fixed id=" + movableId);
+        changed();
+    }
+
+    void unlock() {
+        if (!fixed()) {
+            return;
+        }
+        locked = false;
+        AppLog.info("npc movable again id=" + movableId);
+        changed();
+    }
+
     long cutoutMs() {
         return cutoutMs;
     }
@@ -175,9 +230,9 @@ final class NpcStage {
         long id = nextId++;
         pending = null;
         tapWaiting = null;
+        replaceMovable();
         show(State.CUTTING, CUTTING_TEXT);
         ContentResolver resolver = context.getContentResolver();
-        File cache = new File(context.getCacheDir(), CACHE_FOLDER);
         worker.execute(() -> {
             long startedAt = SystemClock.elapsedRealtime();
             try {
@@ -188,12 +243,13 @@ final class NpcStage {
                     handler.post(() -> cutFailed(ticket, "no subject found in the picture"));
                     return;
                 }
-                keep(cache, id, figure);
                 AppLog.info("npc cutout ms=" + took + " size=" + figure.getWidth() + "x" + figure.getHeight() + " source=" + source.getWidth() + "x" + source.getHeight());
                 handler.post(() -> cutDone(ticket, NpcFigure.single(id, figure), took));
             } catch (Exception | OutOfMemoryError problem) {
                 AppLog.info("npc cutout failed: " + problem.getClass().getSimpleName() + ": " + problem.getMessage());
                 handler.post(() -> cutFailed(ticket, "the cut-out failed (" + problem.getClass().getSimpleName() + ")"));
+            } finally {
+                cutout.release();
             }
         });
     }
@@ -206,10 +262,12 @@ final class NpcStage {
         AppLog.info("npc pending discarded");
     }
 
-    // A tap at upright picture shares of the shown frame; true when it was taken as a place for the waiting figure.
-    // Before AR tracks, the latest tap is kept and placed once it does.
+    // A tap at upright picture shares of the shown frame; true when it was taken by a figure: the waiting one is placed
+    // there, else the movable one is re-anchored there (same cut-out, no upload). Before AR tracks, the latest tap is
+    // kept and used once it does.
     boolean placeAt(double across, double down, int turn) {
-        if (pending == null || state == State.PLACING) {
+        NpcFigure figure = pending != null ? pending : placing() ? placed.get(movableId).figure : null;
+        if (figure == null || state == State.PLACING) {
             return false;
         }
         ArView view = CameraService.arView();
@@ -220,18 +278,17 @@ final class NpcStage {
             return true;
         }
         tapWaiting = null;
-        NpcFigure figure = pending;
         double[] sensor = ArMath.uprightToSensor(across, down, turn);
         int ticket = generation;
         boolean asked = CameraService.npcPlace(figure.id, sensor[0], sensor[1],
             (feet, camera, source) -> handler.post(() -> placedAt(ticket, figure, feet, camera, source)),
-            why -> handler.post(() -> notPlaced(ticket, why)));
+            why -> handler.post(() -> notPlaced(ticket, figure, why)));
         if (!asked) {
             tapWaiting = new double[] {across, down, turn};
-            show(State.READY, READY_TEXT);
+            show(pending != null ? State.READY : State.IDLE, pending != null ? READY_TEXT : "");
             return true;
         }
-        show(State.PLACING, PLACING_TEXT);
+        show(State.PLACING, pending != null ? PLACING_TEXT : "");
         return true;
     }
 
@@ -239,7 +296,8 @@ final class NpcStage {
     void arChanged() {
         double[] tap = tapWaiting;
         ArView view = CameraService.arView();
-        if (tap != null && state == State.READY && view != null && view.tracking) {
+        boolean waiting = pending != null ? state == State.READY : placing() && state != State.PLACING;
+        if (tap != null && waiting && view != null && view.tracking) {
             placeAt(tap[0], tap[1], (int) tap[2]);
             return;
         }
@@ -262,6 +320,9 @@ final class NpcStage {
             if (NpcMath.covers(b.feetX * pictureWidth, b.feetY * pictureHeight, b.headX * pictureWidth, b.headY * pictureHeight,
                 sprite.widthPerHeight(), across * pictureWidth, down * pictureHeight)) {
                 placed.remove(sprite.id);
+                if (sprite.id == movableId) {
+                    forgetMovable();
+                }
                 publishPlaced();
                 CameraService.npcRemove(sprite.id);
                 AppLog.info("npc removed id=" + sprite.id + " (long press)");
@@ -291,7 +352,7 @@ final class NpcStage {
             }
             Placed one = entry.getValue();
             double angle = NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth;
-            sprites.add(new Sprite(entry.getKey(), billboard, one.figure.facing(angle).picture, view.tracking));
+            sprites.add(new Sprite(entry.getKey(), billboard, one.figure.facing(angle).picture, view.tracking, entry.getKey() == outlinedNow));
         }
         return sprites;
     }
@@ -299,6 +360,7 @@ final class NpcStage {
     void clearPlaced(String reason) {
         int count = placed.size();
         placed.clear();
+        forgetMovable();
         publishPlaced();
         CameraService.npcRemoveAll(reason);
         if (count > 0) {
@@ -311,33 +373,31 @@ final class NpcStage {
     void arEnded() {
         handler.post(() -> {
             placed.clear();
+            forgetMovable();
             publishPlaced();
             if (state == State.PLACING) {
-                show(State.READY, READY_TEXT);
+                show(pending != null ? State.READY : State.IDLE, pending != null ? READY_TEXT : "");
             } else {
                 changed();
             }
         });
     }
 
-    // Session end, conversation change or camera off: every figure, its cached file and the loaded model go.
+    // Session end, conversation change or camera off: every figure and the loaded model go.
     void clear(String reason) {
         boolean had = pending != null || !placed.isEmpty() || state != State.IDLE;
         generation++;
         pending = null;
         tapWaiting = null;
         placed.clear();
+        forgetMovable();
         publishPlaced();
         CameraService.npcRemoveAll(reason);
         show(State.IDLE, "");
-        Context app = context;
         NpcCutout model = cutout;
         worker.execute(() -> {
             if (model != null) {
                 model.release();
-            }
-            if (app != null) {
-                deleteCache(new File(app.getCacheDir(), CACHE_FOLDER));
             }
         });
         if (had) {
@@ -362,24 +422,53 @@ final class NpcStage {
     }
 
     private void placedAt(int ticket, NpcFigure figure, float[] feet, float[] camera, String source) {
-        if (ticket != generation || pending != figure) {
+        boolean moved = pending == null && figure.id == movableId && placed.containsKey(figure.id);
+        if (ticket != generation || (pending != figure && !moved)) {
             CameraService.npcRemove(figure.id);
             return;
         }
         placed.put(figure.id, new Placed(figure, NpcMath.azimuthDegrees(feet, camera)));
         publishPlaced();
-        pending = null;
-        tapWaiting = null;
-        AppLog.info(String.format(java.util.Locale.ROOT, "npc placed id=%d source=%s feet=%.2f,%.2f,%.2f height=%.2f", figure.id, source, feet[0], feet[1], feet[2], heightM));
+        if (!moved) {
+            pending = null;
+            movableId = figure.id;
+            locked = false;
+        }
+        AppLog.info(String.format(java.util.Locale.ROOT, "npc %s id=%d source=%s feet=%.2f,%.2f,%.2f height=%.2f", moved ? "moved" : "placed",
+            figure.id, source, feet[0], feet[1], feet[2], heightM));
         show(State.IDLE, "");
     }
 
-    private void notPlaced(int ticket, String why) {
+    private void notPlaced(int ticket, NpcFigure figure, String why) {
         if (ticket != generation) {
             return;
         }
-        AppLog.info("npc not placed: " + why);
-        show(State.READY, "Could not place: " + why);
+        if (pending == figure) {
+            AppLog.info("npc not placed: " + why);
+            show(State.READY, "Could not place: " + why);
+        } else {
+            AppLog.info("npc not moved: " + why);
+            show(State.IDLE, NOT_MOVED_TEXT + why);
+        }
+    }
+
+    // A new upload: a movable figure is replaced, a fixed one stays where it is, no longer movable.
+    private void replaceMovable() {
+        if (movableId != NONE && !locked && placed.remove(movableId) != null) {
+            publishPlaced();
+            CameraService.npcRemove(movableId);
+            AppLog.info("npc replaced id=" + movableId + " (new picture)");
+        }
+        forgetMovable();
+    }
+
+    private void forgetMovable() {
+        movableId = NONE;
+        locked = false;
+    }
+
+    private boolean movable() {
+        return movableId != NONE && pending == null && state != State.CUTTING && placed.containsKey(movableId);
     }
 
     private void show(State wanted, String text) {
@@ -390,6 +479,9 @@ final class NpcStage {
 
     private void changed() {
         pendingNow = pending != null;
+        movableNow = movable();
+        lockedNow = movableNow && locked;
+        outlinedNow = placing() ? movableId : NONE;
         shownMessage = message();
         boolean wanted = pending != null || state == State.CUTTING || state == State.PLACING || !placed.isEmpty();
         if (wanted != wantsArNow) {
@@ -436,26 +528,18 @@ final class NpcStage {
         }
     }
 
-    private static void keep(File folder, long id, Bitmap figure) {
-        if (!folder.isDirectory() && !folder.mkdirs()) {
-            return;
-        }
-        try (FileOutputStream out = new FileOutputStream(new File(folder, "npc-" + id + "-0.png"))) {
-            figure.compress(Bitmap.CompressFormat.PNG, 100, out);
-        } catch (IOException problem) {
-            AppLog.info("npc cache write failed: " + problem.getMessage());
-        }
-    }
-
-    private static void deleteCache(File folder) {
+    private static void deleteOldCache(File folder) {
         File[] files = folder.listFiles();
         if (files == null) {
             return;
         }
         for (File file : files) {
             if (!file.delete()) {
-                AppLog.info("npc cache file not deleted: " + file.getName());
+                AppLog.info("npc old cache file not deleted: " + file.getName());
             }
+        }
+        if (!folder.delete()) {
+            AppLog.info("npc old cache folder not deleted");
         }
     }
 }

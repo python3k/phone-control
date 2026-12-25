@@ -86,6 +86,8 @@ final class LiveCamera {
     private volatile TapFocus tapFocus;
     private FocusScan scan;
     private volatile Runnable whenClosed;
+    private float maxZoom = 1f;
+    private Rect activeArray;
 
     LiveCamera(Context context, CameraLens lens, Consumer<PreviewFrame> onPreview, Consumer<String> onLost) {
         this.context = context;
@@ -227,6 +229,8 @@ final class LiveCamera {
             sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION);
             fov = fovOf(characteristics);
             tapFocus = new TapFocus(characteristics);
+            maxZoom = maxZoomOf(characteristics);
+            activeArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
             StreamConfigurationMap map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
             jpegSize = largestFourByThree(map.getOutputSizes(ImageFormat.JPEG));
             Size[] yuvSizes = map.getOutputSizes(ImageFormat.YUV_420_888);
@@ -304,8 +308,8 @@ final class LiveCamera {
     private CaptureRequest.Builder previewRequest() throws CameraAccessException {
         CaptureRequest.Builder preview = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
         preview.addTarget(previewReader.getSurface());
-        tapFocus.applyTo(preview);
         applyZoom(preview);
+        tapFocus.applyTo(preview);
         return preview;
     }
 
@@ -364,8 +368,8 @@ final class LiveCamera {
         try {
             CaptureRequest.Builder still = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
             still.addTarget(jpegReader.getSurface());
-            tapFocus.applyTo(still);
             applyZoom(still);
+            tapFocus.applyTo(still);
             still.set(CaptureRequest.JPEG_QUALITY, CAPTURE_JPEG_QUALITY);
             session.capture(still.build(), null, handler);
         } catch (CameraAccessException | IllegalStateException e) {
@@ -478,7 +482,7 @@ final class LiveCamera {
         Bitmap upright = uprightBitmap(image, rotation);
         image.close();
         latestUpright = upright;
-        onPreview.accept(new PreviewFrame(upright, rotation));
+        onPreview.accept(new PreviewFrame(upright, rotation, false));
     }
 
     private Bitmap uprightBitmap(Image image, int rotation) {
@@ -616,10 +620,47 @@ final class LiveCamera {
         thread.quitSafely();
     }
 
-    private void applyZoom(CaptureRequest.Builder request) {
-        if (lens.zoom() != 1f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            request.set(CaptureRequest.CONTROL_ZOOM_RATIO, lens.zoom());
+    // The pane's pinch zoom changed: the preview follows at once.
+    void zoomChanged() {
+        Handler running = handler;
+        if (running == null) {
+            return;
         }
+        running.post(() -> {
+            if (closed || session == null) {
+                return;
+            }
+            try {
+                session.setRepeatingRequest(previewRequest().build(), scan, handler);
+            } catch (CameraAccessException | IllegalStateException e) {
+                Log.w(TAG, "zoom not applied: " + e.getMessage());
+            }
+        });
+    }
+
+    // Set before the focus area, which is placed inside the crop region.
+    private void applyZoom(CaptureRequest.Builder request) {
+        float ratio = PaneZoom.cameraRatio(lens.zoom(), CameraService.pinchZoom, maxZoom);
+        if (ratio == 1f) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            request.set(CaptureRequest.CONTROL_ZOOM_RATIO, ratio);
+        } else if (activeArray != null) {
+            int[] crop = PaneZoom.cropRegion(activeArray.width(), activeArray.height(), ratio);
+            request.set(CaptureRequest.SCALER_CROP_REGION, new Rect(crop[0], crop[1], crop[0] + crop[2], crop[1] + crop[3]));
+        }
+    }
+
+    private static float maxZoomOf(CameraCharacteristics characteristics) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Range<Float> range = characteristics.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+            if (range != null) {
+                return range.getUpper();
+            }
+        }
+        Float digital = characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
+        return digital == null ? 1f : digital;
     }
 
     private static Size largestFourByThree(Size[] sizes) {

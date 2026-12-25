@@ -18,7 +18,8 @@ import java.util.List;
 class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.VisionSurface {
 
     interface Area {
-        // null while there is nothing to draw on (no camera picture yet)
+        // null while there is nothing to draw on (no camera picture yet); zoomed as the picture is shown, so shapes,
+        // boxes and figures stay on their spot and scale with it
         PictureFit of(int width, int height);
     }
 
@@ -44,6 +45,8 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     private final Paint visionOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint npcPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Matrix npcMatrix = new Matrix();
+    private final Paint npcOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final float[] npcCorners = new float[8];
 
     DrawingLayer(Context context, Area area) {
         super(context);
@@ -54,6 +57,10 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeJoin(Paint.Join.ROUND);
         backdrop.setColor(LABEL_BACKDROP);
+        npcOutline.setStyle(Paint.Style.STROKE);
+        npcOutline.setColor(VISION_YELLOW);
+        npcOutline.setStrokeWidth(1.5f * density);
+        npcOutline.setPathEffect(new DashPathEffect(new float[] {6 * density, 4 * density}, 0));
         setClickable(false);
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -80,13 +87,14 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         }
         long now = SystemClock.uptimeMillis();
         boolean moving = false;
+        PictureFit visible = fit.visibleIn(getWidth(), getHeight());
         canvas.save();
-        canvas.clipRect(fit.left, fit.top, fit.left + fit.width, fit.top + fit.height);
+        canvas.clipRect(visible.left, visible.top, visible.left + visible.width, visible.top + visible.height);
         for (NpcStage.Sprite sprite : sprites) {
             drawNpc(canvas, sprite, fit);
         }
         for (VisionMark mark : marks) {
-            drawVision(canvas, mark, fit);
+            drawVision(canvas, mark, fit, visible);
         }
         for (DrawShape shape : shapes) {
             float alpha = shape.alphaAt(now);
@@ -129,7 +137,7 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     }
 
     // An NPC stands on its feet point, as tall as the line from feet to head and turned along it; faded while AR
-    // tracking is lost.
+    // tracking is lost. A thin dashed yellow outline while taps still move it.
     private void drawNpc(Canvas canvas, NpcStage.Sprite sprite, PictureFit fit) {
         float feetX = fit.x((float) sprite.billboard.feetX);
         float feetY = fit.y((float) sprite.billboard.feetY);
@@ -147,13 +155,33 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         npcMatrix.postTranslate(feetX, feetY);
         npcPaint.setAlpha(sprite.tracking ? 255 : 128);
         canvas.drawBitmap(sprite.picture, npcMatrix, npcPaint);
+        if (sprite.movable) {
+            float w = sprite.picture.getWidth();
+            float h = sprite.picture.getHeight();
+            npcCorners[0] = 0;
+            npcCorners[1] = 0;
+            npcCorners[2] = w;
+            npcCorners[3] = 0;
+            npcCorners[4] = w;
+            npcCorners[5] = h;
+            npcCorners[6] = 0;
+            npcCorners[7] = h;
+            npcMatrix.mapPoints(npcCorners);
+            path.reset();
+            path.moveTo(npcCorners[0], npcCorners[1]);
+            path.lineTo(npcCorners[2], npcCorners[3]);
+            path.lineTo(npcCorners[4], npcCorners[5]);
+            path.lineTo(npcCorners[6], npcCorners[7]);
+            path.close();
+            canvas.drawPath(path, npcOutline);
+        }
     }
 
     // The vision overlay: text overlaid with its yellow translation, outlined in dark on a transparent background,
     // objects outlined in yellow with a small dark label, and the status chip at the top left.
-    private void drawVision(Canvas canvas, VisionMark mark, PictureFit fit) {
+    private void drawVision(Canvas canvas, VisionMark mark, PictureFit fit, PictureFit visible) {
         if (mark.kind == VisionMark.Kind.CHIP) {
-            drawChip(canvas, mark.text, mark.dot, fit);
+            drawChip(canvas, mark.text, mark.dot, visible);
             return;
         }
         RectF box = new RectF(fit.x((float) mark.box.x), fit.y((float) mark.box.y),

@@ -430,7 +430,21 @@ How to use it:
 5. Tap a spot on the floor in the camera picture. The figure stands upright on that spot, always facing the camera,
    1.7 m tall by default, and stays put while you walk around; it leaves the picture when you turn away and comes back
    when you turn back. A tap made while AR is still starting is kept (the latest one counts) and placed as soon as AR
-   tracks. Long press on a placed figure removes it.
+   tracks.
+6. Placing: the new figure has a thin dashed yellow outline and a red "✓ Fix here" button shows at the bottom centre
+   of the pane. Every tap on the picture now moves the figure to that spot (a new AR anchor; no new cut-out, nothing
+   uploaded).
+7. Tap "✓ Fix here" to fix it: taps no longer move it (they focus the camera again), the outline goes and the button
+   becomes a small dark chip "🔒 Fixed · tap to move". Tap the chip to make it movable again.
+8. Long press on a placed figure removes it, fixed or not.
+9. Pinch with two fingers on the picture to zoom (1x to 4x); a small "2.0x" label shows while pinching and fades. A
+   pinch never counts as a tap, so it never places or moves a figure. There are no zoom buttons.
+10. The last button in the pane's column (a phone with a curved arrow) turns the conversation page to landscape; tap
+    it again for portrait. While one is chosen, auto-rotate is ignored. The camera, AR and the figure stay through the
+    turn. In a low landscape pane the buttons wrap into two or three columns.
+
+One figure is movable at a time: the latest placed one. Picking a new photo while it is still movable replaces it (it
+goes at once); a fixed figure stays where it is, for good, and the new one becomes the movable one once placed.
 
 AR runs while a figure is being cut out, waits to be placed or stands placed. It stops when the last figure is
 discarded (X), removed (long press) or cleared (`pcphone npc clear`), when the camera turns off and when the
@@ -444,11 +458,24 @@ How it works:
   input is prepared as rembg does (each channel divided by the brightest value, then ImageNet mean and deviation);
   the mask is stretched to 0..1, scaled back to the picture bilinearly and kept soft (only faint haze is cleared and
   near-solid made solid), then the figure is trimmed to its visible pixels. The model is stored uncompressed in the
-  APK and copied once to the app's files (as the Whisper models). The session is kept for the next picture and closed
-  when the figures are cleared. The app log has `npc cutout ms=... size=WxH`.
+  APK and copied once to the app's files (as the Whisper models). The session is made when a picture comes and closed
+  right after its cut-out (also a failed one), so the model's memory is held only while it cuts; the next picture
+  loads it again (a few seconds). ONNX Runtime's environment is a process-wide singleton whose `close()` does nothing
+  in this runtime, so it stays. The app log has `npc model loaded ... heap MB native=... java=...`,
+  `npc cutout ms=... size=WxH` and `npc model released, heap MB native=BEFORE->AFTER java=...`. The cut-out lives
+  only in memory; nothing is written to a file (an older build's `cache/npc` folder is removed once at start).
 - Placing: the tap's point in the picture goes to ARCore's CPU image, then ARCore's hit test there (depth point,
   feature point or plane); failing that, the depth image around that pixel; failing that, 2 m along the ray. An
-  anchor is made at that point (the feet).
+  anchor is made at that point (the feet). A move does the same for the same figure: the new anchor replaces the old
+  one, which is detached. The app log has `npc placed`, `npc moved`, `npc fixed` and `npc movable again`.
+- Zoom: outside AR the pinch goes to the camera (Camera2 `CONTROL_ZOOM_RATIO` from API 30, else a centred
+  `SCALER_CROP_REGION`), times the tele lens's own zoom and within the camera's range; pictures for the AI are zoomed
+  the same way. In AR, ARCore owns a fixed lens, so the pane zooms the picture digitally around its centre and draws
+  the figures, vision boxes and draw API shapes with the same transform; a tap is mapped back through it before it
+  places or moves a figure. The AR chip stays in the visible top-left corner. The zoom goes back to 1x when the
+  pane's camera goes off. The floating camera pane shows the Camera2 zoom too, but has no pinch of its own.
+- Rotation: the conversation page handles orientation changes itself (`configChanges` in the manifest), so it is not
+  recreated; the camera and AR run in the camera service anyway, and the figures live in `NpcStage`.
 - Drawing: each AR frame publishes the anchors' points; the overlay projects the feet and a point the figure's height
   straight above them (world up) through the frame's pose and camera model, and draws the cut-out between them, so it
   shrinks with distance and turns with the phone's roll. Faded while tracking is lost.
@@ -459,13 +486,14 @@ How it works:
   the overlay shows only the AR chip ("AR starting", "AR tracking", "AR lost ...") and the figures. With Scan frame on
   but the AR switch off, vision keeps its P1 placement even while AR runs for a figure. Interval pictures stay as the
   user set them.
-- Transient: the waiting figure, the placed ones and the cached files go when the conversation changes, the app
+- Transient: the waiting figure and the placed ones go when the conversation changes, the app
   quits or the camera turns off; placed ones also go whenever AR ends.
 
 Commands: `pcphone npc status|clear|height M`. Status fields: `npc_pending`, `npc_placed`, `npc_cutout_ms` (also in
-`pcphone status`), plus `npc_height_m`, `npc_state` and `npc_message` in `pcphone npc status`.
+`pcphone status`), plus `npc_height_m`, `npc_state`, `npc_message`, `npc_movable` (a placed figure that taps can move
+or unlock), `npc_locked` (it is fixed) and `camera_zoom` (the pane's pinch zoom) in `pcphone npc status`.
 
-Known limits: one figure per upload, placed once (upload again for another); the cut-out keeps every salient thing in
+Known limits: one figure per upload; only the latest placed figure can be moved; the cut-out keeps every salient thing in
 busy pictures; feet go where you tap, so tap the floor; the figure is flat (a billboard), with no shadow or occlusion;
 the APK grows by about 176 MB (model) plus the runtime, and the model takes about as much again in the app's files.
 

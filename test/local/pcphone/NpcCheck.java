@@ -145,9 +145,9 @@ public final class NpcCheck {
         expect("only while the camera is on", true, pick.contains("CameraService.modeOn()"));
         expect("result goes to the cut-out", true, body(page, "protected void onActivityResult(").contains("NpcStage.shared.upload(data.getData())"));
         String pane = body(page, "private View cameraPane()");
-        expect("button in the pane column", true, pane.contains("buttons.addView(npcButton, stacked())"));
-        expect("six buttons in the column", 6, count(pane, "buttons.addView("));
-        expect("column spacing counts six", true, page.contains("PANE_BUTTONS = 6;"));
+        expect("button in the pane column", true, pane.contains("buttons.addButton(npcButton);"));
+        expect("seven buttons in the column", 7, count(pane, "buttons.addButton("));
+        expect("the column counts its own buttons", false, page.contains("PANE_BUTTONS"));
         expect("thumbnail tray in the pane", true, pane.contains("cameraPane.addView(npcTray()"));
         expect("X discards the waiting figure", true, body(page, "private View npcTray()").contains("NpcStage.shared.discardPending()"));
         String manifest = read("AndroidManifest.xml");
@@ -189,6 +189,7 @@ public final class NpcCheck {
         expect("first output, channel 0", true, cut.contains("result.get(0)"));
         String stage = read("src/local/pcphone/NpcStage.java");
         expect("the model is released on the worker at clear", true, body(stage, "void clear(String reason)").contains("model.release()"));
+        expect("and right after every cut-out, also a failed one", true, body(stage, "void upload(Uri picture)").contains("} finally {\n                cutout.release();"));
     }
 
     private static void tapPlacesThroughHitTest() {
@@ -196,7 +197,7 @@ public final class NpcCheck {
         String tap = body(page, "private void tapOnPicture(");
         expect("a tap with a waiting figure places it", true, tap.contains("NpcStage.shared.placeAt(across, down, frame.rotation)"));
         expect("otherwise it focuses as before", true, tap.contains("focusAt(x, y)"));
-        expect("pane point mapped through the picture fit", true, tap.contains("PictureFit.inside(cameraView.getWidth()"));
+        expect("pane point mapped through the shown (zoomed) picture fit", true, tap.contains("shownFit(cameraView.getWidth(), cameraView.getHeight())"));
         expect("long press removes", true, body(page, "private void longPressOnPicture(").contains("NpcStage.shared.removeAt("));
         String stage = read("src/local/pcphone/NpcStage.java");
         String place = body(stage, "boolean placeAt(");
@@ -229,7 +230,8 @@ public final class NpcCheck {
         String ar = read("src/local/pcphone/ArVision.java");
         expect("anchors detached when AR closes", true, body(ar, "private void close(").contains("detachNpcs(\"AR ended\")"));
         String stage = read("src/local/pcphone/NpcStage.java");
-        expect("clear removes the cached cut-outs", true, body(stage, "void clear(String reason)").contains("deleteCache("));
+        expect("no cut-out is written to a file", false, stage.contains("FileOutputStream") || stage.contains("compress("));
+        expect("an older build's cache folder is removed once at start", true, body(stage, "void start(Context appContext)").contains("deleteOldCache(oldCache)"));
         expect("late cut-outs after a clear are dropped", true, body(stage, "private void cutDone(").contains("ticket != generation"));
     }
 

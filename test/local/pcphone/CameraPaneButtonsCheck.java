@@ -36,7 +36,8 @@ public final class CameraPaneButtonsCheck {
         expect("vision uses the panel's service action", true, pane.contains("VoiceService.ACTION_TOGGLE_VISION"));
         expect("translation uses the panel's service action", true, pane.contains("VoiceService.ACTION_TOGGLE_TRANSLATION"));
         expect("vision comes after interval", true, pane.indexOf("visionButton") > pane.indexOf("buttons.addView(interval"));
-        expect("six buttons in the column (NPC added last)", 6, count(pane, "buttons.addView("));
+        expect("seven buttons in the column (NPC, then rotate, last)", 7, count(pane, "buttons.addButton("));
+        expect("rotate comes after the NPC button", true, pane.indexOf("buttons.addButton(rotateButton)") > pane.indexOf("buttons.addButton(npcButton)"));
         String toggle = body(page, "private void toggleFromPane(");
         expect("toggles only while the camera is on", true, toggle.contains("CameraService.modeOn()"));
         String look = body(page, "private void showVisionButtons()");

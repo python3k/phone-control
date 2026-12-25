@@ -25,4 +25,14 @@ final class PaneFoldRule {
         int room = paneHeight - buttons * buttonSize;
         return Math.max(0, Math.min(widestGap, room / (buttons + 1)));
     }
+
+    // How many buttons fit one above the other with at least the narrowest gap; at least one.
+    static int rows(int paneHeight, int buttons, int buttonSize, int narrowestGap) {
+        int fit = (paneHeight - narrowestGap) / (buttonSize + narrowestGap);
+        return Math.max(1, Math.min(Math.max(1, buttons), fit));
+    }
+
+    static int columns(int buttons, int rows) {
+        return Math.max(1, (buttons + rows - 1) / Math.max(1, rows));
+    }
 }

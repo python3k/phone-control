@@ -545,7 +545,7 @@ final class ArVision implements Runnable {
             try {
                 Bitmap upright = uprightBitmap(nv21, width, height, view.turn);
                 latestView = view;
-                listener.preview(new PreviewFrame(upright, view.turn));
+                listener.preview(new PreviewFrame(upright, view.turn, true));
                 listener.viewChanged();
             } catch (RuntimeException | OutOfMemoryError problem) {
                 AppLog.info("ar vision preview failed: " + problem.getClass().getSimpleName());
