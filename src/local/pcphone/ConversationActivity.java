@@ -14,6 +14,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.Layout;
 import android.text.TextWatcher;
@@ -82,7 +83,10 @@ public class ConversationActivity extends Activity {
     private TextView presence;
     private android.animation.ObjectAnimator typingPulse;
     private static final long BUSY_RECHECK_MS = 60 * 1000;
-    private static final int PANE_BUTTONS = 5;
+    private static final int PANE_BUTTONS = 6;
+    private static final int PICK_NPC_PICTURE = 41;
+    private static final int NPC_THUMB_DP = 64;
+    private static final long LONG_PRESS_MS = 500;
     private static final int PANE_BUTTON_DP = 44;
     private static final int PANE_BUTTON_GAP_DP = 12;
     private static final int PANE_RING_DP = 3;
@@ -98,6 +102,12 @@ public class ConversationActivity extends Activity {
     private View lensButton;
     private View visionButton;
     private View translationButton;
+    private View npcButton;
+    private LinearLayout npcTray;
+    private ImageView npcThumb;
+    private View npcDiscard;
+    private TextView npcText;
+    private final Runnable npcChanged = this::showNpcTray;
     private GlyphView translationIcon;
     private PreviewFrame shownFrame;
     private final Consumer<PreviewFrame> cameraSink = this::showCameraFrame;
@@ -162,6 +172,7 @@ public class ConversationActivity extends Activity {
         bubbleActions = new BubbleActions(this, MENU_BACKGROUND);
         drafts = new DraftStore(new PreferenceDrafts(getSharedPreferences(DRAFTS, MODE_PRIVATE)));
         menuWidth = Math.min(dp(MENU_MAX_DP), (int) (getResources().getDisplayMetrics().widthPixels * 0.8f));
+        NpcStage.shared.start(this);
         root = new FrameLayout(this);
         root.setBackgroundColor(BACKGROUND);
         root.addView(page());
@@ -184,6 +195,7 @@ public class ConversationActivity extends Activity {
         filter.addAction(VoiceService.ACTION_MODE_CHANGED);
         filter.addAction(CameraFrames.ACTION_FRAME_TAKEN);
         registerReceiver(changes, filter, Context.RECEIVER_NOT_EXPORTED);
+        NpcStage.shared.listen(npcChanged);
         refresh();
     }
 
@@ -193,6 +205,7 @@ public class ConversationActivity extends Activity {
         CameraService.previewSinks.remove(cameraSink);
         DrawingBoard.shared.detach(DrawTarget.CAMERA_CHAT, cameraDrawing);
         unregisterReceiver(changes);
+        NpcStage.shared.unlisten(npcChanged);
         super.onPause();
     }
 
@@ -615,8 +628,12 @@ public class ConversationActivity extends Activity {
         cameraView = new ImageView(this);
         cameraView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         cameraView.setOnTouchListener((view, motion) -> {
-            if (motion.getActionMasked() == MotionEvent.ACTION_UP && motion.getEventTime() - motion.getDownTime() < 500) {
-                focusAt(motion.getX(), motion.getY());
+            if (motion.getActionMasked() == MotionEvent.ACTION_UP) {
+                if (motion.getEventTime() - motion.getDownTime() < LONG_PRESS_MS) {
+                    tapOnPicture(motion.getX(), motion.getY());
+                } else {
+                    longPressOnPicture(motion.getX(), motion.getY());
+                }
             }
             return true;
         });
@@ -658,11 +675,136 @@ public class ConversationActivity extends Activity {
         translationButton = roundButton(translationIcon, "Translation");
         translationButton.setOnClickListener(view -> toggleFromPane(VoiceService.ACTION_TOGGLE_TRANSLATION));
         buttons.addView(translationButton, stacked());
+        GlyphView npcIcon = new GlyphView(this);
+        npcIcon.setGlyph(GlyphView.Glyph.PERSON_ADD);
+        npcButton = roundButton(npcIcon, "Add a figure from a picture");
+        npcButton.setOnClickListener(view -> pickNpcPicture());
+        buttons.addView(npcButton, stacked());
         FrameLayout.LayoutParams right = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         right.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
         right.setMarginEnd(dp(12));
         cameraPane.addView(buttons, right);
+        cameraPane.addView(npcTray(), npcTrayPlace());
         return cameraPane;
+    }
+
+    // The cut-out waiting to be placed (with an X to discard it) and its state, at the pane's bottom left.
+    private View npcTray() {
+        npcTray = new LinearLayout(this);
+        npcTray.setOrientation(LinearLayout.HORIZONTAL);
+        npcTray.setGravity(Gravity.CENTER_VERTICAL);
+        npcTray.setVisibility(View.GONE);
+        FrameLayout thumbHolder = new FrameLayout(this);
+        GradientDrawable backing = new GradientDrawable();
+        backing.setColor(CameraSwitchButton.SEE_THROUGH);
+        backing.setCornerRadius(dp(8));
+        thumbHolder.setBackground(backing);
+        npcThumb = new ImageView(this);
+        npcThumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        npcThumb.setPadding(dp(4), dp(4), dp(4), dp(4));
+        npcThumb.setContentDescription("Figure ready to place");
+        thumbHolder.addView(npcThumb, new FrameLayout.LayoutParams(dp(NPC_THUMB_DP), dp(NPC_THUMB_DP)));
+        TextView discard = text("\u2715", 12, Color.WHITE);
+        discard.setGravity(Gravity.CENTER);
+        GradientDrawable dot = new GradientDrawable();
+        dot.setShape(GradientDrawable.OVAL);
+        dot.setColor(0xE0000000);
+        discard.setBackground(dot);
+        discard.setContentDescription("Discard the figure");
+        discard.setOnClickListener(view -> NpcStage.shared.discardPending());
+        npcDiscard = discard;
+        thumbHolder.addView(discard, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP | Gravity.END));
+        npcTray.addView(thumbHolder, new LinearLayout.LayoutParams(dp(NPC_THUMB_DP), dp(NPC_THUMB_DP)));
+        npcText = text("", 12, Color.WHITE);
+        GradientDrawable chip = new GradientDrawable();
+        chip.setColor(0xE014141E);
+        chip.setCornerRadius(dp(12));
+        npcText.setBackground(chip);
+        npcText.setPadding(dp(10), dp(4), dp(10), dp(4));
+        LinearLayout.LayoutParams beside = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        beside.setMarginStart(dp(8));
+        npcTray.addView(npcText, beside);
+        return npcTray;
+    }
+
+    private FrameLayout.LayoutParams npcTrayPlace() {
+        FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        place.gravity = Gravity.START | Gravity.BOTTOM;
+        place.setMarginStart(dp(12));
+        place.bottomMargin = dp(12);
+        return place;
+    }
+
+    private void showNpcTray() {
+        if (npcTray == null) {
+            return;
+        }
+        NpcStage stage = NpcStage.shared;
+        android.graphics.Bitmap waiting = stage.pendingPicture();
+        String message = stage.message();
+        boolean cutting = stage.state() == NpcStage.State.CUTTING;
+        npcTray.setVisibility(waiting != null || cutting || !message.isEmpty() ? View.VISIBLE : View.GONE);
+        ((View) npcThumb.getParent()).setVisibility(waiting != null ? View.VISIBLE : View.GONE);
+        npcThumb.setImageBitmap(waiting);
+        npcDiscard.setVisibility(waiting != null ? View.VISIBLE : View.GONE);
+        npcText.setText(message);
+        npcText.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+        cameraDrawing.invalidate();
+    }
+
+    // The system photo picker needs no storage permission; older systems get the document picker.
+    private void pickNpcPicture() {
+        if (!CameraService.modeOn()) {
+            return;
+        }
+        Intent pick = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            ? new Intent(MediaStore.ACTION_PICK_IMAGES)
+            : new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
+        pick.setType("image/*");
+        try {
+            startActivityForResult(pick, PICK_NPC_PICTURE);
+        } catch (android.content.ActivityNotFoundException missing) {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), PICK_NPC_PICTURE);
+            } catch (android.content.ActivityNotFoundException none) {
+                Toast.makeText(this, "No picture picker on this phone", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_NPC_PICTURE || resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        AppLog.info("npc picture chosen");
+        NpcStage.shared.upload(data.getData());
+    }
+
+    // With a figure waiting, a tap places it there; otherwise a tap focuses, as before.
+    private void tapOnPicture(float x, float y) {
+        PreviewFrame frame = shownFrame;
+        if (frame != null && NpcStage.shared.hasPending()) {
+            PictureFit fit = PictureFit.inside(cameraView.getWidth(), cameraView.getHeight(), 0, frame.picture.getWidth(), frame.picture.getHeight());
+            float across = fit == null ? -1 : fit.across(x);
+            float down = fit == null ? -1 : fit.down(y);
+            if (across >= 0 && across <= 1 && down >= 0 && down <= 1 && NpcStage.shared.placeAt(across, down, frame.rotation)) {
+                return;
+            }
+        }
+        focusAt(x, y);
+    }
+
+    private void longPressOnPicture(float x, float y) {
+        PreviewFrame frame = shownFrame;
+        if (frame == null) {
+            return;
+        }
+        PictureFit fit = PictureFit.inside(cameraView.getWidth(), cameraView.getHeight(), 0, frame.picture.getWidth(), frame.picture.getHeight());
+        if (fit != null) {
+            NpcStage.shared.removeAt(fit.across(x), fit.down(y), frame.picture.getWidth(), frame.picture.getHeight());
+        }
     }
 
     // The same service actions as the floating panel's vision and translation buttons.
@@ -732,6 +874,9 @@ public class ConversationActivity extends Activity {
         translationButton.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
         visionButton.setEnabled(cameraOn);
         translationButton.setEnabled(cameraOn);
+        npcButton.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
+        npcButton.setEnabled(cameraOn);
+        showNpcTray();
     }
 
     private void showCameraFrame(PreviewFrame frame) {

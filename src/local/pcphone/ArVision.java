@@ -21,9 +21,15 @@ import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.Camera;
 import com.google.ar.core.CameraIntrinsics;
 import com.google.ar.core.Config;
+import com.google.ar.core.Coordinates2d;
+import com.google.ar.core.DepthPoint;
 import com.google.ar.core.Frame;
+import com.google.ar.core.HitResult;
+import com.google.ar.core.Plane;
+import com.google.ar.core.Point;
 import com.google.ar.core.Pose;
 import com.google.ar.core.Session;
+import com.google.ar.core.Trackable;
 import com.google.ar.core.TrackingState;
 import com.google.ar.core.exceptions.NotYetAvailableException;
 
@@ -60,6 +66,11 @@ final class ArVision implements Runnable {
 
     private interface Task {
         void run(Session session, Frame frame) throws Exception;
+    }
+
+    // Runs on the AR thread: where the figure's feet went in the world, where the camera was, and how it was found.
+    interface NpcPlaced {
+        void placed(float[] feet, float[] camera, String source);
     }
 
     static final long PREVIEW_EVERY_MS = 66;
@@ -111,6 +122,7 @@ final class ArVision implements Runnable {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ConcurrentLinkedQueue<Task> tasks = new ConcurrentLinkedQueue<>();
     private final Map<Long, Held> anchors = new HashMap<>();
+    private final Map<Long, Anchor> npcAnchors = new HashMap<>();
     private final ExecutorService pictures = Executors.newSingleThreadExecutor();
     private final AtomicBoolean previewBusy = new AtomicBoolean();
     private final Runnable readOrientation = this::readOrientation;
@@ -264,6 +276,81 @@ final class ArVision implements Runnable {
 
     void detachAll(String reason) {
         tasks.add((session, frame) -> detachAnchors(reason));
+    }
+
+    // An NPC's feet at a point of the CPU image (sensor shares): ARCore's hit test there first (a depth point, feature
+    // point or plane), else the depth image around that pixel, else 2 m along the ray. A new place for the same NPC
+    // replaces its anchor.
+    void placeNpc(long npcId, double sensorX, double sensorY, NpcPlaced onPlaced, Consumer<String> onFailure) {
+        tasks.add((session, frame) -> {
+            if (frame == null) {
+                onFailure.accept("AR is paused");
+                return;
+            }
+            Camera camera = frame.getCamera();
+            if (camera.getTrackingState() != TrackingState.TRACKING) {
+                onFailure.accept("AR is not tracking yet, move the phone slowly");
+                return;
+            }
+            float[] pose = new float[16];
+            camera.getPose().toMatrix(pose, 0);
+            ArCameraModel model = model(camera);
+            String source = "hit";
+            float[] feet = hitTest(frame, sensorX, sensorY);
+            if (feet == null) {
+                source = "depth";
+                double depth = depthAt(frame, sensorX, sensorY);
+                if (depth <= 0) {
+                    source = "approx";
+                    depth = ArMath.depthAlongRay(sensorX, sensorY, ArPlacement.FALLBACK_DISTANCE_M, model);
+                }
+                feet = ArMath.unproject(sensorX, sensorY, depth, model, pose);
+            }
+            Anchor anchor = session.createAnchor(Pose.makeTranslation(feet[0], feet[1], feet[2]));
+            Anchor old = npcAnchors.put(npcId, anchor);
+            if (old != null) {
+                old.detach();
+            }
+            onPlaced.placed(feet, ArMath.translation(pose), source);
+        });
+    }
+
+    void removeNpc(long npcId) {
+        tasks.add((session, frame) -> {
+            Anchor anchor = npcAnchors.remove(npcId);
+            if (anchor != null) {
+                anchor.detach();
+            }
+        });
+    }
+
+    void removeAllNpcs(String reason) {
+        tasks.add((session, frame) -> detachNpcs(reason));
+    }
+
+    private static float[] hitTest(Frame frame, double sensorX, double sensorY) {
+        float[] viewPoint = new float[2];
+        try {
+            frame.transformCoordinates2d(Coordinates2d.IMAGE_NORMALIZED, new float[] {(float) sensorX, (float) sensorY}, Coordinates2d.VIEW, viewPoint);
+            for (HitResult hit : frame.hitTest(viewPoint[0], viewPoint[1])) {
+                Trackable trackable = hit.getTrackable();
+                boolean onPlane = trackable instanceof Plane && ((Plane) trackable).isPoseInPolygon(hit.getHitPose());
+                if (trackable instanceof DepthPoint || trackable instanceof Point || onPlane) {
+                    return hit.getHitPose().getTranslation();
+                }
+            }
+        } catch (RuntimeException problem) {
+            AppLog.info("npc hit test failed: " + problem.getClass().getSimpleName());
+        }
+        return null;
+    }
+
+    private static double depthAt(Frame frame, double sensorX, double sensorY) {
+        try (Image image = frame.acquireDepthImage16Bits()) {
+            return ArMath.medianDepthM(depthCopy(image), image.getWidth(), image.getHeight(), sensorX, sensorY, ArPlacement.DEPTH_WINDOW);
+        } catch (NotYetAvailableException | RuntimeException e) {
+            return 0;
+        }
     }
 
     @Override
@@ -453,7 +540,7 @@ final class ArVision implements Runnable {
         }
         float[] pose = new float[16];
         camera.getPose().toMatrix(pose, 0);
-        ArView view = new ArView(pose, model(camera), uprightTurn(), deviceTurn, tracking, anchorPoints());
+        ArView view = new ArView(pose, model(camera), uprightTurn(), deviceTurn, tracking, anchorPoints(), npcPoints());
         pictures.execute(() -> {
             try {
                 Bitmap upright = uprightBitmap(nv21, width, height, view.turn);
@@ -485,6 +572,16 @@ final class ArVision implements Runnable {
                 world[at + 2] = point[2];
             }
             points.put(entry.getKey(), world);
+        }
+        return points;
+    }
+
+    private Map<Long, float[]> npcPoints() {
+        Map<Long, float[]> points = new HashMap<>();
+        for (Map.Entry<Long, Anchor> entry : npcAnchors.entrySet()) {
+            if (entry.getValue().getTrackingState() != TrackingState.STOPPED) {
+                points.put(entry.getKey(), entry.getValue().getPose().getTranslation());
+            }
         }
         return points;
     }
@@ -600,6 +697,21 @@ final class ArVision implements Runnable {
         }
     }
 
+    private void detachNpcs(String reason) {
+        int count = npcAnchors.size();
+        for (Anchor anchor : npcAnchors.values()) {
+            try {
+                anchor.detach();
+            } catch (RuntimeException problem) {
+                AppLog.info("npc anchor detach failed: " + problem.getClass().getSimpleName());
+            }
+        }
+        npcAnchors.clear();
+        if (count > 0) {
+            AppLog.info("npc anchors detached: " + count + " (" + reason + ")");
+        }
+    }
+
     private void fail(String why) {
         AppLog.info("ar vision error: " + why);
         stopReason = why;
@@ -610,6 +722,7 @@ final class ArVision implements Runnable {
         wanted = false;
         tasks.clear();
         detachAnchors("AR ended");
+        detachNpcs("AR ended");
         FrameRequest request = pendingFrame;
         pendingFrame = null;
         if (request != null) {

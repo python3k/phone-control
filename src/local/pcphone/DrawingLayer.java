@@ -3,6 +3,7 @@ package local.pcphone;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.DashPathEffect;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -41,6 +42,8 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     private final Paint visionLine = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint visionWords = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint visionOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint npcPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Matrix npcMatrix = new Matrix();
 
     DrawingLayer(Context context, Area area) {
         super(context);
@@ -71,13 +74,17 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     @Override
     protected void onDraw(Canvas canvas) {
         PictureFit fit = area.of(getWidth(), getHeight());
-        if (fit == null || (shapes.isEmpty() && marks.isEmpty())) {
+        List<NpcStage.Sprite> sprites = fit == null ? java.util.Collections.<NpcStage.Sprite>emptyList() : NpcStage.shared.sprites(CameraService.arView());
+        if (fit == null || (shapes.isEmpty() && marks.isEmpty() && sprites.isEmpty())) {
             return;
         }
         long now = SystemClock.uptimeMillis();
         boolean moving = false;
         canvas.save();
         canvas.clipRect(fit.left, fit.top, fit.left + fit.width, fit.top + fit.height);
+        for (NpcStage.Sprite sprite : sprites) {
+            drawNpc(canvas, sprite, fit);
+        }
         for (VisionMark mark : marks) {
             drawVision(canvas, mark, fit);
         }
@@ -119,6 +126,27 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         if (shape.label != null) {
             drawLabel(canvas, shape.label, at[0], at[1], 14f, shape.color, alpha, true);
         }
+    }
+
+    // An NPC stands on its feet point, as tall as the line from feet to head and turned along it; faded while AR
+    // tracking is lost.
+    private void drawNpc(Canvas canvas, NpcStage.Sprite sprite, PictureFit fit) {
+        float feetX = fit.x((float) sprite.billboard.feetX);
+        float feetY = fit.y((float) sprite.billboard.feetY);
+        float headX = fit.x((float) sprite.billboard.headX);
+        float headY = fit.y((float) sprite.billboard.headY);
+        float tall = (float) Math.hypot(headX - feetX, headY - feetY);
+        if (tall < 1f) {
+            return;
+        }
+        float scale = tall / sprite.picture.getHeight();
+        npcMatrix.reset();
+        npcMatrix.postTranslate(-sprite.picture.getWidth() / 2f, -sprite.picture.getHeight());
+        npcMatrix.postScale(scale, scale);
+        npcMatrix.postRotate((float) Math.toDegrees(Math.atan2(headX - feetX, feetY - headY)));
+        npcMatrix.postTranslate(feetX, feetY);
+        npcPaint.setAlpha(sprite.tracking ? 255 : 128);
+        canvas.drawBitmap(sprite.picture, npcMatrix, npcPaint);
     }
 
     // The vision overlay: text overlaid with its yellow translation, outlined in dark on a transparent background,

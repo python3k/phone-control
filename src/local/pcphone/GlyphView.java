@@ -9,7 +9,7 @@ import android.view.View;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF }
+    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD }
 
     private static final float GRID = 24f;
     private static final float LIT_BULB_RADIUS = 2.1f;
@@ -148,6 +148,8 @@ final class GlyphView extends View {
             drawChevronDown(canvas);
         } else if (glyph == Glyph.SCAN) {
             drawScan(canvas);
+        } else if (glyph == Glyph.PERSON_ADD) {
+            drawPersonAdd(canvas);
         } else if (glyph == Glyph.TRANSLATE) {
             drawTranslate(canvas, true);
         } else if (glyph == Glyph.TRANSLATE_OFF) {
@@ -422,6 +424,21 @@ final class GlyphView extends View {
         canvas.drawLine(9.5f, 4.5f, 14.5f, 4.5f, stroke);
         canvas.drawLine(14.5f, 4.5f, 16f, 7f, stroke);
         canvas.drawCircle(12f, 13.5f, 3.6f, fill);
+    }
+
+    // Add an NPC from a picture: a standing figure (head and shoulders) with a plus at its lower right.
+    private void drawPersonAdd(Canvas canvas) {
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        stroke.setStrokeWidth(2f);
+        canvas.drawCircle(9.5f, 7f, 3.6f, stroke);
+        Path body = new Path();
+        body.moveTo(2.8f, 21f);
+        body.cubicTo(2.8f, 15.6f, 5.6f, 13.2f, 9.5f, 13.2f);
+        body.cubicTo(11.6f, 13.2f, 13.3f, 13.9f, 14.4f, 15.2f);
+        canvas.drawPath(body, stroke);
+        stroke.setStrokeWidth(2.2f);
+        canvas.drawLine(18.2f, 14.2f, 18.2f, 21.6f, stroke);
+        canvas.drawLine(14.5f, 17.9f, 21.9f, 17.9f, stroke);
     }
 
     // Vision transcription (mockup V1_SCAN): a small picture, a sun and mountains, inside four scan-corner brackets.

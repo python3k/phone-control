@@ -245,6 +245,7 @@ public class VoiceService extends Service {
             started = true;
             DrawingBoard.shared.listen((target, reason) -> broadcast(event("draw_cleared").put("target", target.code).put("reason", reason)));
             VisionMode.shared.start(this);
+            NpcStage.shared.start(this);
             SharedPreferences settings = getSharedPreferences(SETTINGS, MODE_PRIVATE);
             waitMs = settings.getLong(WAIT_KEY, DEFAULT_WAIT_MS);
             cameraFrames.setIntervalSource(CameraSource.forInterval(settings.getString(CAMERA_SOURCE_KEY, CameraSource.INTERVAL_DEFAULT.code())));
@@ -334,6 +335,7 @@ public class VoiceService extends Service {
         DrawingBoard.shared.listen(null);
         VisionMode.shared.setOn(false, "the app quits");
         VisionMode.shared.clear("the app quits");
+        NpcStage.shared.clear("the app quits");
         captionsNow = false;
         if (audioManager != null) {
             audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
@@ -784,6 +786,9 @@ public class VoiceService extends Service {
                 } else if (VisionCommand.handles(command.trim())) {
                     String visionLine = command.trim();
                     mainHandler.post(() -> new VisionCommand(json -> sendTo(out, json)).run(visionLine));
+                } else if (NpcCommand.handles(command.trim())) {
+                    String npcLine = command.trim();
+                    mainHandler.post(() -> new NpcCommand(json -> sendTo(out, json)).run(npcLine));
                 } else if (ArProbeCommand.handles(command.trim())) {
                     String probeLine = command.trim();
                     mainHandler.post(() -> new ArProbeCommand(this, json -> sendTo(out, json)).run(probeLine));
@@ -1150,6 +1155,7 @@ public class VoiceService extends Service {
         String selected = sessions.selected();
         if (visionSessionId != null && !visionSessionId.equals(selected)) {
             VisionMode.shared.clear("the conversation changed");
+            NpcStage.shared.clear("the conversation changed");
         }
         visionSessionId = selected;
     }
@@ -2136,6 +2142,9 @@ public class VoiceService extends Service {
         builder.put("ar_mode", ArStatus.mode().code);
         builder.put("ar_reason", ArStatus.reason());
         builder.put("ar_anchors", ArStatus.anchors());
+        builder.put("npc_pending", NpcStage.shared.pendingNow());
+        builder.put("npc_placed", NpcStage.shared.placedCount());
+        builder.put("npc_cutout_ms", NpcStage.shared.cutoutMs());
         builder.put("stalls", stalls);
         builder.put("capture_frames", whisperListening.frameCount());
         builder.put("capture_gated_frames", whisperListening.gatedFrameCount());

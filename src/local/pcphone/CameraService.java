@@ -167,6 +167,33 @@ public class CameraService extends Service {
         }
     }
 
+    // false when AR does not run, so nothing was asked
+    static boolean npcPlace(long npcId, double sensorX, double sensorY, ArVision.NpcPlaced onPlaced, Consumer<String> onFailure) {
+        CameraService service = current;
+        ArVision vision = service == null ? null : service.ar;
+        if (vision == null) {
+            return false;
+        }
+        vision.placeNpc(npcId, sensorX, sensorY, onPlaced, onFailure);
+        return true;
+    }
+
+    static void npcRemove(long npcId) {
+        CameraService service = current;
+        ArVision vision = service == null ? null : service.ar;
+        if (vision != null) {
+            vision.removeNpc(npcId);
+        }
+    }
+
+    static void npcRemoveAll(String reason) {
+        CameraService service = current;
+        ArVision vision = service == null ? null : service.ar;
+        if (vision != null) {
+            vision.removeAllNpcs(reason);
+        }
+    }
+
     // AR runs while Scan frame is on with the camera, the AR switch is on, ARCore did not fail in this Scan frame run
     // and the phone is not moving faster than walking.
     private boolean arWanted() {
@@ -326,6 +353,7 @@ public class CameraService extends Service {
     }
 
     private void arEnded(ArVision ended, String reason, boolean failed) {
+        NpcStage.shared.arEnded();
         Consumer<String> waiting = photoWaitingForArPause;
         if (waiting != null) {
             photoWaitingForArPause = null;
@@ -407,6 +435,7 @@ public class CameraService extends Service {
             live.close();
         }
         HeldPhoto.discard();
+        NpcStage.shared.clear("the camera turned off");
         announceChange();
         super.onDestroy();
     }

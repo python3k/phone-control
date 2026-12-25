@@ -57,6 +57,7 @@ const usage = [
   'pcphone translation on|off                     with vision on, also translate text objects into English (off by default); turning it on queues the known texts for translation',
   'pcphone vision-result ID -|JSON               the objects found in item ID: {"objects":[{"label":"..","kind":"text|object","text":"original words","translation":"English, only when the item says translate","detail":"..","box":{"x":..,"y":..,"w":..,"h":..},"same_as":KNOWN_ID}]}, box 0..1 of the picture; label people only "person"; - reads stdin',
   'pcphone arprobe start|stop|status             debug only: ARCore tracking test; start refuses while the camera view is on, logs one "arprobe" line per second to the app log (pcphone log), stops by itself after 10 minutes; status prints tracking, pose, fps, first_tracking_ms, depth, native_heap_mb and error as JSON',
+  'pcphone npc status|clear|height M             NPC figures in the camera pane (upload a picture with the pane\'s figure button, tap a spot to place it; needs Scan frame with AR): status prints npc_pending, npc_placed, npc_cutout_ms, npc_height_m, npc_state and npc_message as JSON; clear removes the waiting and the placed figures; height sets the figure height in metres (default 1.7)',
   'pcphone vision-skip ID                        give up on item ID (nothing found or not readable); the next item comes',
   'pcphone job list | show ID | edit ID [options of add] | remove ID | on ID | off ID   list, show (full prompt and history), change, delete, switch a scheduled job on or off; one JSON line per job'
 ].join('\n');
@@ -473,6 +474,8 @@ if (command === 'listen' || command === 'events') {
   visionStatusCommand();
 } else if (command === 'arprobe') {
   arprobeCommand();
+} else if (command === 'npc') {
+  npcCommand();
 } else if (command === 'vision-result') {
   visionAnswerCommand('vision_result');
 } else if (command === 'vision-skip') {
@@ -1022,6 +1025,23 @@ function arprobeCommand() {
     }
   }, () => process.exit(0));
   socket.write('arprobe ' + choice + '\n');
+  exitWithoutAnswerAfter(15000);
+}
+
+function npcCommand() {
+  const choice = rest[0] || 'status';
+  const valid = choice === 'status' || choice === 'clear' || (choice === 'height' && rest.length === 2 && Number.isFinite(Number(rest[1])));
+  if (!valid) {
+    console.error('pcphone npc status|clear|height M');
+    process.exit(1);
+  }
+  const socket = connect((event) => {
+    if (event.event === 'npc') {
+      console.log(JSON.stringify(event));
+      process.exit(event.ok ? 0 : 1);
+    }
+  }, () => process.exit(0));
+  socket.write(['npc', choice].concat(choice === 'height' ? [rest[1]] : []).join(' ') + '\n');
   exitWithoutAnswerAfter(15000);
 }
 

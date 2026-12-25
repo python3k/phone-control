@@ -1,0 +1,421 @@
+package local.pcphone;
+
+import android.content.ContentResolver;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+// NPCs for the session: a picture the user uploads is cut out ahead of time on a worker thread and kept ready; a tap
+// on the camera picture anchors it there with ARCore and the overlay draws it as an upright billboard each AR frame.
+// Everything is transient: it goes when the conversation or session ends, the camera turns off, or (for placed ones)
+// AR ends. Main thread only, except the status getters and sprites().
+final class NpcStage {
+
+    enum State { IDLE, CUTTING, READY, PLACING, FAILED }
+
+    // A placed NPC as one AR frame shows it.
+    static final class Sprite {
+        final long id;
+        final NpcMath.Billboard billboard;
+        final Bitmap picture;
+        final boolean tracking;
+
+        Sprite(long id, NpcMath.Billboard billboard, Bitmap picture, boolean tracking) {
+            this.id = id;
+            this.billboard = billboard;
+            this.picture = picture;
+            this.tracking = tracking;
+        }
+
+        double widthPerHeight() {
+            return (double) picture.getWidth() / picture.getHeight();
+        }
+    }
+
+    private static final class Placed {
+        final NpcFigure figure;
+        final double frontAzimuth;
+
+        Placed(NpcFigure figure, double frontAzimuth) {
+            this.figure = figure;
+            this.frontAzimuth = frontAzimuth;
+        }
+    }
+
+    static final NpcStage shared = new NpcStage();
+    static final String HEIGHT_KEY = "npc_height_m";
+    static final double DEFAULT_HEIGHT_M = 1.7;
+    static final double MIN_HEIGHT_M = 0.1;
+    static final double MAX_HEIGHT_M = 10;
+    static final int MAX_SIDE = 1600;
+    static final String CUTTING_TEXT = "Cutting out\u2026";
+    static final String READY_TEXT = "Tap a spot to place";
+    static final String NEEDS_AR_TEXT = "Turn on Scan frame (AR) to place";
+    static final String PLACING_TEXT = "Placing\u2026";
+    private static final String CACHE_FOLDER = "npc";
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Map<Long, Placed> placed = new LinkedHashMap<>();
+    private volatile Map<Long, Placed> placedNow = new LinkedHashMap<>();
+    private final List<Runnable> listeners = new ArrayList<>();
+    private Context context;
+    private NpcCutout cutout;
+    private NpcFigure pending;
+    private State state = State.IDLE;
+    private String message = "";
+    private long nextId = 1;
+    private int generation;
+    private volatile boolean pendingNow;
+    private volatile long cutoutMs;
+    private volatile double heightM = DEFAULT_HEIGHT_M;
+
+    private NpcStage() {
+    }
+
+    void start(Context appContext) {
+        if (context != null) {
+            return;
+        }
+        context = appContext.getApplicationContext();
+        cutout = new NpcCutout(context);
+        heightM = context.getSharedPreferences(VoiceService.SETTINGS, Context.MODE_PRIVATE)
+            .getFloat(HEIGHT_KEY, (float) DEFAULT_HEIGHT_M);
+    }
+
+    void listen(Runnable listener) {
+        listeners.add(listener);
+    }
+
+    void unlisten(Runnable listener) {
+        listeners.remove(listener);
+    }
+
+    State state() {
+        return state;
+    }
+
+    // What the pane shows next to the thumbnail; empty when nothing.
+    String message() {
+        if (state == State.READY && NEEDS_AR_TEXT.equals(message) && CameraService.arView() != null) {
+            return READY_TEXT;
+        }
+        return message;
+    }
+
+    Bitmap pendingPicture() {
+        return pending == null ? null : pending.front().picture;
+    }
+
+    boolean hasPending() {
+        return pending != null;
+    }
+
+    boolean pendingNow() {
+        return pendingNow;
+    }
+
+    int placedCount() {
+        return placedNow.size();
+    }
+
+    long cutoutMs() {
+        return cutoutMs;
+    }
+
+    double heightM() {
+        return heightM;
+    }
+
+    // null when done, else why not
+    String setHeight(double metres) {
+        if (!(metres >= MIN_HEIGHT_M && metres <= MAX_HEIGHT_M)) {
+            return "height must be between " + MIN_HEIGHT_M + " and " + MAX_HEIGHT_M + " m";
+        }
+        heightM = metres;
+        if (context != null) {
+            context.getSharedPreferences(VoiceService.SETTINGS, Context.MODE_PRIVATE).edit().putFloat(HEIGHT_KEY, (float) metres).apply();
+        }
+        AppLog.info("npc height " + metres + " m");
+        return null;
+    }
+
+    // Cuts the picture out on the worker; the result replaces any figure still waiting to be placed.
+    void upload(Uri picture) {
+        if (context == null) {
+            return;
+        }
+        int ticket = ++generation;
+        long id = nextId++;
+        pending = null;
+        show(State.CUTTING, CUTTING_TEXT);
+        ContentResolver resolver = context.getContentResolver();
+        File cache = new File(context.getCacheDir(), CACHE_FOLDER);
+        worker.execute(() -> {
+            long startedAt = SystemClock.elapsedRealtime();
+            try {
+                Bitmap source = decode(resolver, picture);
+                Bitmap figure = cutout.cut(source);
+                long took = SystemClock.elapsedRealtime() - startedAt;
+                if (figure == null) {
+                    handler.post(() -> cutFailed(ticket, "no subject found in the picture"));
+                    return;
+                }
+                keep(cache, id, figure);
+                AppLog.info("npc cutout ms=" + took + " size=" + figure.getWidth() + "x" + figure.getHeight() + " source=" + source.getWidth() + "x" + source.getHeight());
+                handler.post(() -> cutDone(ticket, NpcFigure.single(id, figure), took));
+            } catch (Exception | OutOfMemoryError problem) {
+                AppLog.info("npc cutout failed: " + problem.getClass().getSimpleName() + ": " + problem.getMessage());
+                handler.post(() -> cutFailed(ticket, "the cut-out failed (" + problem.getClass().getSimpleName() + ")"));
+            }
+        });
+    }
+
+    void discardPending() {
+        generation++;
+        pending = null;
+        show(State.IDLE, "");
+        AppLog.info("npc pending discarded");
+    }
+
+    // A tap at upright picture shares of the shown frame; true when it was taken as a place for the waiting figure.
+    boolean placeAt(double across, double down, int turn) {
+        if (pending == null || state == State.PLACING) {
+            return false;
+        }
+        if (CameraService.arView() == null) {
+            show(State.READY, NEEDS_AR_TEXT);
+            return true;
+        }
+        NpcFigure figure = pending;
+        double[] sensor = ArMath.uprightToSensor(across, down, turn);
+        int ticket = generation;
+        boolean asked = CameraService.npcPlace(figure.id, sensor[0], sensor[1],
+            (feet, camera, source) -> handler.post(() -> placedAt(ticket, figure, feet, camera, source)),
+            why -> handler.post(() -> notPlaced(ticket, why)));
+        if (!asked) {
+            show(State.READY, NEEDS_AR_TEXT);
+            return true;
+        }
+        show(State.PLACING, PLACING_TEXT);
+        return true;
+    }
+
+    // A long press at upright picture shares of a picture of this size; true when a placed NPC there was removed.
+    boolean removeAt(double across, double down, int pictureWidth, int pictureHeight) {
+        ArView view = CameraService.arView();
+        if (view == null) {
+            return false;
+        }
+        List<Sprite> shown = sprites(view);
+        for (int i = shown.size() - 1; i >= 0; i--) {
+            Sprite sprite = shown.get(i);
+            NpcMath.Billboard b = sprite.billboard;
+            if (NpcMath.covers(b.feetX * pictureWidth, b.feetY * pictureHeight, b.headX * pictureWidth, b.headY * pictureHeight,
+                sprite.widthPerHeight(), across * pictureWidth, down * pictureHeight)) {
+                placed.remove(sprite.id);
+                publishPlaced();
+                CameraService.npcRemove(sprite.id);
+                AppLog.info("npc removed id=" + sprite.id + " (long press)");
+                changed();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The placed NPCs as this AR frame shows them, each with the view nearest the camera's angle around it.
+    List<Sprite> sprites(ArView view) {
+        List<Sprite> sprites = new ArrayList<>();
+        Map<Long, Placed> now = placedNow;
+        if (view == null || now.isEmpty()) {
+            return sprites;
+        }
+        float[] camera = ArMath.translation(view.pose);
+        for (Map.Entry<Long, Placed> entry : now.entrySet()) {
+            float[] feet = view.npcs.get(entry.getKey());
+            if (feet == null) {
+                continue;
+            }
+            NpcMath.Billboard billboard = NpcMath.billboard(feet, heightM, view.pose, view.model, view.turn);
+            if (billboard == null) {
+                continue;
+            }
+            Placed one = entry.getValue();
+            double angle = NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth;
+            sprites.add(new Sprite(entry.getKey(), billboard, one.figure.facing(angle).picture, view.tracking));
+        }
+        return sprites;
+    }
+
+    void clearPlaced(String reason) {
+        int count = placed.size();
+        placed.clear();
+        publishPlaced();
+        CameraService.npcRemoveAll(reason);
+        if (count > 0) {
+            AppLog.info("npc placed cleared: " + count + " (" + reason + ")");
+        }
+        changed();
+    }
+
+    // The anchors went with AR; a figure being placed comes back as waiting.
+    void arEnded() {
+        handler.post(() -> {
+            placed.clear();
+            publishPlaced();
+            if (state == State.PLACING) {
+                show(State.READY, NEEDS_AR_TEXT);
+            } else {
+                changed();
+            }
+        });
+    }
+
+    // Session end, conversation change or camera off: every figure, its cached file and the loaded model go.
+    void clear(String reason) {
+        boolean had = pending != null || !placed.isEmpty() || state != State.IDLE;
+        generation++;
+        pending = null;
+        placed.clear();
+        publishPlaced();
+        CameraService.npcRemoveAll(reason);
+        show(State.IDLE, "");
+        Context app = context;
+        NpcCutout model = cutout;
+        worker.execute(() -> {
+            if (model != null) {
+                model.release();
+            }
+            if (app != null) {
+                deleteCache(new File(app.getCacheDir(), CACHE_FOLDER));
+            }
+        });
+        if (had) {
+            AppLog.info("npc cleared: " + reason);
+        }
+    }
+
+    private void cutDone(int ticket, NpcFigure figure, long took) {
+        if (ticket != generation) {
+            return;
+        }
+        cutoutMs = took;
+        pending = figure;
+        show(State.READY, CameraService.arView() == null ? NEEDS_AR_TEXT : READY_TEXT);
+    }
+
+    private void cutFailed(int ticket, String why) {
+        if (ticket != generation) {
+            return;
+        }
+        show(State.FAILED, why);
+    }
+
+    private void placedAt(int ticket, NpcFigure figure, float[] feet, float[] camera, String source) {
+        if (ticket != generation || pending != figure) {
+            CameraService.npcRemove(figure.id);
+            return;
+        }
+        placed.put(figure.id, new Placed(figure, NpcMath.azimuthDegrees(feet, camera)));
+        publishPlaced();
+        pending = null;
+        AppLog.info(String.format(java.util.Locale.ROOT, "npc placed id=%d source=%s feet=%.2f,%.2f,%.2f height=%.2f", figure.id, source, feet[0], feet[1], feet[2], heightM));
+        show(State.IDLE, "");
+    }
+
+    private void notPlaced(int ticket, String why) {
+        if (ticket != generation) {
+            return;
+        }
+        AppLog.info("npc not placed: " + why);
+        show(State.READY, "Could not place: " + why);
+    }
+
+    private void show(State wanted, String text) {
+        state = wanted;
+        message = text;
+        changed();
+    }
+
+    private void changed() {
+        pendingNow = pending != null;
+        for (Runnable listener : new ArrayList<>(listeners)) {
+            listener.run();
+        }
+    }
+
+    private void publishPlaced() {
+        placedNow = new LinkedHashMap<>(placed);
+    }
+
+    private static Bitmap decode(ContentResolver resolver, Uri picture) throws IOException {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, picture), (decoder, info, source) -> {
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                int longest = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                if (longest > MAX_SIDE) {
+                    double scale = (double) MAX_SIDE / longest;
+                    decoder.setTargetSize((int) Math.round(info.getSize().getWidth() * scale), (int) Math.round(info.getSize().getHeight() * scale));
+                }
+            });
+        }
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream input = resolver.openInputStream(picture)) {
+            BitmapFactory.decodeStream(input, null, bounds);
+        }
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = 1;
+        while (Math.max(bounds.outWidth, bounds.outHeight) / options.inSampleSize > MAX_SIDE) {
+            options.inSampleSize *= 2;
+        }
+        try (InputStream input = resolver.openInputStream(picture)) {
+            Bitmap decoded = BitmapFactory.decodeStream(input, null, options);
+            if (decoded == null) {
+                throw new IOException("not a picture");
+            }
+            return decoded;
+        }
+    }
+
+    private static void keep(File folder, long id, Bitmap figure) {
+        if (!folder.isDirectory() && !folder.mkdirs()) {
+            return;
+        }
+        try (FileOutputStream out = new FileOutputStream(new File(folder, "npc-" + id + "-0.png"))) {
+            figure.compress(Bitmap.CompressFormat.PNG, 100, out);
+        } catch (IOException problem) {
+            AppLog.info("npc cache write failed: " + problem.getMessage());
+        }
+    }
+
+    private static void deleteCache(File folder) {
+        File[] files = folder.listFiles();
+        if (files == null) {
+            return;
+        }
+        for (File file : files) {
+            if (!file.delete()) {
+                AppLog.info("npc cache file not deleted: " + file.getName());
+            }
+        }
+    }
+}

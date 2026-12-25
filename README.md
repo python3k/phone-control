@@ -49,6 +49,12 @@ The repo ships no models. Supply these yourself, in one folder: the Whisper mode
 whisper.cpp project). Their licences are in `licenses/` and are shown in the
 app under Settings, Licenses; check them again when you use other models or versions.
 
+The NPC cut-out (AR NPC, below) also needs `u2net.onnx` (U2-Net, Apache-2.0, as converted by rembg) and the ONNX
+Runtime AAR 1.23.2 (MIT). Both are pinned by SHA-256 in the build scripts, which print the download command when
+either is missing: on the phone `/sdcard/models/cutout/u2net.onnx` and
+`/sdcard/libs/onnxruntime/1.23.2/onnxruntime-android-1.23.2.aar`; on the laptop `$ASSET_SOURCE/u2net.onnx` and
+`$SDK/libs/onnxruntime/1.23.2/`.
+
 ## Build
 
 Point the scripts at your own folders (in the shell, or in a `build.local.sh` beside `build.sh`, which git ignores), then build:
@@ -388,6 +394,46 @@ To test it on the phone later (needs the user's yes before installing):
 6. Scan frame off: the normal camera returns, and lens switching and tap-focus work again. Repeat with
    `pcphone config ar-anchor off`: Scan frame works as before.
 7. Watch `ar heap MB` for 10 minutes for steady growth.
+
+## AR NPC
+
+Status: on the `ar-npc` branch, built on AR vision; not merged. Everything runs on the phone, offline, with no cloud
+AI.
+
+What it does: in a conversation with the camera pane open, the figure button (a person with a plus, last in the
+pane's column) opens Android's photo picker. The picture is cut out on the phone: the most salient subject (usually
+the person) on a transparent background, trimmed to its edges. A thumbnail appears at the pane's bottom left with an
+X to discard it, and the chip beside it reads "Cutting out...", then "Tap a spot to place". With Scan frame on and AR
+tracking, a tap on the camera picture anchors the figure there: it stands upright on that spot, always facing the
+camera, 1.7 m tall by default, and stays put while you walk around; it leaves the picture when you turn away and comes
+back when you turn back. Long press on it removes it. Without AR the tap only shows "Turn on Scan frame (AR) to place";
+AR is not started for you (Scan frame also starts vision transcription).
+
+How it works:
+
+- Cut-out: U2-Net (`u2net.onnx`, 176 MB, 320x320 input) on ONNX Runtime with 4 CPU threads, on a worker thread. The
+  input is prepared as rembg does (each channel divided by the brightest value, then ImageNet mean and deviation);
+  the mask is stretched to 0..1, scaled back to the picture bilinearly and kept soft (only faint haze is cleared and
+  near-solid made solid), then the figure is trimmed to its visible pixels. The model is stored uncompressed in the
+  APK and copied once to the app's files (as the Whisper models). The session is kept for the next picture and closed
+  when the figures are cleared. The app log has `npc cutout ms=... size=WxH`.
+- Placing: the tap's point in the picture goes to ARCore's CPU image, then ARCore's hit test there (depth point,
+  feature point or plane); failing that, the depth image around that pixel; failing that, 2 m along the ray. An
+  anchor is made at that point (the feet).
+- Drawing: each AR frame publishes the anchors' points; the overlay projects the feet and a point the figure's height
+  straight above them (world up) through the frame's pose and camera model, and draws the cut-out between them, so it
+  shrinks with distance and turns with the phone's roll. Faded while tracking is lost.
+- Views: each figure keeps a list of pictures by angle around it (0 degrees: the side seen when it was placed); the
+  overlay picks the one nearest the camera's current angle. There is one view for now; more can be made ahead of time.
+- Transient: the waiting figure, the placed ones and the cached files go when the conversation changes, the app
+  quits or the camera turns off; placed ones also go when AR ends (Scan frame off).
+
+Commands: `pcphone npc status|clear|height M`. Status fields: `npc_pending`, `npc_placed`, `npc_cutout_ms` (also in
+`pcphone status`), plus `npc_height_m`, `npc_state` and `npc_message` in `pcphone npc status`.
+
+Known limits: one figure per upload, placed once (upload again for another); the cut-out keeps every salient thing in
+busy pictures; feet go where you tap, so tap the floor; the figure is flat (a billboard), with no shadow or occlusion;
+the APK grows by about 176 MB (model) plus the runtime, and the model takes about as much again in the app's files.
 
 ## Checks
 

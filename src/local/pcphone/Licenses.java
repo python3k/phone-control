@@ -16,9 +16,11 @@ final class Licenses {
         "OpenAI Whisper, speech models (MIT)",
         "Silero VAD, speech detector (MIT)",
         "LLVM libc++, C++ library (Apache 2.0 with LLVM exceptions)",
-        "Google Play Services for AR (ARCore), ARCore Additional Terms"
+        "Google Play Services for AR (ARCore), ARCore Additional Terms",
+        "ONNX Runtime, on-device model runtime (MIT)",
+        "U2-Net, cut-out model (Apache 2.0; ONNX conversion by rembg, MIT)"
     };
-    private static final String[] FILES = {"pc-phone.txt", "whisper.cpp.txt", "openai-whisper.txt", "silero-vad.txt", "llvm-libcxx.txt", "arcore.txt"};
+    private static final String[] FILES = {"pc-phone.txt", "whisper.cpp.txt", "openai-whisper.txt", "silero-vad.txt", "llvm-libcxx.txt", "arcore.txt", "onnxruntime.txt", "u2net.txt"};
 
     private Licenses() {
     }

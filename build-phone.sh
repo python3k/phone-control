@@ -16,6 +16,15 @@ ARCORE_AAR=${ARCORE_AAR:-/sdcard/libs/arcore/1.58.0/core-1.58.0.aar}
 ARCORE_URL=https://dl.google.com/dl/android/maven2/com/google/ar/core/1.58.0/core-1.58.0.aar
 ARCORE_SHA256=250533f8e8a3190db715bdb704ae6c757d3fe9dac094690c35351d98ddc4a567
 ARCORE_LIBS="libarcore_sdk_c.so libarcore_sdk_jni.so"
+# ONNX Runtime from Maven Central and the U2-Net cut-out model from the rembg release, cached outside the repo and
+# checked by their SHA-256 on every build. The model goes into the APK assets uncompressed.
+ORT_AAR=${ORT_AAR:-/sdcard/libs/onnxruntime/1.23.2/onnxruntime-android-1.23.2.aar}
+ORT_URL=https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.23.2/onnxruntime-android-1.23.2.aar
+ORT_SHA256=82048d1f462218adae4ba76477089ab0ba76093d84f733540066db1a8ba6b827
+ORT_LIBS="libonnxruntime.so libonnxruntime4j_jni.so"
+CUTOUT_MODEL=${CUTOUT_MODEL:-/sdcard/models/cutout/u2net.onnx}
+CUTOUT_URL=https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net.onnx
+CUTOUT_SHA256=8d10d2f3bb75ae3b6d527c77944fc5e7dcd94b29809d47a739a7a728a912b491
 KEYSTORE=${KEYSTORE:-/root/.pcphone-build/pcphone-debug.keystore}
 AAPT2=${AAPT2:-$TERMUX_PREFIX/bin/aapt2}
 AAPT=${AAPT:-$TERMUX_PREFIX/bin/aapt}
@@ -39,7 +48,16 @@ if [ ! -f "$ARCORE_AAR" ]; then
 elif [ "$(sha256sum "$ARCORE_AAR" | cut -d' ' -f1)" != "$ARCORE_SHA256" ]; then
   missing="$missing\n  ARCORE_AAR: $ARCORE_AAR has SHA-256 $(sha256sum "$ARCORE_AAR" | cut -d' ' -f1), expected $ARCORE_SHA256"
 fi
-command -v unzip >/dev/null || missing="$missing\n  unzip (tool), to unpack ARCORE_AAR"
+need_pinned() {
+  if [ ! -f "$2" ]; then
+    missing="$missing\n  $1: $2 (fetch it: mkdir -p \"$(dirname "$2")\" && curl -fL -o \"$2\" $3)"
+  elif [ "$(sha256sum "$2" | cut -d' ' -f1)" != "$4" ]; then
+    missing="$missing\n  $1: $2 has SHA-256 $(sha256sum "$2" | cut -d' ' -f1), expected $4"
+  fi
+}
+need_pinned ORT_AAR "$ORT_AAR" "$ORT_URL" "$ORT_SHA256"
+need_pinned CUTOUT_MODEL "$CUTOUT_MODEL" "$CUTOUT_URL" "$CUTOUT_SHA256"
+command -v unzip >/dev/null || missing="$missing\n  unzip (tool), to unpack ARCORE_AAR and ORT_AAR"
 need_file "manifest" "$HERE/AndroidManifest.xml"
 need_file "NOTICE" "$HERE/NOTICE"
 need_file "LICENSE" "$HERE/LICENSE"
@@ -66,11 +84,17 @@ fi
 termux() { env -u LD_PRELOAD -u LD_LIBRARY_PATH PATH="$TERMUX_PREFIX/bin:$PATH" "$@"; }
 
 rm -rf "$OUT"
-mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/assets" "$OUT/native/lib/arm64-v8a" "$OUT/arcore"
+mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/assets" "$OUT/native/lib/arm64-v8a" "$OUT/arcore" "$OUT/ort"
 echo "ARCore SDK $ARCORE_AAR sha256=$ARCORE_SHA256"
 unzip -q -o "$ARCORE_AAR" classes.jar 'jni/arm64-v8a/*.so' -d "$OUT/arcore"
 ARCORE_JAR="$OUT/arcore/classes.jar"
 for lib in $ARCORE_LIBS; do cp "$OUT/arcore/jni/arm64-v8a/$lib" "$OUT/native/lib/arm64-v8a/$lib"; done
+echo "ONNX Runtime $ORT_AAR sha256=$ORT_SHA256"
+unzip -q -o "$ORT_AAR" classes.jar 'jni/arm64-v8a/*.so' -d "$OUT/ort"
+ORT_JAR="$OUT/ort/classes.jar"
+for lib in $ORT_LIBS; do cp "$OUT/ort/jni/arm64-v8a/$lib" "$OUT/native/lib/arm64-v8a/$lib"; done
+echo "cut-out model $CUTOUT_MODEL sha256=$CUTOUT_SHA256"
+cp "$CUTOUT_MODEL" "$OUT/assets/u2net.onnx"
 # Same flat license names as build.sh
 for text in "$HERE"/licenses/*.txt; do cp "$text" "$OUT/assets/license-$(basename "$text")"; done
 { cat "$HERE/NOTICE"; echo; cat "$HERE/LICENSE"; } > "$OUT/assets/license-pc-phone.txt"
@@ -88,18 +112,19 @@ cp "$NATIVE_LIB" "$OUT/native/lib/arm64-v8a/libpcwhisper.so"
 
 termux "$AAPT2" compile --dir "$HERE/res" -o "$OUT/res.zip"
 
-termux "$AAPT2" link -o "$OUT/base.apk" -I "$ANDROID_JAR" --manifest "$HERE/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 34 -A "$OUT/assets" -0 bin -0 wav "$OUT/res.zip"
+termux "$AAPT2" link -o "$OUT/base.apk" -I "$ANDROID_JAR" --manifest "$HERE/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 34 -A "$OUT/assets" -0 bin -0 wav -0 onnx "$OUT/res.zip"
 
-"$JAVAC" --release 8 -Xlint:-options -d "$OUT/classes" -cp "$ANDROID_JAR:$ARCORE_JAR" "$HERE"/src/local/pcphone/*.java
+"$JAVAC" --release 8 -Xlint:-options -d "$OUT/classes" -cp "$ANDROID_JAR:$ARCORE_JAR:$ORT_JAR" "$HERE"/src/local/pcphone/*.java
 
 ls "$OUT"/classes/local/pcphone/*.class > "$OUT/d8-classes.txt"
 echo "$ARCORE_JAR" >> "$OUT/d8-classes.txt"
+echo "$ORT_JAR" >> "$OUT/d8-classes.txt"
 termux "$D8" --min-api 26 --lib "$ANDROID_JAR" --output "$OUT/dex" "@$OUT/d8-classes.txt"
 
 cp "$OUT/base.apk" "$OUT/unsigned.apk"
 (cd "$OUT/dex" && termux "$AAPT" add "$OUT/unsigned.apk" classes.dex)
 (cd "$OUT/native" && termux "$AAPT" add "$OUT/unsigned.apk" lib/arm64-v8a/libpcwhisper.so)
-for lib in $ARCORE_LIBS; do (cd "$OUT/native" && termux "$AAPT" add "$OUT/unsigned.apk" "lib/arm64-v8a/$lib"); done
+for lib in $ARCORE_LIBS $ORT_LIBS; do (cd "$OUT/native" && termux "$AAPT" add "$OUT/unsigned.apk" "lib/arm64-v8a/$lib"); done
 
 termux "$ZIPALIGN" -f 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
 
