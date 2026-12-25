@@ -1,12 +1,12 @@
 package local.pcphone;
 
 // One entry of the vision queue. The picture itself is kept by the app next to the queue, under the same id; pose is
-// null for a translate item.
+// null for a translate item, and forgotten when the orientation sensor restarts its reference.
 final class VisionItem {
 
     final long id;
     final VisionKind kind;
-    final CapturePose pose;
+    CapturePose pose;
     final long queuedAtMs;
     int offers;
     long deadlineMs;

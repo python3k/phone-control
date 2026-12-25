@@ -94,6 +94,11 @@ final class VisionStore {
         return objects.size();
     }
 
+    // the oldest known object, or null
+    VisionObject first() {
+        return objects.isEmpty() ? null : objects.values().iterator().next();
+    }
+
     void clear() {
         objects.clear();
     }

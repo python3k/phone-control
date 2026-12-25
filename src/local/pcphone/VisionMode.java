@@ -28,7 +28,7 @@ final class VisionMode {
 
     static final VisionMode shared = new VisionMode();
     static final long REDRAW_EVERY_MS = 100;
-    static final double REDRAW_DEGREES = 0.5;
+    static final double REDRAW_DEGREES = 1.0;
     static final int MAX_KNOWN_PER_ITEM = 30;
     static final String TARGET_LANGUAGE = "en";
     static final String RULES = "List the objects and texts you see with a box (0..1 of the picture); give the original "
@@ -50,6 +50,7 @@ final class VisionMode {
     private long nextItemId = 1;
     private double[] drawnRotation;
     private long drawnAtMs;
+    private long diagAtMs;
     private boolean forcePending;
     private volatile boolean on;
     private volatile boolean translationOn;
@@ -64,7 +65,7 @@ final class VisionMode {
 
     void start(Context appContext) {
         context = appContext.getApplicationContext();
-        orientation = new VisionOrientation(context, () -> redraw(false));
+        orientation = new VisionOrientation(context, () -> redraw(false), this::orientationRestarted);
     }
 
     boolean on() {
@@ -111,8 +112,17 @@ final class VisionMode {
         if (orientation == null) {
             return;
         }
-        orientation.listen(on && CameraService.modeOn());
+        orientation.listen(CameraService.modeOn());
         redraw(true);
+    }
+
+    // The game rotation vector's heading reference restarts at registration: directions kept so far no longer match.
+    private void orientationRestarted() {
+        int known = store.size();
+        store.clear();
+        int forgotten = queue.forgetPoses();
+        AppLog.info("vision orientation restarted: cleared known=" + known + " forgot poses=" + forgotten);
+        stateChanged();
     }
 
     void pictureTaken(CapturedPhoto photo, VisionKind kind) {
@@ -120,11 +130,14 @@ final class VisionMode {
             return;
         }
         PhotoLevel.Dimensions size = photo.sizeAt(PhotoLevel.MEDIUM);
-        double[] rotation = orientation.latest();
+        double[] rotation = orientation.settled();
         long now = SystemClock.uptimeMillis();
+        int turn = photo.deviceTurn();
+        int display = displayRotation();
         CapturePose pose = rotation == null ? null
-            : new CapturePose(rotation, photo.deviceTurn(), CameraService.currentFov(), size.width, size.height, displayRotation(), null, now);
+            : new CapturePose(rotation, turn, CameraService.currentFov(), size.width, size.height, display, null, now);
         VisionItem item = new VisionItem(nextItemId++, kind, pose, now);
+        AppLog.info(VisionDiag.picture(item.id, kind, rotation, turn, display, orientation.sensorName()));
         pictures.put(item.id, photo);
         for (VisionItem gone : queue.offer(item)) {
             pictures.remove(gone.id);
@@ -370,6 +383,10 @@ final class VisionMode {
         forcePending = false;
         CameraService.CameraView view = CameraService.view();
         double[] rotation = orientation == null ? null : orientation.latest();
+        if (on && now - diagAtMs >= VisionDiag.VIEW_EVERY_MS) {
+            diagAtMs = now;
+            logView(view, rotation, now);
+        }
         if (!on || view == null || rotation == null) {
             drawnRotation = null;
             drawnAtMs = now;
@@ -386,6 +403,17 @@ final class VisionMode {
         String chip = VisionOverlay.chip(queue.busy(), queue.waitingCount(), queue.waitingOf(VisionKind.SNAPSHOT), store.size(),
             frames != null && frames.intervalOn(), listeners.present());
         DrawingBoard.shared.showVision(VisionOverlay.marks(store.placedIn(pose, placement), translationOn, chip));
+    }
+
+    private void logView(CameraService.CameraView view, double[] rotation, long now) {
+        String sensor = orientation == null ? "none" : orientation.sensorName();
+        if (view == null || rotation == null) {
+            AppLog.info(VisionDiag.view(null, 0, displayRotation(), sensor + (view == null ? " view=none" : ""), 0, store.size(), null, null));
+            return;
+        }
+        CapturePose pose = new CapturePose(rotation, view.turn, view.fov, view.width, view.height, displayRotation(), null, now);
+        int placed = store.placedIn(pose, placement).size();
+        AppLog.info(VisionDiag.view(rotation, view.turn, pose.displayRotation, sensor, placed, store.size(), store.first(), pose));
     }
 
     private int displayRotation() {

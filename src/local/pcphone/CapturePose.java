@@ -1,9 +1,9 @@
 package local.pcphone;
 
-// How the camera was held for one picture (or is held now, for the overlay): the rotation-vector matrix (device to
-// world: east, north, up), the quarter turn the upright picture got for how the phone was held (0, 90, 180, 270),
-// the lens's view angle, the upright picture's size, the display rotation, and where the phone was (null until the
-// app may read the location).
+// How the camera was held for one picture (or is held now, for the overlay): the orientation matrix (device to
+// world: two horizontal axes and up, see VisionOrientation), the quarter turn the upright picture got for how the
+// phone was held (0, 90, 180, 270), the lens's view angle, the upright picture's size, the display rotation, and
+// where the phone was (null until the app may read the location).
 final class CapturePose {
 
     final double[] rotation;

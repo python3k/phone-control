@@ -128,6 +128,23 @@ final class VisionQueue {
         return ids;
     }
 
+    // The orientation reference restarted: poses taken before it no longer match; returns how many were forgotten.
+    int forgetPoses() {
+        int forgotten = 0;
+        for (VisionItem item : waiting) {
+            forgotten += forget(item);
+        }
+        return forgotten + forget(inFlight);
+    }
+
+    private static int forget(VisionItem item) {
+        if (item == null || item.pose == null) {
+            return 0;
+        }
+        item.pose = null;
+        return 1;
+    }
+
     // Everything, as at the end of a session; returns the ids that were held.
     List<Long> clear() {
         List<Long> ids = waitingIds();
