@@ -76,12 +76,21 @@ public class ConversationActivity extends Activity {
     private TextView presence;
     private android.animation.ObjectAnimator typingPulse;
     private static final long BUSY_RECHECK_MS = 60 * 1000;
+    private static final int PANE_BUTTONS = 5;
+    private static final int PANE_BUTTON_DP = 44;
+    private static final int PANE_BUTTON_GAP_DP = 12;
+    private static final int PANE_RING_DP = 3;
+    private static final int PANE_RING = 0xFFFFD400;
+    private static final float DISABLED_ALPHA = 0.35f;
     private final Runnable refreshTask = this::refresh;
     private FrameLayout cameraPane;
     private ImageView cameraView;
     private DrawingLayer cameraDrawing;
     private GlyphView intervalIcon;
     private View lensButton;
+    private View visionButton;
+    private View translationButton;
+    private GlyphView translationIcon;
     private PreviewFrame shownFrame;
     private final Consumer<PreviewFrame> cameraSink = this::showCameraFrame;
     private boolean canSend;
@@ -578,6 +587,15 @@ public class ConversationActivity extends Activity {
             }
         });
         buttons.addView(interval, stacked());
+        GlyphView visionIcon = new GlyphView(this);
+        visionIcon.setGlyph(GlyphView.Glyph.SCAN);
+        visionButton = roundButton(visionIcon, "Vision transcription");
+        visionButton.setOnClickListener(view -> toggleFromPane(VoiceService.ACTION_TOGGLE_VISION));
+        buttons.addView(visionButton, stacked());
+        translationIcon = new GlyphView(this);
+        translationButton = roundButton(translationIcon, "Translation");
+        translationButton.setOnClickListener(view -> toggleFromPane(VoiceService.ACTION_TOGGLE_TRANSLATION));
+        buttons.addView(translationButton, stacked());
         FrameLayout.LayoutParams right = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         right.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
         right.setMarginEnd(dp(12));
@@ -585,22 +603,43 @@ public class ConversationActivity extends Activity {
         return cameraPane;
     }
 
+    // The same service actions as the floating panel's vision and translation buttons.
+    private void toggleFromPane(String action) {
+        if (CameraService.modeOn()) {
+            startService(new Intent(this, VoiceService.class).setAction(action));
+        }
+    }
+
     private View roundButton(GlyphView icon, String description) {
         FrameLayout button = new FrameLayout(this);
-        GradientDrawable circle = new GradientDrawable();
-        circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(CameraSwitchButton.SEE_THROUGH);
-        button.setBackground(circle);
+        button.setBackground(paneButtonLook(false));
         icon.setBackdrop(CameraSwitchButton.SEE_THROUGH);
         button.setContentDescription(description);
         button.addView(icon, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
         return button;
     }
 
+    // On: a yellow ring, as the floating panel shows vision on.
+    private GradientDrawable paneButtonLook(boolean on) {
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(CameraSwitchButton.SEE_THROUGH);
+        if (on) {
+            circle.setStroke(dp(PANE_RING_DP), PANE_RING);
+        }
+        return circle;
+    }
+
     private LinearLayout.LayoutParams stacked() {
-        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(44), dp(44));
-        place.setMargins(0, dp(12), 0, 0);
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(PANE_BUTTON_DP), dp(PANE_BUTTON_DP));
+        place.setMargins(0, paneButtonGap(), 0, 0);
         return place;
+    }
+
+    // Shrinks the gaps, never the buttons, so the column fits in the pane (half the screen height).
+    private int paneButtonGap() {
+        int room = getResources().getDisplayMetrics().heightPixels / 2 - PANE_BUTTONS * dp(PANE_BUTTON_DP);
+        return Math.max(0, Math.min(dp(PANE_BUTTON_GAP_DP), room / (PANE_BUTTONS + 1)));
     }
 
     private void showCameraPane(boolean on) {
@@ -608,6 +647,7 @@ public class ConversationActivity extends Activity {
         CameraSwitchButton.show(lensButton);
         CameraFrames frames = CameraFrames.current;
         intervalIcon.setGlyph(frames != null && frames.intervalOn() ? GlyphView.Glyph.INTERVAL : GlyphView.Glyph.INTERVAL_OFF);
+        showVisionButtons();
         if (on) {
             CameraService.previewSinks.add(cameraSink);
             DrawingBoard.shared.attach(DrawTarget.CAMERA_CHAT, cameraDrawing);
@@ -617,6 +657,18 @@ public class ConversationActivity extends Activity {
             cameraView.setImageDrawable(null);
             shownFrame = null;
         }
+    }
+
+    private void showVisionButtons() {
+        boolean cameraOn = CameraService.modeOn();
+        boolean translating = VisionMode.shared.translationOn();
+        visionButton.setBackground(paneButtonLook(VisionMode.shared.on()));
+        translationButton.setBackground(paneButtonLook(translating));
+        translationIcon.setGlyph(translating ? GlyphView.Glyph.TRANSLATE : GlyphView.Glyph.TRANSLATE_OFF);
+        visionButton.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
+        translationButton.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
+        visionButton.setEnabled(cameraOn);
+        translationButton.setEnabled(cameraOn);
     }
 
     private void showCameraFrame(PreviewFrame frame) {

@@ -56,7 +56,7 @@ final class CameraSwitchButton {
         CameraLens lens = CameraService.lens;
         GlyphView icon = (GlyphView) button.getTag();
         icon.setGlyph(lens == CameraLens.ULTRA_WIDE ? GlyphView.Glyph.LENS_ULTRA_WIDE
-            : lens == CameraLens.TELE ? GlyphView.Glyph.LENS_TELE : GlyphView.Glyph.SNAPSHOT);
+            : lens == CameraLens.TELE ? GlyphView.Glyph.LENS_TELE : GlyphView.Glyph.LENS_WIDE);
         button.setContentDescription("Camera lens: " + lens.label + ". Tap for the next lens");
     }
 
