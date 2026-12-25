@@ -9,7 +9,7 @@ import android.view.View;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH }
+    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN }
 
     private static final float GRID = 24f;
     private static final float LIT_BULB_RADIUS = 2.1f;
@@ -142,6 +142,8 @@ final class GlyphView extends View {
             drawBack(canvas);
         } else if (glyph == Glyph.TRASH) {
             drawTrash(canvas);
+        } else if (glyph == Glyph.CHEVRON_DOWN) {
+            drawChevronDown(canvas);
         }
         canvas.restore();
     }
@@ -154,6 +156,18 @@ final class GlyphView extends View {
         chevron.moveTo(15f, 5f);
         chevron.lineTo(8f, 12f);
         chevron.lineTo(15f, 19f);
+        canvas.drawPath(chevron, stroke);
+        stroke.setStrokeJoin(join);
+    }
+
+    private void drawChevronDown(Canvas canvas) {
+        Paint.Join join = stroke.getStrokeJoin();
+        stroke.setStrokeWidth(2.4f);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        Path chevron = new Path();
+        chevron.moveTo(5.5f, 9f);
+        chevron.lineTo(12f, 15.5f);
+        chevron.lineTo(18.5f, 9f);
         canvas.drawPath(chevron, stroke);
         stroke.setStrokeJoin(join);
     }

@@ -103,6 +103,13 @@ public class ConversationActivity extends Activity {
     private long dotsThread = SessionDirectory.MAIN_CHAT;
     private LinearLayout threadDotsSlot;
     private boolean keepScrollOnce;
+    private boolean jumpToBottomOnce;
+    private View scrollToBottomButton;
+    private View unseenBadge;
+    private boolean scrollButtonShown;
+    private boolean scrollingToBottom;
+    private int seenMessageCount;
+    private boolean unseenMessages;
     private int menuWidth;
     private boolean menuOpen;
     private boolean dragging;
@@ -252,12 +259,102 @@ public class ConversationActivity extends Activity {
         messages.setPadding(dp(12), dp(8), dp(12), dp(16));
         messagesScroll = new ScrollView(this);
         messagesScroll.addView(messages);
-        page.addView(messagesScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        FrameLayout messageArea = new FrameLayout(this);
+        messageArea.addView(messagesScroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END);
+        corner.setMargins(0, 0, dp(10), dp(8));
+        messageArea.addView(scrollToBottomButton(), corner);
+        page.addView(messageArea, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        messagesScroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> updateScrollButton());
+        messagesScroll.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> updateScrollButton());
+        messages.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> updateScrollButton());
+        messagesScroll.setOnTouchListener((view, motion) -> {
+            scrollingToBottom = false;
+            return false;
+        });
         page.addView(replyStrip());
         page.addView(readOnlyBar());
         inputRowView = inputRow();
         page.addView(inputRowView);
         return page;
+    }
+
+    private View scrollToBottomButton() {
+        FrameLayout button = new FrameLayout(this);
+        button.setContentDescription("Scroll to the latest message");
+        View circle = new View(this);
+        GradientDrawable round = new GradientDrawable();
+        round.setShape(GradientDrawable.OVAL);
+        round.setColor(MENU_BACKGROUND);
+        round.setStroke(dp(1), THREAD_LINE);
+        circle.setBackground(round);
+        circle.setElevation(dp(4));
+        button.addView(circle, new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER));
+        GlyphView arrow = new GlyphView(this);
+        arrow.setGlyph(GlyphView.Glyph.CHEVRON_DOWN);
+        arrow.setColour(TEXT);
+        arrow.setElevation(dp(4));
+        button.addView(arrow, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        unseenBadge = new View(this);
+        GradientDrawable dot = new GradientDrawable();
+        dot.setShape(GradientDrawable.OVAL);
+        dot.setColor(BUTTON_RED);
+        dot.setStroke(dp(2), BACKGROUND);
+        unseenBadge.setBackground(dot);
+        unseenBadge.setElevation(dp(5));
+        unseenBadge.setVisibility(View.GONE);
+        FrameLayout.LayoutParams badgeCorner = new FrameLayout.LayoutParams(dp(12), dp(12), Gravity.TOP | Gravity.END);
+        badgeCorner.setMargins(0, dp(4), dp(4), 0);
+        button.addView(unseenBadge, badgeCorner);
+        button.setOnClickListener(view -> scrollToLatest());
+        button.setVisibility(View.GONE);
+        button.setAlpha(0f);
+        scrollToBottomButton = button;
+        return button;
+    }
+
+    private boolean awayFromBottom() {
+        return ScrollToBottomRule.awayFromBottom(messagesScroll.getScrollY(), messagesScroll.getHeight(), messages.getHeight(),
+            dp(ScrollToBottomRule.AT_BOTTOM_TOLERANCE_DP));
+    }
+
+    private void scrollToLatest() {
+        scrollingToBottom = true;
+        showScrollButton(false);
+        messagesScroll.smoothScrollTo(0, Math.max(0, messages.getHeight() - messagesScroll.getHeight()));
+    }
+
+    private void updateScrollButton() {
+        boolean away = awayFromBottom();
+        if (!away) {
+            scrollingToBottom = false;
+            markAllSeen();
+        }
+        unseenBadge.setVisibility(unseenMessages ? View.VISIBLE : View.GONE);
+        showScrollButton(away && !scrollingToBottom);
+    }
+
+    private void markAllSeen() {
+        seenMessageCount = shownSession == null ? 0 : shownSession.messages.size();
+        unseenMessages = false;
+    }
+
+    private void showScrollButton(boolean show) {
+        if (show == scrollButtonShown) {
+            return;
+        }
+        scrollButtonShown = show;
+        scrollToBottomButton.animate().cancel();
+        if (show) {
+            scrollToBottomButton.setVisibility(View.VISIBLE);
+            scrollToBottomButton.animate().alpha(1f).setDuration(150).setListener(null);
+        } else {
+            scrollToBottomButton.animate().alpha(0f).setDuration(150).withEndAction(() -> {
+                if (!scrollButtonShown) {
+                    scrollToBottomButton.setVisibility(View.GONE);
+                }
+            });
+        }
     }
 
     private View replyStrip() {
@@ -553,6 +650,7 @@ public class ConversationActivity extends Activity {
         if (text.isEmpty() || !canSend) {
             return;
         }
+        jumpToBottomOnce = true;
         send("chat-send " + (reply == null ? text : reply.line(text)));
         input.setText("");
         history = null;
@@ -698,6 +796,13 @@ public class ConversationActivity extends Activity {
     }
 
     private void showConversation(SessionDirectory.Session session) {
+        boolean sameSession = shownSession != null && session != null && shownSession.id.equals(session.id);
+        boolean readingHistory = sameSession && !jumpToBottomOnce && awayFromBottom();
+        jumpToBottomOnce = false;
+        if (!sameSession) {
+            seenMessageCount = 0;
+            unseenMessages = false;
+        }
         if (shownSession == null || session == null || !shownSession.id.equals(session.id)) {
             history = null;
             bubbleActions.forget();
@@ -717,7 +822,7 @@ public class ConversationActivity extends Activity {
         showCameraPane(CameraService.pageShown());
         setDotColor(titleDot, session != null && session.green ? GREEN : GREY);
         EditText typingInThread = focusedThreadInput();
-        boolean keepPlace = keepScrollOnce || typingInThread != null;
+        boolean keepPlace = keepScrollOnce || typingInThread != null || readingHistory;
         keepScrollOnce = false;
         int scrolledTo = messagesScroll.getScrollY();
         messages.removeAllViews();
@@ -740,10 +845,20 @@ public class ConversationActivity extends Activity {
         if (typingInThread != null && typingInThread.getParent() != null) {
             typingInThread.requestFocus();
         }
+        if (ScrollToBottomRule.unseenArrived(readingHistory, seenMessageCount, session.messages.size())) {
+            unseenMessages = true;
+        }
         if (keepPlace) {
-            messagesScroll.post(() -> messagesScroll.scrollTo(0, scrolledTo));
+            messagesScroll.post(() -> {
+                messagesScroll.scrollTo(0, scrolledTo);
+                updateScrollButton();
+            });
         } else {
-            messagesScroll.post(() -> messagesScroll.fullScroll(View.FOCUS_DOWN));
+            markAllSeen();
+            messagesScroll.post(() -> {
+                messagesScroll.fullScroll(View.FOCUS_DOWN);
+                updateScrollButton();
+            });
         }
     }
 
