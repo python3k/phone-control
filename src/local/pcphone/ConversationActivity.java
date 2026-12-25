@@ -98,6 +98,9 @@ public class ConversationActivity extends Activity {
     private ReplyQuote reply;
     private final Set<Long> openThreads = new HashSet<>();
     private final Map<Long, EditText> threadInputs = new HashMap<>();
+    // The thread whose request the AI is working on (MAIN_CHAT: none), and the place in it for the typing dots.
+    private long dotsThread = SessionDirectory.MAIN_CHAT;
+    private LinearLayout threadDotsSlot;
     private boolean keepScrollOnce;
     private int menuWidth;
     private boolean menuOpen;
@@ -706,11 +709,13 @@ public class ConversationActivity extends Activity {
         int scrolledTo = messagesScroll.getScrollY();
         messages.removeAllViews();
         if (session == null) {
-            showTyping(false);
+            showTyping(false, messages);
             messages.addView(text("Open the menu from the left edge and pick a conversation.", 14, HINT));
             return;
         }
         Map<Long, List<SessionDirectory.Message>> threads = threadsOf(session.messages);
+        dotsThread = session.busy && threads.containsKey(session.busyThreadOf) ? session.busyThreadOf : SessionDirectory.MAIN_CHAT;
+        threadDotsSlot = null;
         for (SessionDirectory.Message message : session.messages) {
             if (message.inThread() && threads.containsKey(message.threadOf)) {
                 continue;
@@ -718,7 +723,7 @@ public class ConversationActivity extends Activity {
             messages.addView(bubble(message, threads.get(message.id)),
                 new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
-        showTyping(session.busy);
+        showTyping(session.busy, dotsThread == SessionDirectory.MAIN_CHAT ? messages : threadDotsSlot);
         if (typingInThread != null && typingInThread.getParent() != null) {
             typingInThread.requestFocus();
         }
@@ -887,7 +892,7 @@ public class ConversationActivity extends Activity {
     private View threadChip(long parentId, int replyCount) {
         boolean open = openThreads.contains(parentId);
         String label = "\uD83D\uDCAC " + (replyCount == 0 ? "Thread" : replyCount + (replyCount == 1 ? " reply" : " replies"))
-            + (open ? " \u25B4" : " \u25BE");
+            + (!open && parentId == dotsThread ? "  \u2022\u2022\u2022" : "") + (open ? " \u25B4" : " \u25BE");
         TextView chip = text(label, 13, QuoteView.ACCENT);
         chip.setGravity(Gravity.CENTER_VERTICAL);
         chip.setMinHeight(dp(36));
@@ -939,6 +944,10 @@ public class ConversationActivity extends Activity {
             for (SessionDirectory.Message message : replies) {
                 column.addView(threadBubble(message), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             }
+        }
+        if (parentId == dotsThread) {
+            threadDotsSlot = new LinearLayout(this);
+            column.addView(threadDotsSlot);
         }
         column.addView(threadInputRow(parentId));
         indented.addView(column, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1057,13 +1066,18 @@ public class ConversationActivity extends Activity {
         }
     }
 
-    private void showTyping(boolean busy) {
+    // Into is the main chat or the open thread's slot; null when the busy thread is closed (its chip shows the dots).
+    private void showTyping(boolean busy, LinearLayout into) {
         messagesScroll.removeCallbacks(refreshTask);
         if (typingPulse != null) {
             typingPulse.cancel();
             typingPulse = null;
         }
         if (!busy) {
+            return;
+        }
+        if (into == null) {
+            messagesScroll.postDelayed(refreshTask, BUSY_RECHECK_MS);
             return;
         }
         TextView dots = text("\u2022 \u2022 \u2022", 16, TEXT);
@@ -1076,7 +1090,7 @@ public class ConversationActivity extends Activity {
         LinearLayout holder = new LinearLayout(this);
         holder.setPadding(0, dp(4), 0, dp(4));
         holder.addView(dots, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        messages.addView(holder, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        into.addView(holder, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         typingPulse = android.animation.ObjectAnimator.ofFloat(dots, "alpha", 1f, 0.3f);
         typingPulse.setDuration(700);
         typingPulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
