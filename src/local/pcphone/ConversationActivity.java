@@ -67,6 +67,8 @@ public class ConversationActivity extends Activity {
     private static final String DRAFTS = "drafts";
 
     private FrameLayout root;
+    private FoldingPage page;
+    private final List<LinearLayout.LayoutParams> paneButtonPlaces = new ArrayList<>();
     private LinearLayout menu;
     private LinearLayout menuSessions;
     private View scrim;
@@ -172,6 +174,7 @@ public class ConversationActivity extends Activity {
         root.addView(menu(), new FrameLayout.LayoutParams(menuWidth, ViewGroup.LayoutParams.MATCH_PARENT));
         menu.setTranslationX(-menuWidth);
         setContentView(root);
+        KeyboardWatch.attach(root, this::keyboardShown);
     }
 
     @Override
@@ -277,9 +280,26 @@ public class ConversationActivity extends Activity {
         return super.dispatchTouchEvent(event);
     }
 
+    private void keyboardShown(boolean shown) {
+        if (shown) {
+            keepLatestInView();
+        }
+        page.fold(shown, () -> {
+            if (page.folded()) {
+                keepLatestInView();
+            }
+        });
+    }
+
+    private void keepLatestInView() {
+        if (!input.hasFocus()) {
+            return;
+        }
+        messagesScroll.post(() -> messagesScroll.scrollTo(0, Math.max(0, messages.getHeight() - messagesScroll.getHeight())));
+    }
+
     private View page() {
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
+        page = new FoldingPage(this);
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -303,8 +323,7 @@ public class ConversationActivity extends Activity {
         titleIcons.setPadding(dp(6), 0, 0, 0);
         bar.addView(titleIcons);
         page.addView(bar);
-        page.addView(cameraPane(), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-            getResources().getDisplayMetrics().heightPixels / 2));
+        page.addFoldingPane(cameraPane(), this::placePaneButtons);
         messages = new LinearLayout(this);
         messages.setOrientation(LinearLayout.VERTICAL);
         messages.setPadding(dp(12), dp(8), dp(12), dp(16));
@@ -675,14 +694,15 @@ public class ConversationActivity extends Activity {
 
     private LinearLayout.LayoutParams stacked() {
         LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(PANE_BUTTON_DP), dp(PANE_BUTTON_DP));
-        place.setMargins(0, paneButtonGap(), 0, 0);
+        paneButtonPlaces.add(place);
         return place;
     }
 
-    // Shrinks the gaps, never the buttons, so the column fits in the pane (half the screen height).
-    private int paneButtonGap() {
-        int room = getResources().getDisplayMetrics().heightPixels / 2 - PANE_BUTTONS * dp(PANE_BUTTON_DP);
-        return Math.max(0, Math.min(dp(PANE_BUTTON_GAP_DP), room / (PANE_BUTTONS + 1)));
+    private void placePaneButtons(int paneHeight) {
+        int gap = PaneFoldRule.buttonGap(paneHeight, PANE_BUTTONS, dp(PANE_BUTTON_DP), dp(PANE_BUTTON_GAP_DP));
+        for (LinearLayout.LayoutParams place : paneButtonPlaces) {
+            place.topMargin = gap;
+        }
     }
 
     private void showCameraPane(boolean on) {

@@ -1,0 +1,28 @@
+package local.pcphone;
+
+final class PaneFoldRule {
+
+    static final float KEYBOARD_SHARE = 0.15f;
+
+    private PaneFoldRule() {
+    }
+
+    static int expandedHeight(int pageHeight) {
+        return Math.max(0, pageHeight / 2);
+    }
+
+    static int shownHeight(int expandedHeight, float shown) {
+        return Math.round(expandedHeight * Math.max(0f, Math.min(1f, shown)));
+    }
+
+    // Below API 30 the keyboard is seen only as a part of the window that is no longer visible.
+    static boolean keyboardByVisibleFrame(int windowHeight, int visibleHeight) {
+        return windowHeight > 0 && windowHeight - visibleHeight > windowHeight * KEYBOARD_SHARE;
+    }
+
+    // Shrinks the gaps, never the buttons, so the column fits in the pane.
+    static int buttonGap(int paneHeight, int buttons, int buttonSize, int widestGap) {
+        int room = paneHeight - buttons * buttonSize;
+        return Math.max(0, Math.min(widestGap, room / (buttons + 1)));
+    }
+}
