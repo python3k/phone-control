@@ -10,7 +10,7 @@ const RECONNECT_DELAY_MS = 2000;
 const SAY_LIMIT_MS = 120 * 1000;
 const CAMERA_DIR = '/tmp/pcphone-camera';
 const VISION_DIR = '/tmp/pcphone-camera/vision';
-const VISION_WAIT_MS = 30000;
+const VISION_KEEP = 3;
 const CAMERA_KEEP_DEFAULT = 30;
 const LOG_FOLLOW_EVERY_MS = 1000;
 
@@ -20,7 +20,7 @@ const PHOTO_CHOICES = ['more', 'small', 'medium', 'large', 'full', 'discard'];
 const SCREEN_COMMANDS = ['tap', 'swipe', 'back', 'home', 'recents', 'notifications', 'click', 'type', 'read', 'shot', 'current', 'apps', 'open'];
 
 const usage = [
-  'pcphone listen [--once] [--timeout SECONDS]   print each phrase as a line of text, and [conversation renamed by the user: NAME] when the user renames it',
+  'pcphone listen [--once] [--timeout SECONDS]   print each phrase as a line of text, and [conversation renamed by the user: NAME] when the user renames it; while this is the selected session, also one [vision] {json} line per vision queue item, one at a time (not with --once): {id, kind interval|snapshot|translate, file, width, height, translate, target, waiting, known:[{id,label,kind,text,box}], texts (translate), rules}; answer each with vision-result or vision-skip',
   'pcphone events [--timeout SECONDS]            print every event as JSON',
   'pcphone say TEXT... [--spoken EXPLANATION] [--plain] [--thread ID]   show TEXT in the chat (markdown: headings, bold, lists, tables, code, links; TEXT - reads it from stdin) and speak it while a voice call is on; with --spoken the voice says only EXPLANATION (a short spoken explanation, never markup read out); --plain sends plain text; --thread ID answers in the thread of message ID (a turn typed there arrives as [typed] [thread:ID] text); prints spoke, stopped or why not spoken, then on a second line "id N", the new message\'s id',
   'pcphone edit ID TEXT... [--plain]              replace the text of message ID (an id that pcphone say printed in this same session; only your own messages) in place, without speaking; the chat marks it "edited" and keeps the earlier versions; TEXT - reads it from stdin',
@@ -55,8 +55,6 @@ const usage = [
   'pcphone draw clear [--target T]               remove the drawings of one target, or of all',
   'pcphone vision on|off|status|clear              vision transcription (the floating panel\'s scan button): while on, every camera picture (interval pictures = continuous, the camera button = one-shot) joins one first-in-first-out queue for the AI; clear forgets the queue and every object known in this session; prints the vision status',
   'pcphone translation on|off                     with vision on, also translate text objects into English (off by default); turning it on queues the known texts for translation',
-  'pcphone vision-watch [--timeout SECONDS]       for the AI host while vision is on: print one JSON line per queue item, one at a time: {id, kind interval|snapshot|translate, file, width, height, translate, target, known:[{id,label,kind,text,box}], texts (translate items)}; answer each with vision-result or vision-skip, then the next one comes; start it as a background monitor',
-  'pcphone vision-next                           hand out the next queue item now (same line as vision-watch), or {"empty":true} / {"busy":true}',
   'pcphone vision-result ID -|JSON               the objects found in item ID: {"objects":[{"label":"..","kind":"text|object","text":"original words","translation":"English, only when the item says translate","detail":"..","box":{"x":..,"y":..,"w":..,"h":..},"same_as":KNOWN_ID}]}, box 0..1 of the picture; label people only "person"; - reads stdin',
   'pcphone vision-skip ID                        give up on item ID (nothing found or not readable); the next item comes',
   'pcphone job list | show ID | edit ID [options of add] | remove ID | on ID | off ID   list, show (full prompt and history), change, delete, switch a scheduled job on or off; one JSON line per job'
@@ -317,21 +315,28 @@ if (command === 'listen' || command === 'events') {
     const socket = connect((event) => {
       if (command === 'events') {
         console.log(JSON.stringify(event));
-      } else if (event.event === 'phrase') {
-        const typed = (event.typed ? '[typed] ' : '') + (event.thread ? '[thread:' + event.thread + '] ' : '');
-        console.log(event.queued ? `[queued, ${event.parts} phrase(s), oldest ${event.age_s}s ago] ${event.text}` : typed + event.text);
+        return;
+      }
+      const line = listenLine(event);
+      if (line === null) {
+        return;
+      }
+      console.log(line);
+      if (event.event === 'phrase') {
         socket.write('ack ' + event.id + '\n', () => {
           if (once) {
             process.exit(0);
           }
         });
-      } else if (event.event === 'session_renamed') {
-        console.log('[conversation renamed by the user: ' + event.name + ']');
       }
-    }, () => setTimeout(attach, RECONNECT_DELAY_MS), () => {});
+    }, () => setTimeout(attach, RECONNECT_DELAY_MS), (error) => {
+      if (command === 'listen' && error && error.code === 'ECONNREFUSED') {
+        clearVisionFiles();
+      }
+    });
     socket.write('subscribe\n');
     if (command === 'listen') {
-      socket.write('take\n');
+      socket.write(once ? 'take\n' : 'take\nvision-listen\n');
     }
   };
   attach();
@@ -465,10 +470,6 @@ if (command === 'listen' || command === 'events') {
   drawCommand();
 } else if (command === 'vision' || command === 'translation') {
   visionStatusCommand();
-} else if (command === 'vision-watch') {
-  visionWatchCommand();
-} else if (command === 'vision-next') {
-  visionNextCommand();
 } else if (command === 'vision-result') {
   visionAnswerCommand('vision_result');
 } else if (command === 'vision-skip') {
@@ -1005,6 +1006,22 @@ function visionStatusCommand() {
   exitWithoutAnswerAfter(15000);
 }
 
+// The line pcphone listen prints for one event, or null. A vision item comes only to the selected session's listen
+// connection, while vision has pictures queued; its picture goes to a file.
+function listenLine(event) {
+  if (event.event === 'phrase') {
+    const typed = (event.typed ? '[typed] ' : '') + (event.thread ? '[thread:' + event.thread + '] ' : '');
+    return event.queued ? `[queued, ${event.parts} phrase(s), oldest ${event.age_s}s ago] ${event.text}` : typed + event.text;
+  }
+  if (event.event === 'session_renamed') {
+    return '[conversation renamed by the user: ' + event.name + ']';
+  }
+  if (event.event === 'vision_item') {
+    return '[vision] ' + visionItemLine(event);
+  }
+  return null;
+}
+
 function clearVisionFiles() {
   const fs = require('fs');
   try {
@@ -1015,15 +1032,32 @@ function clearVisionFiles() {
   }
 }
 
-// One queue item as the AI host sees it: the picture goes to a file (only the newest item's file is kept).
+function pruneVisionFiles(keep) {
+  const fs = require('fs');
+  let names = [];
+  try {
+    names = fs.readdirSync(VISION_DIR).filter((name) => /^item-\d+\.jpg$/.test(name));
+  } catch (none) {
+    return;
+  }
+  names.sort((a, b) => Number(a.slice(5, -4)) - Number(b.slice(5, -4)));
+  for (const name of names.slice(0, Math.max(0, names.length - keep))) {
+    try {
+      fs.unlinkSync(require('path').join(VISION_DIR, name));
+    } catch (gone) {
+    }
+  }
+}
+
+// One queue item as the AI host sees it, compact JSON: the picture goes to a file (the newest VISION_KEEP are kept).
 function visionItemLine(event) {
   const fs = require('fs');
   const line = { id: event.id, kind: event.kind };
   if (event.jpeg) {
-    clearVisionFiles();
     fs.mkdirSync(VISION_DIR, { recursive: true });
     line.file = require('path').join(VISION_DIR, 'item-' + event.id + '.jpg');
     fs.writeFileSync(line.file, Buffer.from(event.jpeg, 'base64'));
+    pruneVisionFiles(VISION_KEEP);
     line.width = event.width;
     line.height = event.height;
   }
@@ -1033,35 +1067,6 @@ function visionItemLine(event) {
     }
   }
   return JSON.stringify(line);
-}
-
-function visionWatchCommand() {
-  const attach = () => {
-    const socket = connect((event) => {
-      if (event.event === 'vision_item') {
-        console.log(visionItemLine(event));
-      }
-    }, () => setTimeout(attach, RECONNECT_DELAY_MS), (error) => {
-      if (error && error.code === 'ECONNREFUSED') {
-        clearVisionFiles();
-      }
-    });
-    socket.write('vision-watch\n');
-  };
-  attach();
-  exitAfter(optionValue('--timeout'));
-}
-
-function visionNextCommand() {
-  const socket = connect((event) => {
-    if (event.event !== 'vision_item') {
-      return;
-    }
-    console.log(event.empty || event.busy ? JSON.stringify({ empty: !!event.empty, busy: !!event.busy, id: event.id, waiting: event.waiting }) : visionItemLine(event));
-    process.exit(0);
-  }, () => process.exit(0));
-  socket.write('vision-next\n');
-  exitWithoutAnswerAfter(VISION_WAIT_MS);
 }
 
 function visionAnswerCommand(eventName) {

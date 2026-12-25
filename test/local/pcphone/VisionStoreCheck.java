@@ -140,8 +140,18 @@ public final class VisionStoreCheck {
 
     private static void source() throws IOException {
         String voice = read("src/local/pcphone/VoiceService.java");
-        expect("the socket routes vision lines to VisionCommand", true, voice.contains("VisionCommand.handles(command.trim())") && voice.contains("new VisionCommand(out, json -> sendTo(out, json))"));
-        expect("a closed watch connection gives its item back", true, voice.contains("VisionMode.shared.unwatch(watcher)"));
+        expect("the socket routes vision lines to VisionCommand", true, voice.contains("VisionCommand.handles(command.trim())") && voice.contains("new VisionCommand(json -> sendTo(out, json))"));
+        expect("the listen connection asks for vision items", true, voice.contains("command.trim().equals(\"vision-listen\")")
+            && voice.contains("VisionMode.shared.listenerOpened(out, sid, json -> sendTo(out, json), sessions.selected())"));
+        expect("a closed listen connection gives its item back", true, voice.contains("VisionMode.shared.listenerClosed(listener, sessions.selected())"));
+        expect("a selection change moves the receiver", true, voice.contains("VisionMode.shared.selectionChanged(sessions.selected())"));
+        expect("status says whether a listener takes the items", true, voice.contains("\"vision_listener\""));
+        String mode = read("src/local/pcphone/VisionMode.java");
+        expect("a new receiver gives the held item back", true, mode.contains("afterExpiry(held, queue.giveBack())"));
+        expect("items go only to the receiver", true, mode.contains("handOver(item, listeners.send())") && mode.contains("!listeners.present()"));
+        expect("the chip follows the receiver", true, mode.contains("frames.intervalOn(), listeners.present())"));
+        expect("no separate watch command", false, read("src/local/pcphone/VisionCommand.java").contains("vision-watch")
+            || mode.contains("vision-next") || voice.contains("vision-watch"));
         for (String field : new String[] {"\"vision_on\"", "\"translation_on\"", "\"vision_queue\"", "\"vision_known\"", "\"vision_busy\""}) {
             expect("status carries " + field, true, voice.contains(field));
         }
@@ -150,7 +160,7 @@ public final class VisionStoreCheck {
         expect("the app no longer reports message deletion", false, voice.contains("message_deleted"));
         String client = read("client/pcphone.js");
         expect("the client no longer prints deletions", false, client.contains("message_deleted"));
-        for (String line : new String[] {"'vision-watch\\n'", "'vision-next\\n'", "'vision-result '", "'vision-skip '"}) {
+        for (String line : new String[] {"'take\\nvision-listen\\n'", "'vision-result '", "'vision-skip '"}) {
             expect("the client sends " + line + " over the socket", true, client.contains(line));
         }
         expect("camera-watch asks for the newest frame, not the held still", true, client.contains("'photo newest '"));

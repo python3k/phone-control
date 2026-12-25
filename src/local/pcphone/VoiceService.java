@@ -693,7 +693,7 @@ public class VoiceService extends Service {
         AtomicReference<String> sessionName = new AtomicReference<>(SessionDirectory.UNNAMED);
         AtomicBoolean explicitName = new AtomicBoolean();
         AtomicBoolean sessionOpened = new AtomicBoolean();
-        AtomicReference<Object> visionWatcher = new AtomicReference<>();
+        AtomicReference<PrintWriter> visionListener = new AtomicReference<>();
         try (Socket open = socket;
              BufferedReader reader = new BufferedReader(new InputStreamReader(open.getInputStream(), StandardCharsets.UTF_8));
              PrintWriter out = new PrintWriter(new OutputStreamWriter(open.getOutputStream(), StandardCharsets.UTF_8), true)) {
@@ -772,12 +772,15 @@ public class VoiceService extends Service {
                     new JobCommand(this, json -> sendTo(out, json)).run(command.trim());
                 } else if (SavedPicturesCommand.handles(command.trim())) {
                     new SavedPicturesCommand(this, json -> sendTo(out, json)).run(command.trim());
+                } else if (command.trim().equals("vision-listen")) {
+                    if (SessionDirectory.UNNAMED.equals(sid)) {
+                        sendTo(out, event("error").put("where", "vision-listen").put("message", "run it inside a Claude session").json);
+                    } else if (visionListener.compareAndSet(null, out)) {
+                        mainHandler.post(() -> VisionMode.shared.listenerOpened(out, sid, json -> sendTo(out, json), sessions.selected()));
+                    }
                 } else if (VisionCommand.handles(command.trim())) {
                     String visionLine = command.trim();
-                    if (visionLine.equals("vision-watch")) {
-                        visionWatcher.set(out);
-                    }
-                    mainHandler.post(() -> new VisionCommand(out, json -> sendTo(out, json)).run(visionLine));
+                    mainHandler.post(() -> new VisionCommand(json -> sendTo(out, json)).run(visionLine));
                 } else if (DrawCommand.handles(command.trim())) {
                     String drawLine = command.trim();
                     mainHandler.post(() -> new DrawCommand(json -> sendTo(out, json)).run(drawLine));
@@ -800,9 +803,9 @@ public class VoiceService extends Service {
             if (subscribed.get()) {
                 mainHandler.post(() -> changeSubscribers(-1));
             }
-            Object watcher = visionWatcher.get();
-            if (watcher != null) {
-                mainHandler.post(() -> VisionMode.shared.unwatch(watcher));
+            PrintWriter listener = visionListener.get();
+            if (listener != null) {
+                mainHandler.post(() -> VisionMode.shared.listenerClosed(listener, sessions.selected()));
             }
             if (sessionOpened.get()) {
                 String closedId = sessionId.get();
@@ -1164,6 +1167,7 @@ public class VoiceService extends Service {
 
     private void publishSessions() {
         endVisionSessionIfSwitched();
+        VisionMode.shared.selectionChanged(sessions.selected());
         sessionsNow = Collections.unmodifiableList(sessions.newestFirst(System.currentTimeMillis()));
         sendBroadcast(new Intent(ACTION_SESSIONS_CHANGED).setPackage(getPackageName()));
         mainHandler.removeCallbacks(saveSessionsTask);
@@ -2104,6 +2108,7 @@ public class VoiceService extends Service {
         builder.put("vision_busy", VisionMode.shared.busy());
         builder.put("vision_known", VisionMode.shared.known());
         builder.put("vision_dropped", VisionMode.shared.dropped());
+        builder.put("vision_listener", VisionMode.shared.listenerPresent());
         builder.put("stalls", stalls);
         builder.put("capture_frames", whisperListening.frameCount());
         builder.put("capture_gated_frames", whisperListening.gatedFrameCount());

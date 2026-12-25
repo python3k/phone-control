@@ -14,7 +14,6 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
@@ -22,7 +21,7 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 // Vision transcription: while it is on, every camera picture (interval or snapshot) joins one FIFO queue, the AI host
-// takes the items one at a time (vision-watch or vision-next) and answers with the objects it found (vision-result);
+// takes the items one at a time over the selected session's listen connection and answers with the objects it found (vision-result);
 // the app keeps them for the session as world directions and draws them over the camera picture as the phone turns.
 // Main thread only, except the status getters. Nothing is written to disk.
 final class VisionMode {
@@ -42,13 +41,12 @@ final class VisionMode {
     private final VisionStore store = new VisionStore();
     private final ObjectPlacement placement = new StationaryPlacement();
     private final Map<Long, CapturedPhoto> pictures = new HashMap<>();
-    private final Map<Object, Consumer<JSONObject>> watchers = new LinkedHashMap<>();
+    private final VisionListeners<Consumer<JSONObject>> listeners = new VisionListeners<>();
     private final Executor encoder = Executors.newSingleThreadExecutor();
     private final Runnable expiryCheck = this::checkExpiry;
     private final Runnable throttledRedraw = () -> redraw(this.forcePending);
     private Context context;
     private VisionOrientation orientation;
-    private Object holder;
     private long nextItemId = 1;
     private double[] drawnRotation;
     private long drawnAtMs;
@@ -59,7 +57,7 @@ final class VisionMode {
     private volatile int knownNow;
     private volatile boolean busyNow;
     private volatile int droppedNow;
-    private volatile int watchersNow;
+    private volatile boolean listenerNow;
 
     private VisionMode() {
     }
@@ -136,37 +134,29 @@ final class VisionMode {
         stateChanged();
     }
 
-    void watch(Object key, Consumer<JSONObject> send) {
-        watchers.put(key, send);
-        dispatch();
-        stateChanged();
+    void listenerOpened(Object connection, String sessionId, Consumer<JSONObject> send, String selected) {
+        receiverChanged(listeners.opened(connection, sessionId, send, selected));
     }
 
-    void unwatch(Object key) {
-        if (watchers.remove(key) == null) {
+    void listenerClosed(Object connection, String selected) {
+        receiverChanged(listeners.closed(connection, selected));
+    }
+
+    void selectionChanged(String selected) {
+        receiverChanged(listeners.choose(selected));
+    }
+
+    // The item in flight always belongs to the current receiver: a new receiver gets it again from the queue.
+    private void receiverChanged(boolean changed) {
+        if (!changed) {
             return;
         }
-        if (holder == key) {
-            holder = null;
-            afterExpiry(queue.inFlight(), queue.giveBack());
+        VisionItem held = queue.inFlight();
+        if (held != null) {
+            afterExpiry(held, queue.giveBack());
         }
         dispatch();
         stateChanged();
-    }
-
-    void next(Consumer<JSONObject> reply) {
-        VisionItem busy = queue.inFlight();
-        if (busy != null) {
-            reply.accept(json("vision_item").put("busy", true).put("id", busy.id).put("waiting", queue.waitingCount()).json);
-            return;
-        }
-        VisionItem item = queue.handOut(SystemClock.uptimeMillis());
-        if (item == null) {
-            reply.accept(json("vision_item").put("empty", true).put("waiting", 0).put("known", store.size()).json);
-            return;
-        }
-        holder = null;
-        handOver(item, reply);
     }
 
     void result(long id, String body, Consumer<JSONObject> reply) {
@@ -206,7 +196,6 @@ final class VisionMode {
         List<Long> held = queue.clear();
         pictures.clear();
         store.clear();
-        holder = null;
         AppLog.info("vision cleared: " + reason + " items=" + held.size());
         stateChanged();
     }
@@ -214,7 +203,7 @@ final class VisionMode {
     JSONObject status(String eventName) {
         return json(eventName).put("vision_on", on).put("translation_on", translationOn).put("vision_queue", waitingNow)
             .put("vision_busy", busyNow).put("vision_known", knownNow).put("vision_dropped", droppedNow)
-            .put("vision_watchers", watchersNow).put("vision_placement", StationaryPlacement.NAME)
+            .put("vision_listener", listenerNow).put("vision_placement", StationaryPlacement.NAME)
             .put("vision_sensor", orientation != null && orientation.available())
             .put("vision_fov_deg", Math.round(CameraService.currentFov().longSideDegrees()))
             .put("vision_fov_source", CameraService.currentFov().source).json;
@@ -236,25 +225,26 @@ final class VisionMode {
         return droppedNow;
     }
 
+    boolean listenerPresent() {
+        return listenerNow;
+    }
+
     private void finish(long id) {
         queue.finish(id);
         pictures.remove(id);
-        holder = null;
         redraw(true);
         dispatch();
     }
 
     private void dispatch() {
-        if (queue.busy() || watchers.isEmpty()) {
+        if (queue.busy() || !listeners.present()) {
             return;
         }
         VisionItem item = queue.handOut(SystemClock.uptimeMillis());
         if (item == null) {
             return;
         }
-        Map.Entry<Object, Consumer<JSONObject>> first = watchers.entrySet().iterator().next();
-        holder = first.getKey();
-        handOver(item, first.getValue());
+        handOver(item, listeners.send());
     }
 
     private void handOver(VisionItem item, Consumer<JSONObject> send) {
@@ -341,7 +331,6 @@ final class VisionMode {
             handler.postDelayed(expiryCheck, EXPIRY_CHECK_MS);
             return;
         }
-        holder = null;
         afterExpiry(item, expiry);
         dispatch();
         stateChanged();
@@ -362,7 +351,7 @@ final class VisionMode {
         busyNow = queue.busy();
         knownNow = store.size();
         droppedNow = queue.droppedCount();
-        watchersNow = watchers.size();
+        listenerNow = listeners.present();
         redraw(true);
         if (context != null) {
             context.sendBroadcast(new Intent(VoiceService.ACTION_MODE_CHANGED).setPackage(context.getPackageName()));
@@ -395,7 +384,7 @@ final class VisionMode {
         CapturePose pose = new CapturePose(rotation, view.turn, view.fov, view.width, view.height, displayRotation(), null, now);
         CameraFrames frames = CameraFrames.current;
         String chip = VisionOverlay.chip(queue.busy(), queue.waitingCount(), queue.waitingOf(VisionKind.SNAPSHOT), store.size(),
-            frames != null && frames.intervalOn(), !watchers.isEmpty());
+            frames != null && frames.intervalOn(), listeners.present());
         DrawingBoard.shared.showVision(VisionOverlay.marks(store.placedIn(pose, placement), translationOn, chip));
     }
 

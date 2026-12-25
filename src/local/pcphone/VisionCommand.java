@@ -5,18 +5,15 @@ import org.json.JSONObject;
 
 import java.util.function.Consumer;
 
-// The vision lines of the protocol, from any AI host. Runs on the main thread.
+// The vision lines of the protocol, from any AI host. Runs on the main thread. The items themselves go out over the
+// selected session's listen connection (vision-listen, in VoiceService).
 //   vision on|off|status|clear        translation on|off
-//   vision-watch                      the app pushes one vision_item at a time to this connection
-//   vision-next                       one item now (or empty / busy), without watching
 //   vision-result ID {"objects":[...]}   vision-skip ID
 final class VisionCommand {
 
-    private final Object connection;
     private final Consumer<JSONObject> reply;
 
-    VisionCommand(Object connection, Consumer<JSONObject> reply) {
-        this.connection = connection;
+    VisionCommand(Consumer<JSONObject> reply) {
         this.reply = reply;
     }
 
@@ -51,12 +48,6 @@ final class VisionCommand {
             case "translation":
                 answer(argument.equals("on") || argument.equals("off") ? vision.setTranslation(argument.equals("on"), "translation command")
                     : "say translation on or off");
-                return;
-            case "vision-watch":
-                vision.watch(connection, reply);
-                return;
-            case "vision-next":
-                vision.next(reply);
                 return;
             case "vision-result":
                 Long id = id(argument);

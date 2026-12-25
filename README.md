@@ -228,18 +228,22 @@ session, so turning back to something shows it again without asking the AI.
 - **What you see**: each object gets a yellow outline and a small label; text is outlined with its original words, or,
   with translation on, covered by a dark box with the English translation. A chip at the top left says what is going
   on: `🔍 transcribing · 3 waiting · 5 known`, `🔍 finishing queue · 1 waiting · 6 known`, `✓ up to date · 6 known`,
-  or `⏸ no AI watching` when no AI host takes the items.
+  or `⏸ no AI watching` when the selected session has no listen connection (`vision_listener` in `pcphone status`).
 - **Session only**: the queue and the known objects live in memory only, never on disk. They go with `pcphone vision
   clear`, when another conversation is selected (or the selected one goes offline or is deleted) and when the app quits.
   Switching vision off hides the overlay and stops adding pictures; what is known stays until the session ends.
 
-What the AI host does (any host can, through the protocol): run `pcphone vision-watch` while vision is on. It prints one
-JSON line per item and waits for the answer before handing out the next:
+What the AI host does (any host can, through the protocol): nothing extra to start. The items come over the listen
+connection it already holds (`pcphone listen`, not with `--once`), but only to the selected session, one at a time:
+each is one `[vision]` line with compact JSON, and the next comes after the answer. No vision lines come while vision
+is off and the queue is empty. The picture goes to a file (the newest three are kept):
 
 ```
-{"id":7,"kind":"interval","file":"/tmp/pcphone-camera/vision/item-7.jpg","width":960,"height":1280,"translate":false,
- "waiting":2,"known":[{"id":3,"label":"coffee cup","kind":"object","box":{"x":0.61,"y":0.7,"w":0.18,"h":0.16}}],"rules":"..."}
+[vision] {"id":7,"kind":"interval","file":"/tmp/pcphone-camera/vision/item-7.jpg","width":960,"height":1280,"translate":false,"waiting":2,"known":[{"id":3,"label":"coffee cup","kind":"object","box":{"x":0.61,"y":0.7,"w":0.18,"h":0.16}}],"rules":"..."}
 ```
+
+When that listen connection closes or is replaced by a reconnect, the item in flight goes back to the queue and the
+next listen connection of the selected session gets it. Selecting another session ends the vision session (see above).
 
 `known` lists the objects already known that should be in this picture, at their projected place, so the host adds new
 objects or detail instead of repeating them. It answers with the objects it found (boxes are 0..1 of the picture):
@@ -255,7 +259,7 @@ the item says `"translate":true`), `detail`, `box`, and `same_as` (the id of a k
 needed). People are labelled only `person`, never who they are: the app cannot check this, the protocol asks it. When
 translation is switched on, the known texts without a translation come as one item of kind `translate` with `texts`
 and no picture; answer it with `same_as` and `translation` per text. An item without an answer within 120 s is
-offered once more, then dropped. `pcphone vision-next` hands out one item without watching.
+offered once more, then dropped.
 
 How it works: each picture keeps the phone's orientation at capture (the rotation-vector sensor), the lens's field of
 view (focal length and sensor size from the camera, or an assumed 24 mm equivalent; `vision_fov_source` in `pcphone

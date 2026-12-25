@@ -16,6 +16,7 @@ public final class VisionQueueCheck {
         drainsWithoutNewPictures();
         timeoutOffersOnceThenDrops();
         givenBackWhenTheHostLeaves();
+        listenConnectionReceives();
         clearing();
         heldPhotoRule();
         System.out.println("checks " + checks + ", failures " + failures);
@@ -112,6 +113,43 @@ public final class VisionQueueCheck {
         queue.handOut(0);
         expect("given back once", VisionQueue.Expiry.OFFERED_AGAIN, queue.giveBack());
         expect("waiting again", 1, queue.waitingCount());
+    }
+
+    // The newest listen connection of the selected session receives the items; when it closes, is replaced or the
+    // selection moves, the item in flight goes back to the queue and the next receiver gets it.
+    private static void listenConnectionReceives() {
+        VisionListeners<String> listeners = new VisionListeners<>();
+        VisionQueue queue = new VisionQueue(20, 1000);
+        Object tabA = new Object();
+        Object tabAAgain = new Object();
+        Object tabB = new Object();
+        expect("nobody listening: no receiver", false, listeners.present());
+        expect("a listener of another session is not the receiver", false, listeners.opened(tabB, "b", "send b", "a"));
+        expect("still no receiver", null, listeners.send());
+        expect("the selected session's listener becomes the receiver", true, listeners.opened(tabA, "a", "send a", "a"));
+        expect("items go to its connection", "send a", listeners.send());
+        queue.offer(item(1, VisionKind.INTERVAL));
+        expect("handed to the receiver", 1L, queue.handOut(0).id);
+        expect("a reconnect of the same session takes over", true, listeners.opened(tabAAgain, "a", "send a2", "a"));
+        expect("the held item goes back", VisionQueue.Expiry.OFFERED_AGAIN, giveBackIfChanged(true, queue));
+        expect("the new connection gets it again", 1L, queue.handOut(0).id);
+        expect("the newest connection receives", "send a2", listeners.send());
+        expect("the old connection closing changes nothing", false, listeners.closed(tabA, "a"));
+        expect("the item stays in flight", true, queue.busy());
+        expect("selecting session b moves the receiver", true, listeners.choose("b"));
+        expect("b's listener receives", "send b", listeners.send());
+        expect("unchanged selection: no change", false, listeners.choose("b"));
+        expect("b's listener closing leaves none", true, listeners.closed(tabB, "b"));
+        expect("chip says no AI watching", false, listeners.present());
+        VisionQueue second = new VisionQueue(20, 1000);
+        second.offer(item(2, VisionKind.SNAPSHOT));
+        second.handOut(0);
+        expect("closing the receiver gives its item back", VisionQueue.Expiry.OFFERED_AGAIN, giveBackIfChanged(true, second));
+        expect("waiting for the next listener", 1, second.waitingCount());
+    }
+
+    private static VisionQueue.Expiry giveBackIfChanged(boolean changed, VisionQueue queue) {
+        return changed && queue.inFlight() != null ? queue.giveBack() : VisionQueue.Expiry.NONE;
     }
 
     private static void clearing() {

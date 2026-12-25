@@ -83,8 +83,10 @@ No component sets `android:process`, so all of them run in one process. Conseque
   `DrawingBoard` keeps one scene per target and removes shapes when their time is up; the rules (`DrawRequest`,
   `DrawScene`, `PictureFit`, `HandStroke`) are pure classes with checks.
 - Vision transcription (`VisionMode`, `VisionCommand`): `vision on|off|status|clear`, `translation on|off`,
-  `vision-watch`, `vision-next`, `vision-result ID {json}`, `vision-skip ID`. Pictures taken while vision is on join one
-  FIFO queue (`VisionQueue`), handed out one at a time; results become world directions (`ObjectPlacement`, today
+  `vision-result ID {json}`, `vision-skip ID`. Pictures taken while vision is on join one FIFO queue (`VisionQueue`),
+  handed out one at a time as `vision_item` events over the listen connection: `pcphone listen` sends `vision-listen`,
+  and the newest such connection of the selected session receives the items (`VisionListeners`); when it closes or is
+  replaced, the item in flight goes back to the queue (a selection change clears the queue anyway). Results become world directions (`ObjectPlacement`, today
   `StationaryPlacement`, 3DoF from the rotation-vector sensor and the lens's `CameraFov`) in an in-memory store
   (`VisionStore`), redrawn over the camera targets as a separate overlay layer (`VisionOverlay`, `VisionMark`). Nothing
   is written to disk; it is cleared when the selected conversation changes and when the app quits.
