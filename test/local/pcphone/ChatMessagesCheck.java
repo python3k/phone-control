@@ -1,6 +1,12 @@
 package local.pcphone;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class ChatMessagesCheck {
 
@@ -14,6 +20,9 @@ public final class ChatMessagesCheck {
         savingAndOldData();
         threads();
         capKeepsThreadsWhole();
+        softDelete();
+        deletedSurvivesSaving();
+        protocolCannotDelete();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -149,6 +158,116 @@ public final class ChatMessagesCheck {
         expect("an old thread goes by age, reply first, then its parent", "line 200", later.get(0).text);
         expect("capped", SessionDirectory.MAX_MESSAGES, later.size());
         expect("no orphans after many messages", 0, orphans(later));
+    }
+
+    private static void softDelete() {
+        SessionDirectory directory = twoSessions();
+        long user = directory.addMessage("a", SessionDirectory.FROM_USER, "my secret", true, 4, false, 1000);
+        long claude = directory.addMessage("a", SessionDirectory.FROM_CLAUDE, "draft", false, -1, true, true, 2000);
+        directory.edit("a", claude, "final", false, 3000);
+        long reply = directory.addMessage("a", SessionDirectory.FROM_USER, "about that", true, 5, false, false, claude, 4000);
+        long answer = directory.addMessage("a", SessionDirectory.FROM_CLAUDE, "sure", false, -1, true, false, claude, 5000);
+        expect("an undelivered user message names its phrase", 4L, directory.undeliveredPhrase("a", user));
+        expect("Claude's message has no phrase to withdraw", -1L, directory.undeliveredPhrase("a", claude));
+        expect("the user deletes Claude's message", SessionDirectory.DeleteResult.DELETED, directory.deleteByUser("a", claude, 6000));
+        expect("the user deletes their own message", SessionDirectory.DeleteResult.DELETED, directory.deleteByUser("a", user, 6100));
+        expect("the user deletes a thread reply", SessionDirectory.DeleteResult.DELETED, directory.deleteByUser("a", answer, 6200));
+        expect("a second delete changes nothing", SessionDirectory.DeleteResult.ALREADY_DELETED, directory.deleteByUser("a", claude, 7000));
+        expect("a message of another conversation is not found", SessionDirectory.DeleteResult.NO_SUCH_MESSAGE, directory.deleteByUser("b", claude, 7000));
+        expect("an unknown id is not found", SessionDirectory.DeleteResult.NO_SUCH_MESSAGE, directory.deleteByUser("a", 999, 7000));
+        List<SessionDirectory.Message> messages = session(directory, "a").messages;
+        expect("deleted messages keep their place", 4, messages.size());
+        SessionDirectory.Message gone = messages.get(1);
+        expect("the deleted message keeps its id", claude, gone.id);
+        expect("it is marked deleted", true, gone.deleted());
+        expect("the delete time is kept", 6000L, gone.deletedAtMs);
+        expect("its text is gone", "", gone.text);
+        expect("its earlier versions are gone", 0, gone.earlier.size());
+        expect("it no longer shows as edited", false, gone.edited());
+        expect("the user's deleted text is gone", "", messages.get(0).text);
+        expect("a thread reply under it stays", "about that", messages.get(2).text);
+        expect("the reply still points at it", claude, messages.get(2).threadOf);
+        expect("the deleted thread reply is gone too", "", messages.get(3).text);
+        expect("an edit of a deleted message is refused", SessionDirectory.EditResult.DELETED, directory.edit("a", claude, "back again", false, 8000));
+        expect("the refused edit brings nothing back", "", session(directory, "a").messages.get(1).text);
+        expect("another conversation still cannot reach it", SessionDirectory.EditResult.OTHER_CONVERSATION, directory.edit("b", claude, "x", false, 8000));
+        expect("the thread under a deleted message still takes replies", null, directory.threadProblem("a", claude));
+        expect("a deleted message has no phrase to withdraw twice", -1L, directory.undeliveredPhrase("a", answer));
+    }
+
+    private static void deletedSurvivesSaving() {
+        SessionDirectory directory = twoSessions();
+        long claude = directory.addMessage("a", SessionDirectory.FROM_CLAUDE, "v1", false, -1, true, true, 1000);
+        directory.edit("a", claude, "v2", true, 2000);
+        long reply = directory.addMessage("a", SessionDirectory.FROM_USER, "thread", true, 3, false, false, claude, 3000);
+        long kept = directory.addMessage("a", SessionDirectory.FROM_CLAUDE, "kept", false, -1, true, 4000);
+        directory.deleteByUser("a", claude, 5000);
+        String saved = directory.encode();
+        expect("the deleted text is not written to disk", false, saved.contains("v1") || saved.contains("v2"));
+        SessionDirectory copy = SessionDirectory.decode(saved, LEASE);
+        List<SessionDirectory.Message> restored = session(copy, "a").messages;
+        expect("all messages load", 3, restored.size());
+        expect("the delete survives saving", true, restored.get(0).deleted());
+        expect("the delete time survives saving", 5000L, restored.get(0).deletedAtMs);
+        expect("the deleted message keeps its id after saving", claude, restored.get(0).id);
+        expect("the thread reply survives saving", reply, restored.get(1).id);
+        expect("the thread link survives saving", claude, restored.get(1).threadOf);
+        expect("the message after it is not deleted", false, restored.get(2).deleted());
+        expect("the message after it keeps its id", kept, restored.get(2).id);
+        expect("an edit after a restart is still refused", SessionDirectory.EditResult.DELETED, copy.edit("a", claude, "again", false, 6000));
+        SessionDirectory tampered = SessionDirectory.decode("S\ta\tx\t0\nM\t1\tclaude\t0\t1\t1\t-1\tleft\t0\nX\t3\t0\t2\nV\t1\t0\told\nD\t9\n", LEASE);
+        SessionDirectory.Message wiped = session(tampered, "a").messages.get(0);
+        expect("a deleted mark on load hides any text left in the file", "", wiped.text);
+        expect("and any versions", 0, wiped.earlier.size());
+    }
+
+    private static void protocolCannotDelete() {
+        String service = source("src/local/pcphone/VoiceService.java");
+        String client = source("client/pcphone.js");
+        expect("the service deletes in one place", 1, count(service, "sessions.deleteByUser("));
+        expect("the service clears the history in one place", 1, count(service, "sessions.clearHistory("));
+        int deleteMethod = service.indexOf("private void deleteForUser(");
+        int onlyCall = service.indexOf("deleteForUser(intent.");
+        expect("the delete is reached once, from an intent", 2, count(service, "deleteForUser("));
+        expect("that call sits in onStartCommand, behind the user-only action", true, onlyCall > 0
+            && service.lastIndexOf("ACTION_DELETE_MESSAGE.equals(action)", onlyCall) > service.lastIndexOf("public int onStartCommand(", onlyCall)
+            && service.lastIndexOf("public int onStartCommand(", onlyCall) > 0 && deleteMethod > onlyCall);
+        int clear = service.indexOf("sessions.clearHistory(");
+        expect("the history is cleared only behind the user-only action", true,
+            service.lastIndexOf("ACTION_CLEAR_CHATS.equals(action)", clear) > service.lastIndexOf("public int onStartCommand(", clear)
+            && service.lastIndexOf("public int onStartCommand(", clear) > 0);
+        int handle = service.indexOf("private void handleCommand(");
+        expect("onStartCommand is not part of the command handler", true, handle > clear);
+        expect("no socket command deletes a message", 0, count(service, "\"chat-delete") + count(service, "\"delete"));
+        expect("clear-chats over the socket is refused", true, service.contains("put(\"where\", \"clear-chats\").put(\"message\", ONLY_THE_USER_CLEARS)"));
+        Matcher commands = Pattern.compile("command === '([a-z-]+)'").matcher(client);
+        int deleting = 0;
+        while (commands.find()) {
+            if (commands.group(1).contains("delete")) {
+                deleting++;
+            }
+        }
+        expect("the client has no delete command", 0, deleting);
+        expect("the client never sends clear-chats", false, client.contains("oneShot('clear-chats')"));
+        expect("the service is not exported", true, source("AndroidManifest.xml").matches("(?s).*android:name=\"\\.VoiceService\"\\s+android:exported=\"false\".*"));
+    }
+
+    private static String source(String path) {
+        try {
+            return new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            failures++;
+            System.out.println("FAILED cannot read " + path + " (run from the repository root): " + e.getMessage());
+            return "";
+        }
+    }
+
+    private static int count(String text, String part) {
+        int found = 0;
+        for (int at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1)) {
+            found++;
+        }
+        return found;
     }
 
     private static int orphans(List<SessionDirectory.Message> messages) {

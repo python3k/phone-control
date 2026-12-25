@@ -42,7 +42,9 @@ final class SelectableText {
         if (linked) {
             text.setMovementMethod(LinkMovementMethod.getInstance());
         }
-        text.setCustomSelectionActionModeCallback(replyItem(text, onReply));
+        if (onReply != null) {
+            text.setCustomSelectionActionModeCallback(replyItem(text, onReply));
+        }
         text.setOnTouchListener(tapListener(text, onTap));
     }
 

@@ -134,7 +134,8 @@ public class SettingsActivity extends Activity {
             new android.app.AlertDialog.Builder(this)
                 .setTitle("Clear chat history?")
                 .setMessage("Deletes the stored conversations; sessions that are connected stay in the list.")
-                .setPositiveButton("Clear", (dialog, which) -> send("clear-chats"))
+                .setPositiveButton("Clear", (dialog, which) ->
+                    startForegroundService(new Intent(this, VoiceService.class).setAction(VoiceService.ACTION_CLEAR_CHATS)))
                 .setNegativeButton("Cancel", null)
                 .show());
     }

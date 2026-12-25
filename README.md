@@ -178,6 +178,11 @@ pcphone say --thread 42 "Answer"     # answers in the thread under message 42
 
 A message the user types in a thread arrives through `pcphone listen` as `[typed] [thread:42] text`.
 
+Only the user can delete a chat message: tap it, then Delete. It stays in place as "message deleted by user" (its text
+and earlier versions are gone, also from storage) and can no longer be edited. The session that owns it gets the event
+`message_deleted` with the id (never the text); `pcphone listen` prints `[message 42 deleted by the user]`. There is no
+protocol command to delete, and clearing the whole chat history is only in the app's settings.
+
 ## Checks
 
 Each file in `test/local/pcphone/` is a small Java program with a `main` method that checks one of the app's rules.

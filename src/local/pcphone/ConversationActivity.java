@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -550,7 +551,7 @@ public class ConversationActivity extends Activity {
         if (history == null || !history.browsing()) {
             List<String> typed = new ArrayList<>();
             for (SessionDirectory.Message message : shownSession.messages) {
-                if (SessionDirectory.FROM_USER.equals(message.from) && message.typed) {
+                if (SessionDirectory.FROM_USER.equals(message.from) && message.typed && !message.deleted()) {
                     typed.add(ReplyQuote.withoutQuote(message.text));
                 }
             }
@@ -573,6 +574,24 @@ public class ConversationActivity extends Activity {
         }
         int line = layout.getLineForOffset(cursor);
         return first ? line == 0 : line == layout.getLineCount() - 1;
+    }
+
+    private View deletedBody(int size) {
+        TextView placeholder = text("message deleted by user", size, HINT);
+        placeholder.setTypeface(placeholder.getTypeface(), Typeface.ITALIC);
+        return placeholder;
+    }
+
+    // Only the user's tap gets here; the service takes it as an intent, never as a protocol command.
+    private void deleteMessage(SessionDirectory.Message message) {
+        if (shownSession == null) {
+            return;
+        }
+        keepScrollOnce = true;
+        startForegroundService(new Intent(this, VoiceService.class)
+            .setAction(VoiceService.ACTION_DELETE_MESSAGE)
+            .putExtra(VoiceService.EXTRA_SESSION_ID, shownSession.id)
+            .putExtra(VoiceService.EXTRA_MESSAGE_ID, message.id));
     }
 
     private void copyMessage(String text) {
@@ -742,9 +761,9 @@ public class ConversationActivity extends Activity {
         holder.setOrientation(LinearLayout.VERTICAL);
         holder.setGravity(fromUser ? Gravity.END : Gravity.START);
         holder.setPadding(0, dp(4), 0, dp(4));
-        ReplyQuote quote = fromUser && message.typed ? ReplyQuote.leading(message.text) : null;
+        ReplyQuote quote = fromUser && message.typed && !message.deleted() ? ReplyQuote.leading(message.text) : null;
         String shown = quote == null ? message.text : ReplyQuote.withoutQuote(message.text);
-        View body = richBody(message);
+        View body = message.deleted() ? deletedBody(16) : richBody(message);
         if (body == null) {
             String prefix = fromUser && !message.typed ? "\uD83C\uDF99 " : "";
             body = quote == null ? text(prefix + shown, 16, TEXT) : quotedBody(quote, shown);
@@ -756,19 +775,21 @@ public class ConversationActivity extends Activity {
         body.setBackground(shape);
         holder.addView(new BubbleFrame(this, body, fromUser ? USER_MAX_SHARE : CLAUDE_MAX_SHARE),
             new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        String plain = message.markdown ? Markdown.plainText(message.text) : shown;
-        Runnable thread = message.inThread() ? null : () -> openThread(message.id, true);
-        Runnable tap = bubbleActions.bind(BubbleActions.key(message), holder, body, shape,
-            () -> copyMessage(shown), () -> replyTo(message, plain), thread);
-        if (!(body instanceof TextView)) {
-            body.setOnClickListener(view -> tap.run());
+        if (!message.deleted()) {
+            String plain = message.markdown ? Markdown.plainText(message.text) : shown;
+            Runnable thread = message.inThread() ? null : () -> openThread(message.id, true);
+            Runnable tap = bubbleActions.bind(BubbleActions.key(message), holder, body, shape,
+                () -> copyMessage(shown), () -> replyTo(message, plain), thread, () -> deleteMessage(message));
+            if (!(body instanceof TextView)) {
+                body.setOnClickListener(view -> tap.run());
+            }
+            SelectableText.apply(body, tap, part -> replyTo(message, part));
         }
-        SelectableText.apply(body, tap, part -> replyTo(message, part));
         String note = DateUtils.formatDateTime(this, message.atMs, DateUtils.FORMAT_SHOW_TIME);
-        if (fromUser && !message.delivered) {
+        if (fromUser && !message.delivered && !message.deleted()) {
             note += "  not delivered yet";
         }
-        if (!fromUser && !message.spoken) {
+        if (!fromUser && !message.spoken && !message.deleted()) {
             note += "  not spoken";
         }
         holder.addView(metaRow(note, message));
@@ -933,7 +954,7 @@ public class ConversationActivity extends Activity {
         holder.setOrientation(LinearLayout.VERTICAL);
         holder.setGravity(fromUser ? Gravity.END : Gravity.START);
         holder.setPadding(0, dp(4), 0, dp(4));
-        View body = richBody(message);
+        View body = message.deleted() ? deletedBody(14) : richBody(message);
         if (body == null) {
             body = text(message.text, 14, TEXT);
         }
@@ -944,8 +965,17 @@ public class ConversationActivity extends Activity {
         body.setBackground(shape);
         holder.addView(new BubbleFrame(this, body, fromUser ? USER_MAX_SHARE : CLAUDE_MAX_SHARE),
             new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (!message.deleted()) {
+            String plain = message.markdown ? Markdown.plainText(message.text) : message.text;
+            Runnable tap = bubbleActions.bind(BubbleActions.key(message), holder, body, shape,
+                () -> copyMessage(plain), null, null, () -> deleteMessage(message));
+            if (!(body instanceof TextView)) {
+                body.setOnClickListener(view -> tap.run());
+            }
+            SelectableText.apply(body, tap, null);
+        }
         String note = clock(message.atMs);
-        if (fromUser && !message.delivered) {
+        if (fromUser && !message.delivered && !message.deleted()) {
             note += "  not delivered yet";
         }
         holder.addView(metaRow(note, message));

@@ -10,10 +10,11 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-// A tap on a chat bubble outlines it and shows Copy, Reply and (in the main chat) Thread under it, for one bubble at a
+// A tap on a chat bubble outlines it and shows Copy, Reply, Thread (main chat) and Delete under it, for one bubble at a
 // time. A tap anywhere else closes them. The open bubble is known by its message, so it stays open when the chat is drawn again.
 final class BubbleActions {
 
@@ -25,8 +26,10 @@ final class BubbleActions {
         final Runnable copy;
         final Runnable reply;
         final Runnable thread;
+        final Runnable delete;
 
-        Bubble(String key, LinearLayout holder, View body, GradientDrawable shape, Runnable copy, Runnable reply, Runnable thread) {
+        Bubble(String key, LinearLayout holder, View body, GradientDrawable shape, Runnable copy, Runnable reply, Runnable thread,
+               Runnable delete) {
             this.key = key;
             this.holder = holder;
             this.body = body;
@@ -34,6 +37,7 @@ final class BubbleActions {
             this.copy = copy;
             this.reply = reply;
             this.thread = thread;
+            this.delete = delete;
         }
     }
 
@@ -59,9 +63,10 @@ final class BubbleActions {
         return "m" + message.id;
     }
 
-    // thread is null where no thread can start (a message that is itself in a thread).
-    Runnable bind(String key, LinearLayout holder, View body, GradientDrawable shape, Runnable copy, Runnable reply, Runnable thread) {
-        Bubble bubble = new Bubble(key, holder, body, shape, copy, reply, thread);
+    // reply and thread are null where they do not apply (a message in a thread).
+    Runnable bind(String key, LinearLayout holder, View body, GradientDrawable shape, Runnable copy, Runnable reply, Runnable thread,
+                  Runnable delete) {
+        Bubble bubble = new Bubble(key, holder, body, shape, copy, reply, thread, delete);
         if (key.equals(pickedKey)) {
             open(bubble);
         }
@@ -129,23 +134,63 @@ final class BubbleActions {
             forget();
             bubble.copy.run();
         }));
-        View reply = button("\u21A9 Reply", "Reply to this message", () -> {
-            forget();
-            bubble.reply.run();
-        });
-        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, px(48));
-        gap.setMarginStart(px(6));
-        buttons.addView(reply, gap);
+        if (bubble.reply != null) {
+            buttons.addView(button("\u21A9 Reply", "Reply to this message", () -> {
+                forget();
+                bubble.reply.run();
+            }), gap());
+        }
         if (bubble.thread != null) {
-            View thread = button("\uD83D\uDCAC Thread", "Reply in a thread under this message", () -> {
+            buttons.addView(button("\uD83D\uDCAC Thread", "Reply in a thread under this message", () -> {
                 forget();
                 bubble.thread.run();
-            });
-            LinearLayout.LayoutParams threadGap = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, px(48));
-            threadGap.setMarginStart(px(6));
-            buttons.addView(thread, threadGap);
+            }), gap());
         }
-        return buttons;
+        buttons.addView(deleteButton(() -> {
+            forget();
+            bubble.delete.run();
+        }), gap());
+        HorizontalScrollView narrowScreen = new HorizontalScrollView(context);
+        narrowScreen.setHorizontalScrollBarEnabled(false);
+        narrowScreen.addView(buttons);
+        return narrowScreen;
+    }
+
+    private LinearLayout.LayoutParams gap() {
+        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, px(48));
+        gap.setMarginStart(px(6));
+        return gap;
+    }
+
+    private View deleteButton(Runnable action) {
+        LinearLayout button = new LinearLayout(context);
+        button.setOrientation(LinearLayout.HORIZONTAL);
+        button.setGravity(Gravity.CENTER_VERTICAL);
+        button.setMinimumHeight(px(48));
+        button.setContentDescription("Delete this message");
+        GlyphView trash = new GlyphView(context);
+        trash.setGlyph(GlyphView.Glyph.TRASH);
+        trash.setBackdrop(buttonColour);
+        button.addView(trash, new LinearLayout.LayoutParams(px(17), px(17)));
+        TextView label = new TextView(context);
+        label.setText("Delete");
+        label.setTextSize(13);
+        label.setTextColor(0xFFFFFFFF);
+        label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams afterIcon = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        afterIcon.setMarginStart(px(4));
+        button.addView(label, afterIcon);
+        button.setBackground(new InsetDrawable(pill(), 0, px(7), 0, px(7)));
+        button.setPadding(px(10), 0, px(12), 0);
+        button.setOnClickListener(view -> action.run());
+        return button;
+    }
+
+    private GradientDrawable pill() {
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(buttonColour);
+        pill.setCornerRadius(px(16));
+        return pill;
     }
 
     // The pill is drawn smaller than the 48 dp touch target around it.
@@ -157,10 +202,7 @@ final class BubbleActions {
         button.setGravity(Gravity.CENTER);
         button.setMinHeight(px(48));
         button.setContentDescription(description);
-        GradientDrawable pill = new GradientDrawable();
-        pill.setColor(buttonColour);
-        pill.setCornerRadius(px(16));
-        button.setBackground(new InsetDrawable(pill, 0, px(7), 0, px(7)));
+        button.setBackground(new InsetDrawable(pill(), 0, px(7), 0, px(7)));
         button.setPadding(px(12), 0, px(12), 0);
         button.setOnClickListener(view -> action.run());
         button.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, px(48)));

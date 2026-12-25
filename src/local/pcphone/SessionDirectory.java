@@ -19,7 +19,9 @@ final class SessionDirectory {
     static final int MAX_EARLIER_VERSIONS = 20;
     static final long MAIN_CHAT = 0;
 
-    enum EditResult { EDITED, UNCHANGED, NO_CONVERSATION, NO_SUCH_MESSAGE, OTHER_CONVERSATION, NOT_CLAUDES }
+    enum EditResult { EDITED, UNCHANGED, NO_CONVERSATION, NO_SUCH_MESSAGE, OTHER_CONVERSATION, NOT_CLAUDES, DELETED }
+
+    enum DeleteResult { DELETED, ALREADY_DELETED, NO_SUCH_MESSAGE }
 
     static final class Version {
         final long atMs;
@@ -45,6 +47,7 @@ final class SessionDirectory {
         boolean delivered;
         boolean spoken;
         long editedAtMs;
+        long deletedAtMs;
         final List<Version> earlier = new ArrayList<>();
 
         Message(long id, long atMs, String from, String text, boolean typed, long phraseId, boolean delivered, boolean spoken,
@@ -64,6 +67,7 @@ final class SessionDirectory {
         Message withIdentity(long newId, long newThreadOf) {
             Message moved = new Message(newId, atMs, from, text, typed, phraseId, delivered, spoken, markdown, newThreadOf);
             moved.editedAtMs = editedAtMs;
+            moved.deletedAtMs = deletedAtMs;
             moved.earlier.addAll(earlier);
             return moved;
         }
@@ -74,6 +78,10 @@ final class SessionDirectory {
 
         boolean edited() {
             return editedAtMs > 0;
+        }
+
+        boolean deleted() {
+            return deletedAtMs > 0;
         }
 
         boolean inThread() {
@@ -279,6 +287,9 @@ final class SessionDirectory {
             }
             return EditResult.NO_SUCH_MESSAGE;
         }
+        if (message.deleted()) {
+            return EditResult.DELETED;
+        }
         if (!FROM_CLAUDE.equals(message.from)) {
             return EditResult.NOT_CLAUDES;
         }
@@ -293,6 +304,31 @@ final class SessionDirectory {
         message.markdown = markdown;
         message.editedAtMs = now;
         return EditResult.EDITED;
+    }
+
+    // Only the conversation page calls this (never the local protocol); text and earlier versions are wiped, also on disk.
+    DeleteResult deleteByUser(String id, long messageId, long now) {
+        Session session = id == null ? null : sessions.get(id);
+        Message message = session == null ? null : messageIn(session, messageId);
+        if (message == null) {
+            return DeleteResult.NO_SUCH_MESSAGE;
+        }
+        if (message.deleted()) {
+            return DeleteResult.ALREADY_DELETED;
+        }
+        message.text = "";
+        message.markdown = false;
+        message.earlier.clear();
+        message.editedAtMs = 0;
+        message.deletedAtMs = now;
+        return DeleteResult.DELETED;
+    }
+
+    // The phrase of a user's message the AI has not received yet, -1 when there is none.
+    long undeliveredPhrase(String id, long messageId) {
+        Session session = id == null ? null : sessions.get(id);
+        Message message = session == null ? null : messageIn(session, messageId);
+        return message == null || message.delivered || !FROM_USER.equals(message.from) ? -1 : message.phraseId;
     }
 
     private static Message messageIn(Session session, long messageId) {
@@ -402,6 +438,9 @@ final class SessionDirectory {
                     text.append("V\t").append(version.atMs).append('\t').append(version.markdown ? 1 : 0).append('\t')
                         .append(escape(version.text)).append('\n');
                 }
+                if (message.deleted()) {
+                    text.append("D\t").append(message.deletedAtMs).append('\n');
+                }
             }
         }
         return text.toString();
@@ -413,7 +452,7 @@ final class SessionDirectory {
         boolean messageOpen = false;
         for (String line : text.split("\n")) {
             String[] fields = line.split("\t", -1);
-            if (!fields[0].equals("X") && !fields[0].equals("V")) {
+            if (!fields[0].equals("X") && !fields[0].equals("V") && !fields[0].equals("D")) {
                 messageOpen = false;
             }
             try {
@@ -435,6 +474,12 @@ final class SessionDirectory {
                 } else if (fields[0].equals("V") && fields.length == 4 && messageOpen) {
                     current.messages.get(current.messages.size() - 1).earlier
                         .add(new Version(Long.parseLong(fields[1]), unescape(fields[3]), fields[2].equals("1")));
+                } else if (fields[0].equals("D") && fields.length == 2 && messageOpen) {
+                    Message deleted = current.messages.get(current.messages.size() - 1);
+                    deleted.deletedAtMs = Long.parseLong(fields[1]);
+                    deleted.text = "";
+                    deleted.earlier.clear();
+                    deleted.editedAtMs = 0;
                 }
             } catch (NumberFormatException e) {
                 continue;
