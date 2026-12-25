@@ -15,10 +15,7 @@ final class CameraFrames {
 
     static final String ACTION_FRAME_TAKEN = "local.pcphone.CAMERA_FRAME_TAKEN";
     static volatile CameraFrames current;
-    static final int MIN_INTERVAL_S = 3;
-    static final int MAX_INTERVAL_S = 60;
-    // provisional: the default interval and the automatic switch-off are guesses until the user settles them
-    static final int DEFAULT_INTERVAL_S = 5;
+    // provisional: the automatic switch-off is a guess until the user settles it
     private static final long AUTO_OFF_MS = 10 * 60_000L;
     private static final long FIRST_FRAME_DELAY_MS = 3000;
     private static final int MAX_FAILURES_IN_A_ROW = 5;
@@ -32,7 +29,8 @@ final class CameraFrames {
     private final Consumer<JSONObject> announce;
     private final Consumer<String> reportError;
     private final Runnable tick = this::takeIntervalFrame;
-    private volatile int intervalSeconds = DEFAULT_INTERVAL_S;
+    private volatile int intervalSeconds = CameraInterval.DEFAULT_S;
+    private volatile CameraSource intervalSource = CameraSource.INTERVAL_DEFAULT;
     private volatile int frameCount;
     private volatile boolean intervalOn;
     private volatile String lastFailure = "";
@@ -92,6 +90,14 @@ final class CameraFrames {
         cameraChanged();
     }
 
+    CameraSource intervalSource() {
+        return intervalSource;
+    }
+
+    void setIntervalSource(CameraSource source) {
+        intervalSource = source;
+    }
+
     void cameraChanged() {
         handler.post(this::syncLoopWithCamera);
     }
@@ -119,7 +125,7 @@ final class CameraFrames {
         boolean wanted = cameraOn && intervalOn && intervalSeconds > 0;
         if (wanted && !looping) {
             looping = true;
-            AppLog.info("camera interval pictures started every_s=" + intervalSeconds);
+            AppLog.info("camera interval pictures started every_s=" + intervalSeconds + " source=" + intervalSource.code());
             failuresInARow = 0;
             loopStartedAtMs = SystemClock.elapsedRealtime();
             handler.postDelayed(tick, FIRST_FRAME_DELAY_MS);
@@ -142,7 +148,7 @@ final class CameraFrames {
             context.stopService(new Intent(context, CameraService.class));
             return;
         }
-        service.takeNewPhoto(this::afterIntervalFrame, this::afterIntervalFailure);
+        service.takePicture(intervalSource, this::afterIntervalFrame, this::afterIntervalFailure);
     }
 
     private void afterIntervalFrame(CapturedPhoto photo) {
@@ -211,6 +217,7 @@ final class CameraFrames {
             json.put("saved", saved);
             json.put("width", size.width);
             json.put("height", size.height);
+            json.put("source", photo.source().code());
         } catch (JSONException impossible) {
             throw new IllegalStateException(impossible);
         }

@@ -75,6 +75,7 @@ final class PhotoCommand {
         PhotoLevel.Dimensions size = photo.sizeAt(level);
         JSONObject answer = answer(true);
         put(answer, "level", level.code());
+        put(answer, "source", photo.source().code());
         put(answer, "width", size.width);
         put(answer, "height", size.height);
         put(answer, "bytes", jpeg.length);

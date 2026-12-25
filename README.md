@@ -189,6 +189,25 @@ sees it in `pcphone sessions`. **Delete** asks once and then removes the convers
 Only offline (grey) conversations can be deleted: close the tab first. A scheduled job still reaches a renamed
 session by its automatic name. Neither has a protocol command; only the user can do it.
 
+## Camera
+
+While the camera view is on (the eye on the floating panel, or the camera pane on the conversation page), the
+assistant can look through the back camera in three ways:
+
+- **Interval pictures** (the infinity button): a picture every few seconds, 1 to 60 (`pcphone config camera-interval
+  SECONDS`, 5 by default, 0 off). They switch off by themselves after 10 minutes. By default each one is a frame of the
+  live preview, about 1280x960 (the largest 4:3 size up to 1280 wide the camera offers), turned upright and sent as a
+  JPEG: no focus wait and no shutter, so it comes at once. It has the same 4:3 field of view and orientation as the
+  camera panes, so a spot found in it at 0..1 lands on the same spot when drawn on a camera target. `pcphone config
+  camera-source photo` brings back full still pictures with focus wait (slower, sharper); `preview` is the default.
+  `pcphone status` shows `camera_source` and `camera_frame_size`.
+- **Snapshot** (the camera button): always a full-resolution still, kept in the app until the user deletes it.
+- **`pcphone photo`**: always a full-resolution still, for reading small text; `more` sends the same photo heavier.
+
+`pcphone camera-watch` prints one JSON line per new picture and saves it as a file, for example
+`{"frame":12,"kind":"interval","file":"/tmp/pcphone-camera/frame-12.jpg","width":960,"height":1280,"source":"preview"}`;
+snapshots carry `"source":"photo"`.
+
 ## Drawing
 
 The assistant can draw on the screen or on the camera picture, for example to point something out. Drawings never

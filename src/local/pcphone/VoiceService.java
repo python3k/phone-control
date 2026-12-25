@@ -60,7 +60,7 @@ public class VoiceService extends Service {
         "muted_by_user", "paused", "listening", "speaking", "transcribing", "captions_on",
         "audio_route", "car_route", "car_route_blocked_by", "voice_output", "voice_output_reason", "microphone_silent", "phone_microphone_muted",
         "claude_connected", "barge_in", "call_guard", "call_active", "whisper_model", "whisper_languages", "wait_s",
-        "camera_mode", "camera_interval_on", "camera_interval_s"
+        "camera_mode", "camera_interval_on", "camera_interval_s", "camera_source"
     };
     private static final int PORT = 47321;
     private static final String CHANNEL_ID = "pcphone";
@@ -85,6 +85,7 @@ public class VoiceService extends Service {
     static final String SETTINGS = "settings";
     static final String WAIT_KEY = "wait_ms";
     private static final String CAMERA_INTERVAL_KEY = "camera_interval_s";
+    private static final String CAMERA_SOURCE_KEY = "camera_source";
     static final String AUDIO_ROUTE_AUTO_KEY = "audio_route_auto";
     static final String BARGE_IN_KEY = "barge_in";
     static final String RICH_TEXT_KEY = "rich_text";
@@ -238,7 +239,8 @@ public class VoiceService extends Service {
             DrawingBoard.shared.listen((target, reason) -> broadcast(event("draw_cleared").put("target", target.code).put("reason", reason)));
             SharedPreferences settings = getSharedPreferences(SETTINGS, MODE_PRIVATE);
             waitMs = settings.getLong(WAIT_KEY, DEFAULT_WAIT_MS);
-            cameraFrames.setIntervalSeconds(settings.getInt(CAMERA_INTERVAL_KEY, CameraFrames.DEFAULT_INTERVAL_S));
+            cameraFrames.setIntervalSource(CameraSource.forInterval(settings.getString(CAMERA_SOURCE_KEY, CameraSource.INTERVAL_DEFAULT.code())));
+            cameraFrames.setIntervalSeconds(settings.getInt(CAMERA_INTERVAL_KEY, CameraInterval.DEFAULT_S));
             cameraFrames.continueNumbering();
             loadSessions();
             registerReceiver(cameraModeReceiver, new IntentFilter(ACTION_MODE_CHANGED), Context.RECEIVER_NOT_EXPORTED);
@@ -1356,6 +1358,8 @@ public class VoiceService extends Service {
             setWait(trimmed.substring("config wait ".length()));
         } else if (trimmed.startsWith("config camera-interval ")) {
             setCameraInterval(trimmed.substring("config camera-interval ".length()));
+        } else if (trimmed.startsWith("config camera-source ")) {
+            setCameraSource(trimmed.substring("config camera-source ".length()).trim());
         } else if (trimmed.startsWith("say ")) {
             mainHandler.post(this::markClaudeSeen);
             speak(trimmed.substring(4));
@@ -1722,13 +1726,22 @@ public class VoiceService extends Service {
             broadcast(event("error").put("where", "config").put("message", "camera-interval must be a whole number of seconds, or 0 for off"));
             return;
         }
-        boolean inRange = value == 0 || (value >= CameraFrames.MIN_INTERVAL_S && value <= CameraFrames.MAX_INTERVAL_S);
-        if (!inRange) {
-            broadcast(event("error").put("where", "config").put("message", "camera-interval must be 0 (off) or between " + CameraFrames.MIN_INTERVAL_S + " and " + CameraFrames.MAX_INTERVAL_S + " seconds"));
+        if (!CameraInterval.allowed(value)) {
+            broadcast(event("error").put("where", "config").put("message", "camera-interval must be 0 (off) or between " + CameraInterval.MIN_S + " and " + CameraInterval.MAX_S + " seconds"));
             return;
         }
         getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putInt(CAMERA_INTERVAL_KEY, value).apply();
         cameraFrames.setIntervalSeconds(value);
+    }
+
+    private void setCameraSource(String code) {
+        CameraSource source = CameraSource.fromCode(code);
+        if (source == null) {
+            broadcast(event("error").put("where", "config").put("message", "camera-source must be preview or photo"));
+            return;
+        }
+        getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putString(CAMERA_SOURCE_KEY, source.code()).apply();
+        cameraFrames.setIntervalSource(source);
     }
 
     private void reportCameraError(String message) {
@@ -2038,6 +2051,8 @@ public class VoiceService extends Service {
         builder.put("camera_mode", CameraService.modeOn());
         builder.put("camera_interval_s", cameraFrames.intervalSeconds());
         builder.put("camera_interval_on", cameraFrames.intervalOn());
+        builder.put("camera_source", cameraFrames.intervalSource().code());
+        builder.put("camera_frame_size", CameraService.frameSize());
         builder.put("camera_lens", CameraService.modeOn() ? CameraService.lens.plainName() : "");
         builder.put("camera_frames", cameraFrames.frameCount());
         builder.put("camera_last_failure", cameraFrames.lastFailure());

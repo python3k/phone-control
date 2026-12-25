@@ -19,17 +19,23 @@ final class CapturedPhoto {
     private final int sensorHeight;
     private final int rotationDegrees;
     private final long capturedAtMs;
+    private final CameraSource source;
 
-    CapturedPhoto(byte[] sensorJpeg, int sensorWidth, int sensorHeight, int rotationDegrees, long capturedAtMs) {
+    CapturedPhoto(byte[] sensorJpeg, int sensorWidth, int sensorHeight, int rotationDegrees, long capturedAtMs, CameraSource source) {
         this.sensorJpeg = sensorJpeg;
         this.sensorWidth = sensorWidth;
         this.sensorHeight = sensorHeight;
         this.rotationDegrees = rotationDegrees;
         this.capturedAtMs = capturedAtMs;
+        this.source = source;
     }
 
     static CapturedPhoto fromFile(byte[] sensorJpeg, PictureName name) {
-        return new CapturedPhoto(sensorJpeg, name.sensorWidth, name.sensorHeight, name.rotationDegrees, 0);
+        return new CapturedPhoto(sensorJpeg, name.sensorWidth, name.sensorHeight, name.rotationDegrees, 0, CameraSource.PHOTO);
+    }
+
+    CameraSource source() {
+        return source;
     }
 
     PictureName nameFor(int id, long takenAtMs) {

@@ -32,7 +32,7 @@ public class CameraService extends Service {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean capturing;
     private volatile boolean ready;
-    private LiveCamera live;
+    private volatile LiveCamera live;
     private boolean switching;
     private static final int NO_ROTATION_YET = -1;
     private volatile int shownRotation = NO_ROTATION_YET;
@@ -90,6 +90,10 @@ public class CameraService extends Service {
     }
 
     void takeNewPhoto(Consumer<CapturedPhoto> onPhoto, Consumer<String> onFailure) {
+        takePicture(CameraSource.PHOTO, onPhoto, onFailure);
+    }
+
+    void takePicture(CameraSource source, Consumer<CapturedPhoto> onPhoto, Consumer<String> onFailure) {
         mainHandler.post(() -> {
             if (capturing) {
                 onFailure.accept("a photo is already being taken");
@@ -100,9 +104,19 @@ public class CameraService extends Service {
                 return;
             }
             capturing = true;
-            AppLog.info("delegate to camera: take a photo");
-            live.takePhoto(photo -> afterCapture(photo, onPhoto), reason -> afterFailure(reason, onFailure));
+            AppLog.info("delegate to camera: take a " + (source == CameraSource.PREVIEW ? "preview frame" : "photo"));
+            if (source == CameraSource.PREVIEW) {
+                live.takePreviewFrame(photo -> afterCapture(photo, onPhoto), reason -> afterFailure(reason, onFailure));
+            } else {
+                live.takePhoto(photo -> afterCapture(photo, onPhoto), reason -> afterFailure(reason, onFailure));
+            }
         });
+    }
+
+    static String frameSize() {
+        CameraService service = current;
+        LiveCamera camera = service == null ? null : service.live;
+        return camera == null ? "" : camera.frameSizeText();
     }
 
     boolean focusOn(FocusSpot spot) {

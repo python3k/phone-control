@@ -50,6 +50,8 @@ final class LiveCamera {
     private static final long MAX_PIXELS = 12_700_000L;
     private static final int PREVIEW_MIN_WIDTH = 640;
     private static final byte CAPTURE_JPEG_QUALITY = 95;
+    private static final int FRAME_JPEG_QUALITY = 95;
+    private static final long FRAME_GIVE_UP_MS = 2000;
 
     private final Context context;
     private final Consumer<PreviewFrame> onPreview;
@@ -59,13 +61,19 @@ final class LiveCamera {
     private final Runnable refreshOrientation = this::readOrientationAgain;
     private final Runnable resumeContinuousFocus = this::returnToContinuousFocus;
     private final Runnable stopWaitingForScan = this::takeWaitingStill;
+    private final Runnable frameTimeout = () -> failFrame("the preview gave no frame in time");
 
     private Handler handler;
     private CameraDevice device;
     private CameraCaptureSession session;
     private ImageReader previewReader;
     private ImageReader jpegReader;
+    private ImageReader frameReader;
+    private volatile Size frameSize;
     private Size jpegSize;
+    private Bitmap latestUpright;
+    private Consumer<CapturedPhoto> pendingFrame;
+    private Consumer<String> pendingFrameFailure;
     private int sensorOrientation;
     private volatile int deviceOrientation;
     private long lastPreviewAtMs;
@@ -145,6 +153,39 @@ final class LiveCamera {
         });
     }
 
+    // the panes' own request (focus, zoom) plus the frame stream, so the field of view matches and no focus wait applies
+    void takePreviewFrame(Consumer<CapturedPhoto> onPhoto, Consumer<String> onFailure) {
+        handler.post(() -> {
+            if (closed || session == null) {
+                onFailure.accept("the camera is not open");
+                return;
+            }
+            if (pendingFrame != null) {
+                onFailure.accept("a preview frame is already being taken");
+                return;
+            }
+            if (frameReader == null) {
+                deliverPaneFrame(onPhoto, onFailure);
+                return;
+            }
+            pendingFrame = onPhoto;
+            pendingFrameFailure = onFailure;
+            handler.postDelayed(frameTimeout, FRAME_GIVE_UP_MS);
+            try {
+                CaptureRequest.Builder request = previewRequest();
+                request.addTarget(frameReader.getSurface());
+                session.capture(request.build(), null, handler);
+            } catch (CameraAccessException | IllegalStateException e) {
+                failFrame(e.getClass().getSimpleName() + ": " + e.getMessage());
+            }
+        });
+    }
+
+    String frameSizeText() {
+        Size size = frameSize;
+        return size == null ? "" : size.getWidth() + "x" + size.getHeight();
+    }
+
     boolean focusOn(FocusSpot spot) {
         TapFocus focus = tapFocus;
         return focus != null && focus.supported() && handler.post(() -> scanAt(spot));
@@ -186,9 +227,11 @@ final class LiveCamera {
             tapFocus = new TapFocus(characteristics);
             StreamConfigurationMap map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
             jpegSize = largestFourByThree(map.getOutputSizes(ImageFormat.JPEG));
-            Size previewSize = smallestFourByThreeFrom(map.getOutputSizes(ImageFormat.YUV_420_888), PREVIEW_MIN_WIDTH);
+            Size[] yuvSizes = map.getOutputSizes(ImageFormat.YUV_420_888);
+            Size previewSize = smallestFourByThreeFrom(yuvSizes, PREVIEW_MIN_WIDTH);
             previewReader = ImageReader.newInstance(previewSize.getWidth(), previewSize.getHeight(), ImageFormat.YUV_420_888, 2);
             previewReader.setOnImageAvailableListener(this::deliverPreview, handler);
+            openFrameReader(yuvSizes, previewSize);
             jpegReader = ImageReader.newInstance(jpegSize.getWidth(), jpegSize.getHeight(), ImageFormat.JPEG, 1);
             jpegReader.setOnImageAvailableListener(this::deliverJpeg, handler);
             manager.openCamera(cameraId, new CameraDevice.StateCallback() {
@@ -220,7 +263,11 @@ final class LiveCamera {
 
     private void createSession(Runnable onReady, Consumer<String> onFailure) {
         try {
-            device.createCaptureSession(Arrays.asList(previewReader.getSurface(), jpegReader.getSurface()), new CameraCaptureSession.StateCallback() {
+            List<android.view.Surface> outputs = new ArrayList<>(Arrays.asList(previewReader.getSurface(), jpegReader.getSurface()));
+            if (frameReader != null) {
+                outputs.add(frameReader.getSurface());
+            }
+            device.createCaptureSession(outputs, new CameraCaptureSession.StateCallback() {
                 @Override
                 public void onConfigured(CameraCaptureSession configured) {
                     session = configured;
@@ -229,6 +276,12 @@ final class LiveCamera {
 
                 @Override
                 public void onConfigureFailed(CameraCaptureSession failed) {
+                    if (frameReader != null) {
+                        AppLog.info("camera session refused the preview frame stream, interval pictures use the pane frames");
+                        closeFrameReader();
+                        createSession(onReady, onFailure);
+                        return;
+                    }
                     failOpen("camera session could not be configured", onFailure);
                 }
             }, handler);
@@ -334,7 +387,78 @@ final class LiveCamera {
         Consumer<CapturedPhoto> deliver = pendingPhoto;
         pendingPhoto = null;
         pendingFailure = null;
-        deliver.accept(new CapturedPhoto(bytes, jpegSize.getWidth(), jpegSize.getHeight(), uprightRotation(), SystemClock.elapsedRealtime()));
+        deliver.accept(new CapturedPhoto(bytes, jpegSize.getWidth(), jpegSize.getHeight(), uprightRotation(), SystemClock.elapsedRealtime(), CameraSource.PHOTO));
+    }
+
+    private void openFrameReader(Size[] yuvSizes, Size previewSize) {
+        int[][] sizes = new int[yuvSizes.length][];
+        for (int i = 0; i < yuvSizes.length; i++) {
+            sizes[i] = new int[] {yuvSizes[i].getWidth(), yuvSizes[i].getHeight()};
+        }
+        int[] chosen = PreviewFrameSize.choose(sizes);
+        if (chosen == null || chosen[0] <= previewSize.getWidth()) {
+            frameSize = previewSize;
+            return;
+        }
+        frameSize = new Size(chosen[0], chosen[1]);
+        frameReader = ImageReader.newInstance(chosen[0], chosen[1], ImageFormat.YUV_420_888, 2);
+        frameReader.setOnImageAvailableListener(this::deliverFrame, handler);
+    }
+
+    private void closeFrameReader() {
+        if (frameReader != null) {
+            frameReader.close();
+            frameReader = null;
+        }
+        Size pane = previewReader == null ? null : new Size(previewReader.getWidth(), previewReader.getHeight());
+        frameSize = pane;
+    }
+
+    private void deliverFrame(ImageReader reader) {
+        Image image = reader.acquireLatestImage();
+        if (image == null) {
+            return;
+        }
+        if (pendingFrame == null) {
+            image.close();
+            return;
+        }
+        int width = image.getWidth();
+        int height = image.getHeight();
+        byte[] nv21 = nv21(image);
+        image.close();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        new YuvImage(nv21, ImageFormat.NV21, width, height, null).compressToJpeg(new Rect(0, 0, width, height), FRAME_JPEG_QUALITY, out);
+        finishFrame(new CapturedPhoto(out.toByteArray(), width, height, uprightRotation(), SystemClock.elapsedRealtime(), CameraSource.PREVIEW));
+    }
+
+    private void deliverPaneFrame(Consumer<CapturedPhoto> onPhoto, Consumer<String> onFailure) {
+        Bitmap upright = latestUpright;
+        if (upright == null) {
+            onFailure.accept("no preview frame yet");
+            return;
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        upright.compress(Bitmap.CompressFormat.JPEG, FRAME_JPEG_QUALITY, out);
+        onPhoto.accept(new CapturedPhoto(out.toByteArray(), upright.getWidth(), upright.getHeight(), 0, SystemClock.elapsedRealtime(), CameraSource.PREVIEW));
+    }
+
+    private void finishFrame(CapturedPhoto frame) {
+        handler.removeCallbacks(frameTimeout);
+        Consumer<CapturedPhoto> deliver = pendingFrame;
+        pendingFrame = null;
+        pendingFrameFailure = null;
+        deliver.accept(frame);
+    }
+
+    private void failFrame(String reason) {
+        handler.removeCallbacks(frameTimeout);
+        Consumer<String> fail = pendingFrameFailure;
+        pendingFrame = null;
+        pendingFrameFailure = null;
+        if (fail != null) {
+            fail.accept(reason);
+        }
     }
 
     private void deliverPreview(ImageReader reader) {
@@ -351,6 +475,7 @@ final class LiveCamera {
         int rotation = uprightRotation();
         Bitmap upright = uprightBitmap(image, rotation);
         image.close();
+        latestUpright = upright;
         onPreview.accept(new PreviewFrame(upright, rotation));
     }
 
@@ -432,6 +557,7 @@ final class LiveCamera {
     private void lost(String reason, Consumer<String> onFailure) {
         boolean wasRunning = session != null;
         failStill(reason);
+        failFrame(reason);
         if (wasRunning) {
             release();
             onLost.accept(reason);
@@ -449,6 +575,7 @@ final class LiveCamera {
         handler.removeCallbacks(refreshOrientation);
         handler.removeCallbacks(resumeContinuousFocus);
         handler.removeCallbacks(stopWaitingForScan);
+        failFrame("the camera closed");
         if (session != null) {
             session.close();
         }
@@ -462,6 +589,9 @@ final class LiveCamera {
         }
         if (jpegReader != null) {
             jpegReader.close();
+        }
+        if (frameReader != null) {
+            frameReader.close();
         }
         thread.quitSafely();
     }

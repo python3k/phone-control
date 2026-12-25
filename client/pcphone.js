@@ -27,7 +27,7 @@ const usage = [
   'pcphone tab-id                               this tab\'s id as the app knows it (a resumed Claude session keeps its earlier tab id while that tab is gone)',
   'pcphone select ID|NAME                        select the session that receives your voice and may speak',
   'pcphone camera lens [wide|ultrawide|tele]     show or switch the back camera lens while the camera is on (only when the user asks)',
-  'pcphone config [wait SECONDS | audio auto|phone | barge-in on|off | rich-text on|off | call-guard on|off | echo on|off | model base|tiny (base by default) | languages auto|en,nl,...]   show the settings, choose the Whisper model, set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone); the microphone always listens only while an AI is attached; echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
+  'pcphone config [wait SECONDS | audio auto|phone | barge-in on|off | rich-text on|off | call-guard on|off | echo on|off | model base|tiny (base by default) | languages auto|en,nl,... | camera-interval SECONDS | camera-source preview|photo]   show the settings, choose the Whisper model, set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone); camera-interval sets how often the interval pictures come (1 to 60 seconds, 0 off) and camera-source where they come from (preview: a frame of the live picture, quick, about 1280x960, the default; photo: a full still with focus wait, as before); the microphone always listens only while an AI is attached; echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
   'pcphone audio                                 show which audio devices are connected and whether the car route is in use',
   'pcphone pause | resume | status | quit',
   'pcphone sound on|off       the voice (sound out), apart from the microphone; off at every start',
@@ -38,10 +38,10 @@ const usage = [
   'pcphone click TEXT | type TEXT                click the item named TEXT, type into the focused field',
   'pcphone read                                  list the text items visible on screen as JSON',
   'pcphone shot [FILE]                           save a screenshot as a PNG file',
-  'pcphone photo [more|small|medium|large|full|discard] [FILE]   camera mode: take a new photo and save it small, or show the same photo heavier (more), or drop it (discard)',
+  'pcphone photo [more|small|medium|large|full|discard] [FILE]   camera mode: take a new full-resolution still photo (focus first, for reading small text) and save it small, or show the same photo heavier (more), or drop it (discard)',
   'pcphone pictures                              list the pictures taken with the camera button; they stay in the app, also when the eye or the app is closed, until the user deletes them in the app settings',
   'pcphone picture ID [small|medium|large|full] [FILE]   save one of those pictures as a file (medium, /tmp/pcphone-camera/frame-ID.jpg)',
-  'pcphone camera-watch [--size small|medium|large|full] [--dir DIR] [--keep N] [--timeout SECONDS]   camera mode: print one JSON line per new camera picture (every few seconds, and when the user taps the snapshot button) and save it as a file, keeping the N newest (30); the files stay when the watch ends and are deleted when the PC Phone app shuts down or the user deletes the pictures in the app settings (after a shutdown, camera button pictures can be fetched again with picture ID); start it as a background monitor',
+  'pcphone camera-watch [--size small|medium|large|full] [--dir DIR] [--keep N] [--timeout SECONDS]   camera mode: print one JSON line per new camera picture (every 1 to 60 seconds while the interval pictures are on, from the live preview by default, "source":"preview"; and when the user taps the snapshot button, a full still, "source":"photo") and save it as a file, keeping the N newest (30); the files stay when the watch ends and are deleted when the PC Phone app shuts down or the user deletes the pictures in the app settings (after a shutdown, camera button pictures can be fetched again with picture ID); start it as a background monitor',
   'pcphone log [LINES] [--follow] [--save FILE]   the app log: states, starts and stops, what is received, sent and handed over, and once a second the microphone level; the last LINES (100), live with --follow, or everything kept (about 10 MB) with --save; never what the user said or typed',
   'pcphone capture SECONDS [FILE]                 save the exact sound the speech detector gets now (1 to 30 seconds, call mode only) as FILE (/tmp/pcphone-capture.wav), and its score per 32 ms as FILE.json (-1: skipped while the app spoke); it contains what was said: delete it after use',
   'pcphone current | apps | open NAME            front app, launchable apps, open an app by name or package',
@@ -579,7 +579,7 @@ function cameraWatchCommand() {
         saved.push(file);
       }
       prune();
-      console.log(JSON.stringify({ frame: frame.id, kind: frame.kind, file, width: event.width, height: event.height }));
+      console.log(JSON.stringify({ frame: frame.id, kind: frame.kind, file, width: event.width, height: event.height, source: frame.source || event.source }));
     }, () => {}, () => {});
     request.write((frame.saved ? 'picture ' + frame.id + ' ' : 'photo ') + level + '\n');
   };
@@ -695,7 +695,7 @@ function savedPictureCommand() {
     if (event.ok) {
       require('fs').mkdirSync(require('path').dirname(file), { recursive: true });
       require('fs').writeFileSync(file, Buffer.from(event.jpeg, 'base64'));
-      console.log(JSON.stringify({ ok: true, file, level: event.level, width: event.width, height: event.height, bytes: event.bytes }));
+      console.log(JSON.stringify({ ok: true, file, level: event.level, width: event.width, height: event.height, bytes: event.bytes, source: event.source }));
     } else {
       console.log(JSON.stringify(event));
     }
@@ -722,7 +722,7 @@ function photoCommand() {
     }
     if (event.ok && event.jpeg) {
       require('fs').writeFileSync(file, Buffer.from(event.jpeg, 'base64'));
-      console.log(JSON.stringify({ ok: true, file, level: event.level, width: event.width, height: event.height, bytes: event.bytes, age_ms: event.age_ms }));
+      console.log(JSON.stringify({ ok: true, file, level: event.level, width: event.width, height: event.height, bytes: event.bytes, age_ms: event.age_ms, source: event.source }));
     } else {
       console.log(JSON.stringify(event));
     }
