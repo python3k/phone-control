@@ -34,6 +34,8 @@ public class CameraService extends Service {
     private volatile boolean ready;
     private LiveCamera live;
     private boolean switching;
+    private static final int NO_ROTATION_YET = -1;
+    private volatile int shownRotation = NO_ROTATION_YET;
     private static final long SWITCH_CLOSE_WAIT_MS = 1500;
 
     @Override
@@ -136,6 +138,7 @@ public class CameraService extends Service {
                 return;
             }
             lens = wanted;
+            DrawingBoard.shared.cameraChanged("lens");
             AppLog.info("camera lens switched to " + lens.label);
             ready = false;
             LiveCamera old = live;
@@ -217,6 +220,11 @@ public class CameraService extends Service {
     }
 
     private void showPreview(PreviewFrame frame) {
+        int previous = shownRotation;
+        shownRotation = frame.rotation;
+        if (previous != NO_ROTATION_YET && previous != frame.rotation) {
+            mainHandler.post(() -> DrawingBoard.shared.cameraChanged("rotation"));
+        }
         for (Consumer<PreviewFrame> sink : previewSinks) {
             sink.accept(frame);
         }
@@ -235,6 +243,7 @@ public class CameraService extends Service {
             }
             AppLog.info("camera lens " + lens.label + " did not open (" + reason + "), back to the main lens");
             lens = CameraLens.WIDE;
+            DrawingBoard.shared.cameraChanged("lens");
             LiveCamera failed = live;
             live = null;
             failed.close(() -> {

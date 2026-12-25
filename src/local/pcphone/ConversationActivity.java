@@ -79,6 +79,7 @@ public class ConversationActivity extends Activity {
     private final Runnable refreshTask = this::refresh;
     private FrameLayout cameraPane;
     private ImageView cameraView;
+    private DrawingLayer cameraDrawing;
     private GlyphView intervalIcon;
     private View lensButton;
     private PreviewFrame shownFrame;
@@ -163,6 +164,7 @@ public class ConversationActivity extends Activity {
     @Override
     protected void onPause() {
         CameraService.previewSinks.remove(cameraSink);
+        DrawingBoard.shared.detach(DrawTarget.CAMERA_CHAT, cameraDrawing);
         unregisterReceiver(changes);
         super.onPause();
     }
@@ -443,7 +445,7 @@ public class ConversationActivity extends Activity {
         cameraPane.setBackgroundColor(Color.BLACK);
         cameraPane.setVisibility(View.GONE);
         cameraView = new ImageView(this);
-        cameraView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        cameraView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         cameraView.setOnTouchListener((view, motion) -> {
             if (motion.getActionMasked() == MotionEvent.ACTION_UP && motion.getEventTime() - motion.getDownTime() < 500) {
                 focusAt(motion.getX(), motion.getY());
@@ -451,6 +453,11 @@ public class ConversationActivity extends Activity {
             return true;
         });
         cameraPane.addView(cameraView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        cameraDrawing = new DrawingLayer(this, (width, height) -> {
+            PreviewFrame frame = shownFrame;
+            return frame == null ? null : PictureFit.inside(width, height, 0, frame.picture.getWidth(), frame.picture.getHeight());
+        });
+        cameraPane.addView(cameraDrawing, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.VERTICAL);
         buttons.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -506,8 +513,10 @@ public class ConversationActivity extends Activity {
         intervalIcon.setGlyph(frames != null && frames.intervalOn() ? GlyphView.Glyph.INTERVAL : GlyphView.Glyph.INTERVAL_OFF);
         if (on) {
             CameraService.previewSinks.add(cameraSink);
+            DrawingBoard.shared.attach(DrawTarget.CAMERA_CHAT, cameraDrawing);
         } else {
             CameraService.previewSinks.remove(cameraSink);
+            DrawingBoard.shared.detach(DrawTarget.CAMERA_CHAT, cameraDrawing);
             cameraView.setImageDrawable(null);
             shownFrame = null;
         }
@@ -516,8 +525,12 @@ public class ConversationActivity extends Activity {
     private void showCameraFrame(PreviewFrame frame) {
         cameraView.post(() -> {
             if (cameraPane.getVisibility() == View.VISIBLE) {
+                PreviewFrame before = shownFrame;
                 cameraView.setImageBitmap(frame.picture);
                 shownFrame = frame;
+                if (before == null || before.picture.getWidth() != frame.picture.getWidth() || before.picture.getHeight() != frame.picture.getHeight()) {
+                    cameraDrawing.invalidate();
+                }
             }
         });
     }
@@ -529,7 +542,7 @@ public class ConversationActivity extends Activity {
             return;
         }
         FocusSpot spot = FocusSpot.underTouch(x, y, cameraView.getWidth(), cameraView.getHeight(), 0,
-            frame.picture.getWidth(), frame.picture.getHeight(), frame.rotation, true);
+            frame.picture.getWidth(), frame.picture.getHeight(), frame.rotation);
         if (spot != null && service.focusOn(spot)) {
             FocusRing.showOn(cameraView, x, y, getResources().getDisplayMetrics().density);
         }

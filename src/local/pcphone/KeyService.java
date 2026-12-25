@@ -55,6 +55,7 @@ public class KeyService extends AccessibilityService {
     private final HandsLight hands = new HandsLight();
     private final HandsLight eyes = new HandsLight();
     private BorderPulse borderPulse;
+    private ScreenDrawing screenDrawing;
     private final Handler handsHandler = new Handler(Looper.getMainLooper());
     private final Runnable handsCheck = this::applyHands;
     private CameraEye cameraEye;
@@ -69,6 +70,8 @@ public class KeyService extends AccessibilityService {
         cameraEye = new CameraEye(this, windowManager);
         captionPane = new CaptionPane(this, windowManager);
         borderPulse = new BorderPulse(this, windowManager);
+        screenDrawing = new ScreenDrawing(this, windowManager);
+        screenDrawing.attach();
         cameraPreview = new CameraPreview(this, windowManager, () -> panel.leftEdgeOfExpandedPanel(), () -> panel.bubbleCenterY(), () -> panel.topEdgeOfExpandedPanel(), () -> panel.bubbleCenterX());
         panel = new ControlPanel(
             this,
@@ -98,6 +101,7 @@ public class KeyService extends AccessibilityService {
         unregisterReceiver(modeReceiver);
         cameraEye.hideStrip();
         cameraPreview.hide();
+        screenDrawing.detach();
         captionPane.setVisible(false);
         panel.hide();
         return super.onUnbind(intent);
@@ -154,6 +158,7 @@ public class KeyService extends AccessibilityService {
         panel.setHiddenForScreenshot(hidden);
         captionPane.setHiddenForScreenshot(hidden);
         cameraPreview.setHiddenForScreenshot(hidden);
+        screenDrawing.setHiddenForScreenshot(hidden);
     }
 
     private void saveToGallery(Bitmap picture) {

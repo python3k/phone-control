@@ -183,6 +183,38 @@ and earlier versions are gone, also from storage) and can no longer be edited. T
 `message_deleted` with the id (never the text); `pcphone listen` prints `[message 42 deleted by the user]`. There is no
 protocol command to delete, and clearing the whole chat history is only in the app's settings.
 
+## Drawing
+
+The assistant can draw on the screen or on the camera picture, for example to point something out. Drawings never
+take a touch: taps go through to what is below them. They go away by themselves after a while.
+
+```bash
+pcphone draw point --text "Wi-Fi"                 # circles the item that reads Wi-Fi (as pcphone read sees it) by hand, fades after 4 s
+pcphone draw point 0.1 0.3 0.4 0.08 "here"         # the same around a box given in 0..1 of the screen
+pcphone draw rect 0.2 0.3 0.4 0.2 "cup" --target camera-chat --color red --ttl 5000
+pcphone draw circle 0.5 0.5 0.1                    # centre and radius (a share of the shorter side)
+pcphone draw line 0.1 0.9 0.4 0.6
+pcphone draw text 0.05 0.05 "2 items"
+pcphone draw json - < scene.json                   # several shapes at once
+pcphone draw clear                                 # remove everything (or --target T)
+```
+
+- Numbers are shares of the target, 0..1 across and down: `0 0` is the top left, `1 1` the bottom right. For a camera
+  target they are shares of the picture itself (the dark bars beside it do not count), so a box found in a camera
+  picture lands on the same spot.
+- Targets: `screen` (the default; needs the accessibility service), `camera-chat` (the camera pane on the conversation
+  page, while it is on and the page is in front) and `camera-pane` (the floating camera pane). Camera drawings are
+  removed when the lens changes or the phone turns.
+- Options: `--ttl MS` how long it stays (10 s; 4 s for `point`; 0 until cleared), `--fade MS` fade out over the end,
+  `--color` (a name or `#RRGGBB`, yellow by default), `--width DP`, `--hand` for a pen stroke traced on, `--id ID` and
+  `--add` to add to what is shown instead of replacing it.
+- A whole scene is one line on the app's socket: `draw {"target":"screen","ttl_ms":4000,"shapes":[{"type":"ellipse",
+  "x":0.1,"y":0.3,"w":0.4,"h":0.08,"style":"hand","label":"here"}]}` (shapes `rect`, `ellipse`, `circle`, `line`,
+  `text`; `"units":"px"` takes screen pixels as `pcphone read` gives them). The field `anchor` is reserved for a later
+  version that follows an item when the page scrolls. The app answers `{"event":"draw","ok":...}` and announces
+  `draw_cleared`; `pcphone status` shows `draw_shapes` per target.
+- The assistant's own `pcphone shot` shows the drawings too; the panel's screenshot button hides them.
+
 ## Checks
 
 Each file in `test/local/pcphone/` is a small Java program with a `main` method that checks one of the app's rules.

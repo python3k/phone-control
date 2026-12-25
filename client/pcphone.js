@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 const net = require('net');
+const DRAW_VALUE_OPTIONS = ['--target', '--ttl', '--fade', '--color', '--width', '--id', '--shape', '--text'];
+const DRAW_FLAGS = ['--hand', '--add'];
 const JOB_OPTIONS = ['title', 'session', 'prompt', 'at', 'repeat', 'time', 'days', 'day', 'cron'];
 
 const PORT = 47321;
@@ -44,6 +46,10 @@ const usage = [
   'pcphone current | apps | open NAME            front app, launchable apps, open an app by name or package',
   'pcphone whisper-selftest                      transcribe the bundled sample with the built-in Whisper engine and show the speed',
   'pcphone job add --title T --session S --prompt -|TEXT (--at "YYYY-MM-DD HH:MM" | --repeat daily|weekdays|monthly --time HH:MM [--days mon,wed,fri] [--day N] | --cron "30 8 * * 1-5")   save a scheduled job: a prompt for the named session (- reads it from stdin); when due the user gets a notification and only the user\'s Execute sends it, as [typed] [scheduled job] PROMPT',
+  'pcphone draw rect|ellipse X Y W H [LABEL] | circle CX CY R [LABEL] | line X1 Y1 X2 Y2 | text X Y TEXT  [--target screen|camera-chat|camera-pane] [--ttl MS] [--fade MS] [--color C] [--width DP] [--id ID] [--hand] [--add]   draw on the screen (default) or on the camera picture; numbers are 0..1 of the target (the visible camera picture, not its bars), a circle\'s R is a share of the shorter side; shapes never take a touch and go after --ttl (10000; 0 = until cleared); --hand draws rect, ellipse and circle as a pen stroke traced on; --add keeps the shapes already there (same --id replaces); prints the app\'s JSON answer',
+  'pcphone draw point X Y W H [LABEL] [--shape oval|rect|circle] [--ttl MS] [--target T] | point --text TEXT [LABEL]   point something out: a hand-drawn oval (or rect, circle) traced around the box, fading out after --ttl (4000); --text finds the item by its text as pcphone read sees it (screen only)',
+  'pcphone draw json -|JSON                      send a whole scene: {"target":"screen","mode":"replace|add","ttl_ms":10000,"fade_ms":0,"units":"norm|px","shapes":[{"type":"rect","x":..,"y":..,"w":..,"h":..,"label":"..","color":"red","style":"hand","draw_ms":500}]}; - reads it from stdin',
+  'pcphone draw clear [--target T]               remove the drawings of one target, or of all',
   'pcphone job list | show ID | edit ID [options of add] | remove ID | on ID | off ID   list, show (full prompt and history), change, delete, switch a scheduled job on or off; one JSON line per job'
 ].join('\n');
 
@@ -393,6 +399,8 @@ if (command === 'listen' || command === 'events') {
   photoCommand();
 } else if (command === 'job') {
   jobCommand();
+} else if (command === 'draw') {
+  drawCommand();
 } else if (SCREEN_COMMANDS.includes(command)) {
   screenCommand();
 } else if (command === 'status') {
@@ -752,4 +760,158 @@ function oneShot(line) {
   const socket = connect(() => {}, () => process.exit(0));
   socket.write(line + '\n');
   setTimeout(() => process.exit(0), 500);
+}
+
+
+function drawFail(message) {
+  console.error(message);
+  process.exit(1);
+}
+
+function drawNumbers(words, count, form) {
+  const numbers = words.slice(0, count).map(Number);
+  if (numbers.length < count || numbers.some((number) => !Number.isFinite(number))) {
+    drawFail('give the numbers: pcphone draw ' + form);
+  }
+  return numbers;
+}
+
+function drawCommand() {
+  const kind = rest[0];
+  const args = rest.slice(1);
+  const words = args.filter((word, index) => !DRAW_FLAGS.includes(word) && !DRAW_VALUE_OPTIONS.includes(word) && !DRAW_VALUE_OPTIONS.includes(args[index - 1]));
+  const option = (name) => {
+    const index = args.indexOf(name);
+    return index === -1 ? null : args[index + 1];
+  };
+  if (kind === 'clear') {
+    sendDraw(('draw clear ' + (option('--target') || words[0] || '')).trim());
+    return;
+  }
+  if (kind === 'json') {
+    const text = words.join(' ') === '-' ? require('fs').readFileSync(0, 'utf8') : words.join(' ');
+    let scene;
+    try {
+      scene = JSON.parse(text);
+    } catch (error) {
+      drawFail('the scene is not valid JSON: ' + error.message);
+    }
+    sendDraw('draw ' + JSON.stringify(scene));
+    return;
+  }
+  const scene = { target: option('--target') || 'screen' };
+  if (option('--ttl') !== null) {
+    scene.ttl_ms = Number(option('--ttl'));
+  }
+  if (option('--fade') !== null) {
+    scene.fade_ms = Number(option('--fade'));
+  }
+  if (args.includes('--add')) {
+    scene.mode = 'add';
+  }
+  const style = {};
+  if (option('--color') !== null) {
+    style.color = option('--color');
+  }
+  if (option('--width') !== null) {
+    style.width_dp = Number(option('--width'));
+  }
+  if (option('--id') !== null) {
+    style.id = option('--id');
+  }
+  if (args.includes('--hand')) {
+    style.style = 'hand';
+  }
+  const labelFrom = (count) => (words.length > count ? { label: words.slice(count).join(' ') } : {});
+  let shape;
+  if (kind === 'rect' || kind === 'ellipse' || kind === 'oval') {
+    const [x, y, w, h] = drawNumbers(words, 4, kind + ' X Y W H [LABEL]');
+    shape = { type: kind === 'rect' ? 'rect' : 'ellipse', x, y, w, h, ...labelFrom(4) };
+  } else if (kind === 'circle') {
+    const [cx, cy, r] = drawNumbers(words, 3, 'circle CX CY R [LABEL]');
+    shape = { type: 'circle', cx, cy, r, ...labelFrom(3) };
+  } else if (kind === 'line') {
+    const [x1, y1, x2, y2] = drawNumbers(words, 4, 'line X1 Y1 X2 Y2');
+    shape = { type: 'line', x1, y1, x2, y2 };
+  } else if (kind === 'text') {
+    const [x, y] = drawNumbers(words, 2, 'text X Y TEXT');
+    if (words.length < 3) {
+      drawFail('give the text: pcphone draw text X Y TEXT');
+    }
+    shape = { type: 'text', x, y, text: words.slice(2).join(' ') };
+  } else if (kind === 'point') {
+    pointCommand(scene, style, option('--shape') || 'oval', option('--text'), words);
+    return;
+  } else {
+    drawFail(usage.split('\n').filter((line) => line.startsWith('pcphone draw')).join('\n'));
+  }
+  scene.shapes = [{ ...shape, ...style }];
+  sendDraw('draw ' + JSON.stringify(scene));
+}
+
+// A box widened so a pen stroke goes around it rather than through it: an oval needs about 1.4 times the box to
+// clear its corners.
+function pointShape(form, left, top, width, height, limit) {
+  const grow = form === 'rect' ? 0.1 : form === 'circle' ? 0 : 0.2;
+  const x = Math.max(0, left - width * grow);
+  const y = Math.max(0, top - height * grow);
+  const w = Math.min(limit - x, width * (1 + 2 * grow));
+  const h = Math.min(limit - y, height * (1 + 2 * grow));
+  if (form === 'circle') {
+    return { type: 'circle', cx: left + width / 2, cy: top + height / 2, r: Math.max(width, height) * 0.75 };
+  }
+  return { type: form === 'rect' ? 'rect' : 'ellipse', x, y, w, h };
+}
+
+function pointCommand(scene, style, form, text, words) {
+  if (!['oval', 'rect', 'circle'].includes(form)) {
+    drawFail('--shape is oval, rect or circle');
+  }
+  const hand = { style: 'hand', ...style };
+  if (text === null) {
+    const [x, y, w, h] = drawNumbers(words, 4, 'point X Y W H [LABEL] or point --text TEXT');
+    const label = words.length > 4 ? { label: words.slice(4).join(' ') } : {};
+    scene.shapes = [{ ...pointShape(form, x, y, w, h, 1), ...label, ...hand }];
+    sendDraw('draw ' + JSON.stringify(scene));
+    return;
+  }
+  if (scene.target !== 'screen') {
+    drawFail('--text points on the screen only');
+  }
+  const wanted = text.toLowerCase();
+  const socket = connect((event) => {
+    if (event.event === 'draw') {
+      console.log(JSON.stringify(event));
+      process.exit(event.ok ? 0 : 1);
+    }
+    if (event.event !== 'screen') {
+      return;
+    }
+    if (!event.ok || !Array.isArray(event.nodes)) {
+      drawFail('cannot read the screen: ' + (event.error || JSON.stringify(event)));
+    }
+    const named = (node) => [node.text, node.description].filter(Boolean).map((value) => value.toLowerCase());
+    const found = event.nodes.find((node) => named(node).includes(wanted)) || event.nodes.find((node) => named(node).some((value) => value.includes(wanted)));
+    if (!found) {
+      drawFail('nothing on the screen reads "' + text + '" (see pcphone read)');
+    }
+    const [left, top, right, bottom] = String(found.bounds).split(',').map(Number);
+    const label = words.length > 0 ? { label: words.join(' ') } : {};
+    scene.units = 'px';
+    scene.shapes = [{ ...pointShape(form, left, top, right - left, bottom - top, 100000), ...label, ...hand }];
+    socket.write('draw ' + JSON.stringify(scene) + '\n');
+  }, () => process.exit(0));
+  socket.write('read\n');
+  exitWithoutAnswerAfter(15000);
+}
+
+function sendDraw(line) {
+  const socket = connect((event) => {
+    if (event.event === 'draw') {
+      console.log(JSON.stringify(event));
+      process.exit(event.ok ? 0 : 1);
+    }
+  }, () => process.exit(0));
+  socket.write(line + '\n');
+  exitWithoutAnswerAfter(15000);
 }

@@ -232,6 +232,7 @@ public class VoiceService extends Service {
         running = true;
         if (!started) {
             started = true;
+            DrawingBoard.shared.listen((target, reason) -> broadcast(event("draw_cleared").put("target", target.code).put("reason", reason)));
             SharedPreferences settings = getSharedPreferences(SETTINGS, MODE_PRIVATE);
             waitMs = settings.getLong(WAIT_KEY, DEFAULT_WAIT_MS);
             cameraFrames.setIntervalSeconds(settings.getInt(CAMERA_INTERVAL_KEY, CameraFrames.DEFAULT_INTERVAL_S));
@@ -301,6 +302,7 @@ public class VoiceService extends Service {
     public void onDestroy() {
         AppLog.info("voice service is stopping");
         running = false;
+        DrawingBoard.shared.listen(null);
         captionsNow = false;
         if (audioManager != null) {
             audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
@@ -741,6 +743,9 @@ public class VoiceService extends Service {
                     new JobCommand(this, json -> sendTo(out, json)).run(command.trim());
                 } else if (SavedPicturesCommand.handles(command.trim())) {
                     new SavedPicturesCommand(this, json -> sendTo(out, json)).run(command.trim());
+                } else if (DrawCommand.handles(command.trim())) {
+                    String drawLine = command.trim();
+                    mainHandler.post(() -> new DrawCommand(json -> sendTo(out, json)).run(drawLine));
                 } else if (command.trim().startsWith("ack ")) {
                     mainHandler.post(() -> acknowledgePhrasesUpTo(sid, command.trim().substring("ack ".length())));
                 } else {
@@ -2002,6 +2007,7 @@ public class VoiceService extends Service {
         builder.put("camera_start_error", CameraService.lastStartError);
         builder.put("camera_test_route", CameraEye.route.name());
         builder.put("camera_test_result", CameraEye.lastResult);
+        builder.put("draw_shapes", new JSONObject(DrawingBoard.shared.counts()));
         builder.put("stalls", stalls);
         builder.put("capture_frames", whisperListening.frameCount());
         builder.put("capture_gated_frames", whisperListening.gatedFrameCount());

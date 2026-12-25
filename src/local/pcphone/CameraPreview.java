@@ -41,6 +41,7 @@ final class CameraPreview {
     private final java.util.function.Consumer<PreviewFrame> sink = this::showFrame;
     private android.widget.FrameLayout view;
     private ImageView image;
+    private DrawingLayer drawing;
     private View lensButton;
     private WindowManager.LayoutParams layout;
     private int rememberedX = Integer.MIN_VALUE;
@@ -115,17 +116,23 @@ final class CameraPreview {
         rememberedX = layout.x;
         rememberedY = layout.y;
         windowManager.removeView(view);
+        DrawingBoard.shared.detach(DrawTarget.CAMERA_PANE, drawing);
         view = null;
         image = null;
+        drawing = null;
         shownFrame = null;
     }
 
     private void showFrame(PreviewFrame frame) {
         mainHandler.post(() -> {
             if (view != null) {
+                PreviewFrame before = shownFrame;
                 matchWindowToFrame(frame.picture);
                 image.setImageBitmap(frame.picture);
                 shownFrame = frame;
+                if (before == null || before.picture.getWidth() != frame.picture.getWidth() || before.picture.getHeight() != frame.picture.getHeight()) {
+                    drawing.invalidate();
+                }
             }
         });
     }
@@ -169,11 +176,17 @@ final class CameraPreview {
         image.setOnTouchListener((touched, motion) -> onTouch(motion));
         android.widget.FrameLayout frame = new android.widget.FrameLayout(context);
         frame.addView(image, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        drawing = new DrawingLayer(context, (width, height) -> {
+            PreviewFrame shown = shownFrame;
+            return shown == null ? null : PictureFit.inside(width, height, border, shown.picture.getWidth(), shown.picture.getHeight());
+        });
+        frame.addView(drawing, new android.widget.FrameLayout.LayoutParams(-1, -1));
         lensButton = CameraSwitchButton.create(context, 28);
         frame.addView(lensButton, CameraSwitchButton.atRightEdge(context, 28, 4));
         windowManager.addView(frame, layout);
         view = frame;
         this.image = picture;
+        DrawingBoard.shared.attach(DrawTarget.CAMERA_PANE, drawing);
     }
 
     private void placeAroundPanel(boolean landscape) {

@@ -17,23 +17,14 @@ final class FocusSpot {
         this.imageHeight = imageHeight;
     }
 
+    // The picture is fitted whole inside the view (bars around it), as both camera panes show it; a tap on a bar is no spot.
     static FocusSpot underTouch(float touchX, float touchY, int viewWidth, int viewHeight, int border, int pictureWidth, int pictureHeight, int rotation) {
-        return underTouch(touchX, touchY, viewWidth, viewHeight, border, pictureWidth, pictureHeight, rotation, false);
-    }
-
-    // cropped: the picture fills the view and its overflow is cut off (centre crop) instead of fitting inside it.
-    static FocusSpot underTouch(float touchX, float touchY, int viewWidth, int viewHeight, int border, int pictureWidth, int pictureHeight, int rotation, boolean cropped) {
-        float roomWidth = viewWidth - 2f * border;
-        float roomHeight = viewHeight - 2f * border;
-        if (roomWidth <= 0 || roomHeight <= 0 || pictureWidth <= 0 || pictureHeight <= 0) {
+        PictureFit fit = PictureFit.inside(viewWidth, viewHeight, border, pictureWidth, pictureHeight);
+        if (fit == null) {
             return null;
         }
-        float scale = cropped ? Math.max(roomWidth / pictureWidth, roomHeight / pictureHeight)
-            : Math.min(roomWidth / pictureWidth, roomHeight / pictureHeight);
-        float shownWidth = pictureWidth * scale;
-        float shownHeight = pictureHeight * scale;
-        float across = (touchX - border - (roomWidth - shownWidth) / 2) / shownWidth;
-        float down = (touchY - border - (roomHeight - shownHeight) / 2) / shownHeight;
+        float across = fit.across(touchX);
+        float down = fit.down(touchY);
         if (across < 0 || across > 1 || down < 0 || down > 1) {
             return null;
         }

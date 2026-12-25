@@ -21,13 +21,17 @@ public final class FocusSpotCheck {
         expect("the top left of a picture turned a quarter clockwise is the bottom left of the sensor image", "0.0 1.0", position(tap(6, 6, 372, 492, 360, 480, 90)));
         expect("the top left of a picture turned three quarters is the top right of the sensor image", "1.0 0.0", position(tap(6, 6, 372, 492, 360, 480, 270)));
 
-        FocusSpot middle = FocusSpot.underTouch(540, 500, 1080, 1000, 0, 480, 640, 0, true);
-        expect("cropped: the middle of the pane is the middle of the picture", "0.5 0.5", position(middle));
-        FocusSpot top = FocusSpot.underTouch(540, 0, 1080, 1000, 0, 480, 640, 0, true);
-        expect("cropped: the top of the pane is below the cut-off top of the picture", true, Math.abs(top.downImage - 220f / 1440f) < 0.0001f);
-        FocusSpot left = FocusSpot.underTouch(0, 500, 1080, 1000, 0, 480, 640, 0, true);
-        expect("cropped: the left edge of the pane is the left edge of the picture", true, Math.abs(left.acrossImage) < 0.0001f);
-        expect("cropped: every tap in the pane finds a spot", true, FocusSpot.underTouch(1079, 999, 1080, 1000, 0, 480, 640, 0, true) != null);
+        FocusSpot middle = FocusSpot.underTouch(540, 500, 1080, 1000, 0, 480, 640, 0);
+        expect("chat pane: the middle of the pane is the middle of the picture", "0.5 0.5", position(middle));
+        FocusSpot top = FocusSpot.underTouch(540, 0, 1080, 1000, 0, 480, 640, 0);
+        expect("chat pane: the top of the pane is the top of the whole picture, nothing cut off", true, top != null && Math.abs(top.downImage) < 0.0001f);
+        FocusSpot leftEdge = FocusSpot.underTouch(165, 500, 1080, 1000, 0, 480, 640, 0);
+        expect("chat pane: the left edge of the picture sits after the bar", true, leftEdge != null && Math.abs(leftEdge.acrossImage) < 0.0001f);
+        expect("chat pane: a tap on the bar beside the picture is ignored", null, FocusSpot.underTouch(100, 500, 1080, 1000, 0, 480, 640, 0));
+        PictureFit chatPane = PictureFit.inside(1080, 1000, 0, 480, 640);
+        FocusSpot drawnPoint = FocusSpot.underTouch(chatPane.x(0.3f), chatPane.y(0.8f), 1080, 1000, 0, 480, 640, 0);
+        expect("chat pane: a tap where a drawing at 0.3, 0.8 sits finds that same picture point", true,
+            drawnPoint != null && Math.abs(drawnPoint.acrossImage - 0.3f) < 0.001f && Math.abs(drawnPoint.downImage - 0.8f) < 0.001f);
 
         expect("a tap on the left border is ignored", null, tap(5, 240, 372, 492, 360, 480, 90));
         expect("a tap on the bottom border is ignored", null, tap(180, 487, 372, 492, 360, 480, 90));
