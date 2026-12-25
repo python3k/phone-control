@@ -16,5 +16,8 @@ For anyone working here, on the laptop or on the phone.
   feature would take over), give the options, and let the user decide.
 - Before changing the app's look and feel, first propose mockups of the options (on the phone the `mockup` skill, with
   `draw-icons` for small icons; on the laptop `interactive-mockup`), and build only after the user has chosen one.
+- The app's main symbol (currently the robot) looks the same wherever it stands for the app: the floating bubble, the
+  launcher icon and the status-bar notification icons (same shape; status-bar icons stay plain white). When it changes
+  in one place, change it in all of them in the same commit.
 - Code style: no comments except a one-line provisional marker or a hidden constraint; names say what things do;
   small focused classes; no em dashes.
