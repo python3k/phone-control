@@ -11,6 +11,13 @@ TERMUX_PREFIX=${TERMUX_PREFIX:-/data/data/com.termux/files/usr}
 ANDROID_JAR=${ANDROID_JAR:-/sdcard/libs/android-34/android.jar}
 ASSET_SOURCE=${ASSET_SOURCE:-/sdcard/Android/data/com.termux/files/workspace/models}
 NATIVE_LIB=${NATIVE_LIB:-/sdcard/libs/whisper/arm64-v8a/libpcwhisper.so}
+# Pinned inputs, checked by SHA-256 on every build (README, "Build inputs").
+ANDROID_JAR_URL=https://dl.google.com/android/repository/platform-34-ext7_r03.zip
+ANDROID_JAR_ZIP_SHA256=16fdb74c55e59ae3ef52def135aec713508467bd56d7dabcd8c9be31fa8b20f3
+ANDROID_JAR_SHA256=6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad
+# Built by us: native/build-native.sh with whisper.cpp (https://github.com/ggml-org/whisper.cpp) at commit c331e9c.
+# After an intentional rebuild run with NATIVE_LIB_SHA256=<new value> (or skip) and update this constant.
+NATIVE_LIB_SHA256=${NATIVE_LIB_SHA256:-4fd4689593a516df054b610f50ca686f984c297b938442d08fc2531f146d5e70}
 # ARCore SDK from Google's Maven, cached outside the repo and checked by its SHA-256 on every build.
 ARCORE_AAR=${ARCORE_AAR:-/sdcard/libs/arcore/1.58.0/core-1.58.0.aar}
 ARCORE_URL=https://dl.google.com/dl/android/maven2/com/google/ar/core/1.58.0/core-1.58.0.aar
@@ -40,9 +47,15 @@ ASSETS="ggml-base.bin ggml-tiny.bin ggml-silero-v6.2.0.bin jfk.wav"
 missing=""
 need_file() { [ -f "$2" ] || missing="$missing\n  $1: $2"; }
 need_exec() { [ -x "$2" ] || missing="$missing\n  $1 (tool): $2"; }
-need_file ANDROID_JAR "$ANDROID_JAR"
+need_sha256() {
+  if [ ! -f "$2" ]; then missing="$missing\n  $1: $2 ($4)"
+  elif [ "$3" != skip ] && [ "$(sha256sum "$2" | cut -d' ' -f1)" != "$3" ]; then
+    missing="$missing\n  $1: $2 has SHA-256 $(sha256sum "$2" | cut -d' ' -f1), expected $3 ($4)"
+  fi
+}
+need_sha256 ANDROID_JAR "$ANDROID_JAR" "$ANDROID_JAR_SHA256" "fetch it: mkdir -p /tmp/sdk && curl -fL -o /tmp/sdk/p.zip $ANDROID_JAR_URL && echo '$ANDROID_JAR_ZIP_SHA256  /tmp/sdk/p.zip' | sha256sum -c && mkdir -p \"$(dirname "$ANDROID_JAR")\" && unzip -p /tmp/sdk/p.zip android-34/android.jar > \"$ANDROID_JAR\""
 for a in $ASSETS; do need_file "asset (ASSET_SOURCE)" "$ASSET_SOURCE/$a"; done
-need_file NATIVE_LIB "$NATIVE_LIB"
+need_sha256 NATIVE_LIB "$NATIVE_LIB" "$NATIVE_LIB_SHA256" "rebuild it as README, Build, says (native/build-native.sh, whisper.cpp at c331e9c); after an intentional rebuild run with NATIVE_LIB_SHA256=<new value> or NATIVE_LIB_SHA256=skip"
 if [ ! -f "$ARCORE_AAR" ]; then
   missing="$missing\n  ARCORE_AAR: $ARCORE_AAR (fetch it: mkdir -p \"$(dirname "$ARCORE_AAR")\" && curl -fL -o \"$ARCORE_AAR\" $ARCORE_URL)"
 elif [ "$(sha256sum "$ARCORE_AAR" | cut -d' ' -f1)" != "$ARCORE_SHA256" ]; then

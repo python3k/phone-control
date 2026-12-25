@@ -78,6 +78,8 @@ public class ConversationActivity extends Activity {
     private LinearLayout messages;
     private ScrollView messagesScroll;
     private EditText input;
+    // True while the user is working in the main message box: it keeps the cursor after sending and when messages arrive.
+    private boolean mainInputActive;
     private TextView sendButton;
     private LinearLayout titleIcons;
     private TextView presence;
@@ -528,6 +530,11 @@ public class ConversationActivity extends Activity {
         input.setBackground(field);
         input.setOnKeyListener((view, keyCode, event) -> event.getAction() == KeyEvent.ACTION_DOWN && browseHistory(keyCode));
         input.addTextChangedListener(draftWatcher());
+        input.setOnFocusChangeListener((view, focused) -> {
+            if (focused) {
+                mainInputActive = true;
+            }
+        });
         row.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout sendPill = new LinearLayout(this);
         sendPill.setOrientation(LinearLayout.HORIZONTAL);
@@ -916,6 +923,15 @@ public class ConversationActivity extends Activity {
         drafts.save(shownSession.id, "");
         history = null;
         showReply(null);
+        keepMainInputFocus();
+    }
+
+    // Puts the cursor back in the main message box when the user was working there (after sending, after a re-render),
+    // unless a thread reply box has the cursor.
+    private void keepMainInputFocus() {
+        if (mainInputActive && input.isEnabled() && focusedThreadInput() == null && !input.hasFocus()) {
+            input.requestFocus();
+        }
     }
 
     private boolean browseHistory(int keyCode) {
@@ -1110,6 +1126,8 @@ public class ConversationActivity extends Activity {
         showTyping(session.busy, dotsThread == SessionDirectory.MAIN_CHAT ? messages : threadDotsSlot);
         if (typingInThread != null && typingInThread.getParent() != null) {
             typingInThread.requestFocus();
+        } else {
+            keepMainInputFocus();
         }
         if (ScrollToBottomRule.unseenArrived(readingHistory, seenMessageCount, session.messages.size())) {
             unseenMessages = true;
@@ -1414,6 +1432,11 @@ public class ConversationActivity extends Activity {
             field.setText(draft);
             field.setSelection(draft.length());
             field.addTextChangedListener(draftWatcher());
+            field.setOnFocusChangeListener((view, focused) -> {
+                if (focused) {
+                    mainInputActive = false;
+                }
+            });
             threadInputs.put(parentId, field);
         } else if (field.getParent() != null) {
             ((ViewGroup) field.getParent()).removeView(field);

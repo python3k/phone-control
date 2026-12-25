@@ -68,6 +68,20 @@ bash build.sh
 The SDK and JDK paths are set at the top of `build.sh` and `native/build-native.sh`; change them to match your
 machine. The script ends with `BUILT .../build/pcphone.apk`. On the first build it creates a debug signing key.
 
+### Build inputs
+
+`build-phone.sh` checks these by SHA-256 on every build and stops with the fetch or rebuild steps when one is
+missing or different. `build.sh` uses the SDK's own `platforms/android-34/android.jar` (installed by the SDK manager,
+the same file) and builds the native library itself.
+
+| File | Phone path | Source | SHA-256 |
+|---|---|---|---|
+| `android.jar` | `/sdcard/libs/android-34/android.jar` | `android-34/android.jar` inside https://dl.google.com/android/repository/platform-34-ext7_r03.zip (SDK package `platforms;android-34` revision 3; zip SHA-256 `16fdb74c55e59ae3ef52def135aec713508467bd56d7dabcd8c9be31fa8b20f3`) | `6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad` |
+| `libpcwhisper.so` | `/sdcard/libs/whisper/arm64-v8a/libpcwhisper.so` | built by `native/build-native.sh` from https://github.com/ggml-org/whisper.cpp at commit `c331e9c` | `4fd4689593a516df054b610f50ca686f984c297b938442d08fc2531f146d5e70` |
+
+After an intentional rebuild of the native library, build once with `NATIVE_LIB_SHA256=<new value>` (or `skip`) and
+update the constant in `build-phone.sh` and this table.
+
 ## Install and start
 
 ```bash
