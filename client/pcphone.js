@@ -23,7 +23,8 @@ const usage = [
   'pcphone say TEXT... [--spoken EXPLANATION] [--plain] [--thread ID]   show TEXT in the chat (markdown: headings, bold, lists, tables, code, links; TEXT - reads it from stdin) and speak it while a voice call is on; with --spoken the voice says only EXPLANATION (a short spoken explanation, never markup read out); --plain sends plain text; --thread ID answers in the thread of message ID (a turn typed there arrives as [typed] [thread:ID] text); prints spoke, stopped or why not spoken, then on a second line "id N", the new message\'s id',
   'pcphone edit ID TEXT... [--plain]              replace the text of message ID (an id that pcphone say printed in this same session; only your own messages) in place, without speaking; the chat marks it "edited" and keeps the earlier versions; TEXT - reads it from stdin',
   'pcphone stop-speaking                         stop the spoken answer',
-  'pcphone sessions                             list the Claude sessions (green = connected, * = selected; voice goes only to the selected one); a name the user gave in the app wins over the tab title; only the user can rename or delete a conversation, in the app',
+  'pcphone sessions [--full]                    list the Claude sessions (green = connected, * = selected; voice goes only to the selected one); --full shows whole ids; a name the user gave in the app wins over the tab title; only the user can rename or delete a conversation, in the app',
+  'pcphone tab-id                               this tab\'s id as the app knows it (a resumed Claude session keeps its earlier tab id while that tab is gone)',
   'pcphone select ID|NAME                        select the session that receives your voice and may speak',
   'pcphone camera lens [wide|ultrawide|tele]     show or switch the back camera lens while the camera is on (only when the user asks)',
   'pcphone config [wait SECONDS | audio auto|phone | barge-in on|off | rich-text on|off | call-guard on|off | echo on|off | model base|tiny (base by default) | languages auto|en,nl,...]   show the settings, choose the Whisper model, set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone); the microphone always listens only while an AI is attached; echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
@@ -117,7 +118,56 @@ if (CLAUDE_PARENT) {
 // The conversation's entry is the Termux tab it runs in: the "bash -l" whose parent is the Termux app, found by
 // walking up the process parents. Its pid plus start time stay the same while the tab is open, so a Claude started
 // again in the same tab keeps the entry. Outside a Termux tab (for example a detached tmux) the session id is used.
+// A Claude session keeps its conversation in the app when it comes back in a new Termux tab (resumed or
+// reinstated after the tab was killed): the first tab id a Claude session used is remembered in
+// ~/.pcphone-tabs/<session id>, and reused while that tab's process is gone. A live old tab is never taken over.
 function termuxTab(sessionId) {
+  const live = liveTermuxTab(sessionId);
+  return rememberedTab(sessionId, live, tabAlive);
+}
+
+function tabAlive(id) {
+  const match = /^tab-(\d+)-(\d+)$/.exec(id || '');
+  if (!match) {
+    return false;
+  }
+  try {
+    const text = require('fs').readFileSync('/proc/' + match[1] + '/stat', 'utf8');
+    return text.slice(text.lastIndexOf(')') + 2).split(' ')[19] === match[2];
+  } catch (gone) {
+    return false;
+  }
+}
+
+function rememberedTab(sessionId, live, alive, dir) {
+  const fs = require('fs');
+  const path = require('path');
+  if (!sessionId || !/^[A-Za-z0-9-]+$/.test(sessionId) || !/^tab-/.test(live || '')) {
+    return live;
+  }
+  const folder = dir || process.env.PCPHONE_TABS_DIR || path.join(require('os').homedir(), '.pcphone-tabs');
+  const file = path.join(folder, sessionId);
+  let old = '';
+  try {
+    old = fs.readFileSync(file, 'utf8').trim();
+  } catch (none) {
+    old = '';
+  }
+  if (old && old !== live && /^tab-\d+-\d+$/.test(old) && !alive(old)) {
+    return old;
+  }
+  if (old !== live) {
+    try {
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(file, live + '\n');
+    } catch (unwritable) {
+      // without the file the session simply keeps today's behaviour
+    }
+  }
+  return live;
+}
+
+function liveTermuxTab(sessionId) {
   const fs = require('fs');
   const statOf = (pid) => {
     const text = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
@@ -325,11 +375,14 @@ if (command === 'listen' || command === 'events') {
   }
 } else if (command === 'edit') {
   editCommand();
+} else if (command === 'tab-id') {
+  console.log(termuxTab(process.env.CLAUDE_CODE_SESSION_ID));
+  process.exit(0);
 } else if (command === 'sessions') {
   const socket = connect((event) => {
     if (event.event === 'sessions') {
       for (const session of event.sessions) {
-        console.log((session.green ? 'green' : 'grey ') + (session.selected ? ' *' : '  ') + ' ' + session.id.slice(0, 8) + '  ' + session.name + '  (' + session.messages + ' messages)');
+        console.log((session.green ? 'green' : 'grey ') + (session.selected ? ' *' : '  ') + ' ' + (rest[0] === '--full' ? session.id : session.id.slice(0, 8)) + '  ' + session.name + '  (' + session.messages + ' messages)');
       }
       process.exit(0);
     }

@@ -1,0 +1,33 @@
+// Checks rememberedTab() in client/pcphone.js without running the client: node test/client/tab-reattach-check.js
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const source = fs.readFileSync(path.join(__dirname, '..', '..', 'client', 'pcphone.js'), 'utf8');
+const start = source.indexOf('function rememberedTab(');
+const end = source.indexOf('\nfunction liveTermuxTab(');
+const rememberedTab = new Function('require', 'process', source.slice(start, end) + '\nreturn rememberedTab;')(require, process);
+let failures = 0;
+const check = (name, ok) => { if (!ok) { failures++; console.log('FAIL ' + name); } };
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tabs-'));
+const dead = () => false;
+const alive = () => true;
+const sid = '9333e1d5-b6fe-4bbe-a90c-d402bd6bcb82';
+
+check('first use returns the live id', rememberedTab(sid, 'tab-100-1', dead, dir) === 'tab-100-1');
+check('first use remembers it', fs.readFileSync(path.join(dir, sid), 'utf8').trim() === 'tab-100-1');
+check('same tab again', rememberedTab(sid, 'tab-100-1', dead, dir) === 'tab-100-1');
+check('new tab, old gone: reuse old', rememberedTab(sid, 'tab-200-2', dead, dir) === 'tab-100-1');
+check('file still holds the old id', fs.readFileSync(path.join(dir, sid), 'utf8').trim() === 'tab-100-1');
+check('new tab, old alive: own id', rememberedTab(sid, 'tab-300-3', alive, dir) === 'tab-300-3');
+check('then the new id is remembered', fs.readFileSync(path.join(dir, sid), 'utf8').trim() === 'tab-300-3');
+check('no session id: live', rememberedTab(undefined, 'tab-400-4', dead, dir) === 'tab-400-4');
+check('odd session id: live', rememberedTab('../x', 'tab-400-4', dead, dir) === 'tab-400-4');
+check('live is not a tab id: unchanged', rememberedTab(sid, sid, dead, dir) === sid);
+fs.writeFileSync(path.join(dir, 'other'), 'garbage\n');
+check('garbage file: live', rememberedTab('other', 'tab-500-5', dead, dir) === 'tab-500-5');
+const blocker = path.join(dir, 'a-file');
+fs.writeFileSync(blocker, 'x');
+check('unwritable folder: live', rememberedTab(sid, 'tab-600-6', dead, path.join(blocker, 'sub')) === 'tab-600-6');
+fs.rmSync(dir, { recursive: true, force: true });
+console.log('tab-reattach-check failures ' + failures);
+process.exit(failures ? 1 : 0);
