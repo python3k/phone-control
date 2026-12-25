@@ -8,7 +8,15 @@ final class StatusIcon {
     }
 
     static int resource(Context context) {
-        int icon = context.getResources().getIdentifier("ic_stat_waves", "drawable", context.getPackageName());
+        return drawable(context, "ic_stat_robot");
+    }
+
+    static int camera(Context context) {
+        return drawable(context, "ic_stat_robot_camera");
+    }
+
+    private static int drawable(Context context, String name) {
+        int icon = context.getResources().getIdentifier(name, "drawable", context.getPackageName());
         return icon != 0 ? icon : android.R.drawable.ic_btn_speak_now;
     }
 }

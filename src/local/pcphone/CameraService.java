@@ -337,7 +337,7 @@ public class CameraService extends Service {
         Intent turnOff = new Intent(this, CameraService.class).setAction(ACTION_TURN_OFF);
         PendingIntent turnOffIntent = PendingIntent.getService(this, 1, turnOff, PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(StatusIcon.resource(this))
+                .setSmallIcon(StatusIcon.camera(this))
                 .setContentTitle("Camera view is on")
                 .setContentText("The AI can see through the camera while the view is on. Tap the eye to stop.")
                 .setContentIntent(openIntent)
