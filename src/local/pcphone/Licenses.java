@@ -15,9 +15,10 @@ final class Licenses {
         "whisper.cpp and ggml, speech engine (MIT)",
         "OpenAI Whisper, speech models (MIT)",
         "Silero VAD, speech detector (MIT)",
-        "LLVM libc++, C++ library (Apache 2.0 with LLVM exceptions)"
+        "LLVM libc++, C++ library (Apache 2.0 with LLVM exceptions)",
+        "Google Play Services for AR (ARCore), ARCore Additional Terms"
     };
-    private static final String[] FILES = {"pc-phone.txt", "whisper.cpp.txt", "openai-whisper.txt", "silero-vad.txt", "llvm-libcxx.txt"};
+    private static final String[] FILES = {"pc-phone.txt", "whisper.cpp.txt", "openai-whisper.txt", "silero-vad.txt", "llvm-libcxx.txt", "arcore.txt"};
 
     private Licenses() {
     }

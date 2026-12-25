@@ -1,0 +1,3 @@
+This application runs on Google Play Services for AR (ARCore), which is provided by Google and governed by the Google Privacy Policy.
+
+The ARCore SDK client library (com.google.ar:core 1.58.0) is included in this app and is used under the ARCore Additional Terms of Service (https://developers.google.com/ar/develop/terms) and the Google APIs Terms of Service (https://developers.google.com/terms). Google Privacy Policy: https://policies.google.com/privacy

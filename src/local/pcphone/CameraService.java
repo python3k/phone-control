@@ -28,6 +28,8 @@ public class CameraService extends Service {
     private static final String CHANNEL_ID = "pcphone_camera";
     private static final int NOTIFICATION_ID = 2;
     private static final String ACTION_TURN_OFF = "local.pcphone.CAMERA_OFF";
+    static final String ACTION_ARPROBE = "local.pcphone.ARPROBE";
+    private static final String ACTION_ARPROBE_STOP = "local.pcphone.ARPROBE_STOP";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean capturing;
@@ -47,9 +49,19 @@ public class CameraService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        lens = CameraLens.WIDE;
+        if (intent != null && ACTION_ARPROBE_STOP.equals(intent.getAction())) {
+            ArProbe.stopAndWait("turned off in the notification");
+            return START_NOT_STICKY;
+        }
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL_ID, "PC Phone camera", NotificationManager.IMPORTANCE_LOW));
+        if (intent != null && ACTION_ARPROBE.equals(intent.getAction())) {
+            return startArProbe();
+        }
+        if (ArProbe.running()) {
+            ArProbe.stopAndWait("the camera view was turned on");
+        }
+        lens = CameraLens.WIDE;
         try {
             startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
         } catch (SecurityException | IllegalStateException refused) {
@@ -71,9 +83,39 @@ public class CameraService extends Service {
         return START_NOT_STICKY;
     }
 
+    // The probe opens the camera through ARCore instead of LiveCamera, so it runs only while the camera view is off.
+    private int startArProbe() {
+        boolean cameraViewOn = current == this || live != null;
+        try {
+            startForeground(NOTIFICATION_ID, cameraViewOn ? buildNotification() : buildArProbeNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
+        } catch (SecurityException | IllegalStateException refused) {
+            ArProbe.refused("camera service refused: " + refused.getClass().getSimpleName() + ": " + refused.getMessage());
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (cameraViewOn) {
+            ArProbe.refused(ArProbeCommand.CAMERA_BUSY);
+            return START_NOT_STICKY;
+        }
+        if (!ArProbe.start(this, this::afterArProbe)) {
+            AppLog.info("arprobe is already running");
+        }
+        return START_NOT_STICKY;
+    }
+
+    private void afterArProbe() {
+        mainHandler.post(() -> {
+            if (live == null && current != this) {
+                AppLog.info("camera service is about to stop: AR probe ended");
+                stopSelf();
+            }
+        });
+    }
+
     @Override
     public void onDestroy() {
         AppLog.info("camera service is stopping");
+        ArProbe.stopAndWait("the camera service is stopping");
         current = null;
         ready = false;
         floatingView = false;
@@ -331,13 +373,27 @@ public class CameraService extends Service {
         sendBroadcast(new Intent(VoiceService.ACTION_MODE_CHANGED).setPackage(getPackageName()));
     }
 
+    private Notification.Builder withCameraIcon() {
+        return new Notification.Builder(this, CHANNEL_ID).setSmallIcon(StatusIcon.camera(this));
+    }
+
+    private Notification buildArProbeNotification() {
+        Intent stop = new Intent(this, CameraService.class).setAction(ACTION_ARPROBE_STOP);
+        PendingIntent stopIntent = PendingIntent.getService(this, 2, stop, PendingIntent.FLAG_IMMUTABLE);
+        return withCameraIcon()
+                .setContentTitle("AR probe is running")
+                .setContentText("Debug test of ARCore tracking with the camera. It stops by itself after 10 minutes.")
+                .addAction(new Notification.Action.Builder(null, "Stop", stopIntent).build())
+                .setOngoing(true)
+                .build();
+    }
+
     private Notification buildNotification() {
         Intent open = new Intent(this, CameraModeActivity.class);
         PendingIntent openIntent = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);
         Intent turnOff = new Intent(this, CameraService.class).setAction(ACTION_TURN_OFF);
         PendingIntent turnOffIntent = PendingIntent.getService(this, 1, turnOff, PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(StatusIcon.camera(this))
+        return withCameraIcon()
                 .setContentTitle("Camera view is on")
                 .setContentText("The AI can see through the camera while the view is on. Tap the eye to stop.")
                 .setContentIntent(openIntent)

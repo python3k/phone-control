@@ -781,6 +781,9 @@ public class VoiceService extends Service {
                 } else if (VisionCommand.handles(command.trim())) {
                     String visionLine = command.trim();
                     mainHandler.post(() -> new VisionCommand(json -> sendTo(out, json)).run(visionLine));
+                } else if (ArProbeCommand.handles(command.trim())) {
+                    String probeLine = command.trim();
+                    mainHandler.post(() -> new ArProbeCommand(this, json -> sendTo(out, json)).run(probeLine));
                 } else if (DrawCommand.handles(command.trim())) {
                     String drawLine = command.trim();
                     mainHandler.post(() -> new DrawCommand(json -> sendTo(out, json)).run(drawLine));

@@ -305,6 +305,22 @@ pcphone draw clear                                 # remove everything (or --tar
   `draw_cleared`; `pcphone status` shows `draw_shapes` per target.
 - The assistant's own `pcphone shot` shows the drawings too; the panel's screenshot button hides them.
 
+## ARCore probe (debug)
+
+This application runs on Google Play Services for AR (ARCore), which is provided by Google and governed by the Google
+Privacy Policy. The ARCore SDK client library is used under the
+[ARCore Additional Terms of Service](https://developers.google.com/ar/develop/terms); the notice is also in the app
+under Settings, Licenses.
+
+The SDK is not in this repository. The build scripts read it from `ARCORE_AAR` (on the phone
+`/sdcard/libs/arcore/1.58.0/core-1.58.0.aar`), fetched once from Google's Maven
+(`https://dl.google.com/dl/android/maven2/com/google/ar/core/1.58.0/core-1.58.0.aar`) and checked against the SHA-256
+recorded in the script.
+
+`pcphone arprobe start|stop|status` is a debug-only test of ARCore tracking from the camera service. It never starts by
+itself, refuses while the camera view is on, logs one `arprobe` line per second to the app log and stops after 10
+minutes.
+
 ## Checks
 
 Each file in `test/local/pcphone/` is a small Java program with a `main` method that checks one of the app's rules.

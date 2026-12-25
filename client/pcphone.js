@@ -56,6 +56,7 @@ const usage = [
   'pcphone vision on|off|status|clear              vision transcription (the floating panel\'s scan button): while on, every camera picture (interval pictures = continuous, the camera button = one-shot) joins one first-in-first-out queue for the AI; clear forgets the queue and every object known in this session; prints the vision status',
   'pcphone translation on|off                     with vision on, also translate text objects into English (off by default); turning it on queues the known texts for translation',
   'pcphone vision-result ID -|JSON               the objects found in item ID: {"objects":[{"label":"..","kind":"text|object","text":"original words","translation":"English, only when the item says translate","detail":"..","box":{"x":..,"y":..,"w":..,"h":..},"same_as":KNOWN_ID}]}, box 0..1 of the picture; label people only "person"; - reads stdin',
+  'pcphone arprobe start|stop|status             debug only: ARCore tracking test; start refuses while the camera view is on, logs one "arprobe" line per second to the app log (pcphone log), stops by itself after 10 minutes; status prints tracking, pose, fps, first_tracking_ms, depth, native_heap_mb and error as JSON',
   'pcphone vision-skip ID                        give up on item ID (nothing found or not readable); the next item comes',
   'pcphone job list | show ID | edit ID [options of add] | remove ID | on ID | off ID   list, show (full prompt and history), change, delete, switch a scheduled job on or off; one JSON line per job'
 ].join('\n');
@@ -470,6 +471,8 @@ if (command === 'listen' || command === 'events') {
   drawCommand();
 } else if (command === 'vision' || command === 'translation') {
   visionStatusCommand();
+} else if (command === 'arprobe') {
+  arprobeCommand();
 } else if (command === 'vision-result') {
   visionAnswerCommand('vision_result');
 } else if (command === 'vision-skip') {
@@ -1003,6 +1006,22 @@ function visionStatusCommand() {
     }
   }, () => process.exit(0));
   socket.write(command + ' ' + choice + '\n');
+  exitWithoutAnswerAfter(15000);
+}
+
+function arprobeCommand() {
+  const choice = rest[0] || 'status';
+  if (!['start', 'stop', 'status'].includes(choice)) {
+    console.error('pcphone arprobe start|stop|status');
+    process.exit(1);
+  }
+  const socket = connect((event) => {
+    if (event.event === 'arprobe') {
+      console.log(JSON.stringify(event));
+      process.exit(event.ok ? 0 : 1);
+    }
+  }, () => process.exit(0));
+  socket.write('arprobe ' + choice + '\n');
   exitWithoutAnswerAfter(15000);
 }
 
