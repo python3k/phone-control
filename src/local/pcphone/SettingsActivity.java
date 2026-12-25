@@ -30,7 +30,7 @@ public class SettingsActivity extends Activity {
 
     private static final long SERVICE_START_WAIT_MS = 700;
     static final String AR_ANCHOR_TITLE = "Anchor boxes in 3D (AR)";
-    static final String AR_ANCHOR_NOTE = "Uses about 250 MB memory and more battery";
+    static final String AR_ANCHOR_NOTE = "Parked, off by default. For Scan frame only; figures use AR without it. Uses about 250 MB memory and more battery";
 
     private LinearLayout rows;
     private String languages = LanguageAllowList.AUTO;

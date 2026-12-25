@@ -204,7 +204,7 @@ final class VisionMode {
     // While AR runs, each box of the result is anchored where its picture saw it; same_as or a refined object
     // replaces that object's anchor.
     private void anchor(List<VisionResult.Found> found, VisionStore.Merge merge, ArCapture capture) {
-        if (!CameraService.arRunning()) {
+        if (!arAnchoring()) {
             return;
         }
         CameraService.arKeepOnly(store.ids());
@@ -227,10 +227,18 @@ final class VisionMode {
         AppLog.info("vision ar anchored=" + anchored + " approx=" + approx + " depth=" + (capture.depth == null ? "none" : capture.depthWidth + "x" + capture.depthHeight));
     }
 
+    // Also while AR runs only for a figure: the redraw keeps the AR chip and the drawn figures in step.
     void arFrame() {
-        if (on) {
-            redraw(true);
-        }
+        redraw(true);
+    }
+
+    // Vision boxes follow AR only with the AR switch on; AR run for a figure alone leaves Scan frame as P1.
+    private boolean arAnchoring() {
+        return CameraService.arRunning() && context != null && VoiceService.arAnchorOn(context);
+    }
+
+    private ArView visionArView() {
+        return arAnchoring() ? CameraService.arView() : null;
     }
 
     void arChanged() {
@@ -261,7 +269,7 @@ final class VisionMode {
     JSONObject status(String eventName) {
         return json(eventName).put("vision_on", on).put("translation_on", translationOn).put("vision_queue", waitingNow)
             .put("vision_busy", busyNow).put("vision_known", knownNow).put("vision_dropped", droppedNow)
-            .put("vision_listener", listenerNow).put("vision_placement", CameraService.arView() != null ? ArPlacement.NAME : StationaryPlacement.NAME)
+            .put("vision_listener", listenerNow).put("vision_placement", visionArView() != null ? ArPlacement.NAME : StationaryPlacement.NAME)
             .put("vision_sensor", orientation != null && orientation.available())
             .put("vision_fov_deg", Math.round(CameraService.currentFov().longSideDegrees()))
             .put("vision_fov_source", CameraService.currentFov().source).json;
@@ -330,7 +338,7 @@ final class VisionMode {
             stateChanged();
             return;
         }
-        line.put("known", item.ar != null && CameraService.arView() != null ? knownInAr(item.ar) : knownIn(item.pose));
+        line.put("known", item.ar != null && visionArView() != null ? knownInAr(item.ar) : knownIn(item.pose));
         CapturedPhoto photo = pictures.get(item.id);
         if (photo == null) {
             finish(item.id);
@@ -368,7 +376,7 @@ final class VisionMode {
 
     private JSONArray knownInAr(ArCapture capture) {
         JSONArray known = new JSONArray();
-        ArView view = CameraService.arView();
+        ArView view = visionArView();
         for (VisionObject object : store.all()) {
             float[] points = view == null ? null : view.anchors.get(object.id);
             VisionBox box = points == null ? null : ArPlacement.place(points, capture);
@@ -444,7 +452,7 @@ final class VisionMode {
             return;
         }
         forcePending = false;
-        ArView arView = CameraService.arView();
+        ArView arView = visionArView();
         if (on && arView != null) {
             drawnRotation = null;
             drawnAtMs = now;
@@ -457,7 +465,15 @@ final class VisionMode {
             diagAtMs = now;
             logView(view, rotation, now);
         }
-        if (!on || view == null || rotation == null) {
+        if (!on) {
+            drawnRotation = null;
+            drawnAtMs = now;
+            ArStatus.Mode mode = ArStatus.mode();
+            DrawingBoard.shared.showVision(VisionOverlay.marks(java.util.Collections.<VisionStore.Placed>emptyList(), false,
+                ArStatus.figureChip(mode, ArStatus.reason()), ArStatus.dot(mode), false));
+            return;
+        }
+        if (view == null || rotation == null) {
             drawnRotation = null;
             drawnAtMs = now;
             DrawingBoard.shared.showVision(java.util.Collections.<VisionMark>emptyList());
@@ -473,7 +489,7 @@ final class VisionMode {
         String chip = VisionOverlay.chip(queue.busy(), queue.waitingCount(), queue.waitingOf(VisionKind.SNAPSHOT), store.size(),
             frames != null && frames.intervalOn(), listeners.present());
         ArStatus.Mode arMode = ArStatus.mode();
-        String arChip = ArStatus.chip(arMode, ArStatus.reason(), store.size());
+        String arChip = context != null && VoiceService.arAnchorOn(context) ? ArStatus.chip(arMode, ArStatus.reason(), store.size()) : null;
         DrawingBoard.shared.showVision(VisionOverlay.marks(store.placedIn(pose, placement), translationOn,
             arChip == null ? chip : arChip, arChip == null ? 0 : ArStatus.dot(arMode), false));
     }

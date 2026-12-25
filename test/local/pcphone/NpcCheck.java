@@ -29,6 +29,10 @@ public final class NpcCheck {
         drawnInTheOverlay();
         statusAndCommand();
         noticesPresent();
+        readyTextFollowsAr();
+        attachStartsArWithoutVision();
+        nothingFromTheFigureReachesTheAi();
+        arIndicatorInThePane();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -198,7 +202,10 @@ public final class NpcCheck {
         String place = body(stage, "boolean placeAt(");
         expect("upright point turned to the AR image", true, place.contains("ArMath.uprightToSensor(across, down, turn)"));
         expect("asks the AR session", true, place.contains("CameraService.npcPlace("));
-        expect("hint without AR", true, place.contains("NEEDS_AR_TEXT") && stage.contains("\"Turn on Scan frame (AR) to place\""));
+        expect("no Scan frame hint any more", false, stage.contains("Scan frame (AR)"));
+        expect("tap before tracking is kept", true, place.contains("view == null || !view.tracking") && place.contains("tapWaiting = new double[] {across, down, turn};"));
+        String arChanged = body(stage, "void arChanged()");
+        expect("kept tap placed once tracking", true, arChanged.contains("view.tracking") && arChanged.contains("placeAt(tap[0], tap[1], (int) tap[2]);"));
         String ar = read("src/local/pcphone/ArVision.java");
         String placeNpc = body(ar, "void placeNpc(");
         expect("hit test first", true, placeNpc.indexOf("hitTest(frame") >= 0 && placeNpc.indexOf("hitTest(frame") < placeNpc.indexOf("depthAt(frame"));
@@ -280,9 +287,66 @@ public final class NpcCheck {
         }
     }
 
+    private static void readyTextFollowsAr() {
+        expect("starting", "AR starting \u2014 move the phone slowly", NpcMath.readyText(ArStatus.Mode.STARTING, ""));
+        expect("being switched on", ArStatus.STARTING_TEXT, NpcMath.readyText(ArStatus.Mode.OFF, ""));
+        expect("tracking", NpcStage.READY_TEXT, NpcMath.readyText(ArStatus.Mode.TRACKING, ""));
+        expect("lost", "AR lost \u2014 too dark", NpcMath.readyText(ArStatus.Mode.LOST, "too dark"));
+        expect("unavailable", "AR not available: ARCore not installed", NpcMath.readyText(ArStatus.Mode.UNAVAILABLE, "ARCore not installed"));
+        expect("figure chip without a known count", "AR tracking", ArStatus.figureChip(ArStatus.Mode.TRACKING, ""));
+        expect("figure chip while starting", ArStatus.STARTING_TEXT, ArStatus.figureChip(ArStatus.Mode.STARTING, ""));
+        expect("no figure chip when off", null, ArStatus.figureChip(ArStatus.Mode.OFF, ""));
+    }
+
+    private static void attachStartsArWithoutVision() {
+        String stage = read("src/local/pcphone/NpcStage.java");
+        String changed = body(stage, "private void changed()");
+        expect("a figure cutting, waiting, placing or placed asks for AR", true,
+            changed.contains("pending != null || state == State.CUTTING || state == State.PLACING || !placed.isEmpty()"));
+        expect("the camera is told", true, changed.contains("CameraService.npcChanged();"));
+        String camera = read("src/local/pcphone/CameraService.java");
+        expect("npcChanged re-evaluates AR", true, body(camera, "static void npcChanged()").contains("visionChanged();"));
+        expect("AR asked by a figure alone", true, body(camera, "private boolean arAsked()").contains("NpcStage.shared.wantsAr()"));
+        expect("AR stops when nothing asks", true, body(camera, "private void updateArMode()").contains("leaveAr(!asked ?"));
+        expect("camera does not switch Scan frame on", false, camera.contains("VisionMode.shared.setOn("));
+        String page = read("src/local/pcphone/ConversationActivity.java");
+        String result = body(page, "protected void onActivityResult(");
+        expect("picked photo goes to the cut-out", true, result.contains("NpcStage.shared.upload(data.getData());"));
+        expect("picked photo does not touch vision", false, result.contains("Vision") || result.contains("TOGGLE"));
+        expect("attach button does not touch vision", false, body(page, "private void pickNpcPicture()").contains("Vision"));
+        String vision = read("src/local/pcphone/VisionMode.java");
+        String redraw = body(vision, "private void redraw(");
+        expect("AR chip for a figure with Scan frame off", true, redraw.contains("ArStatus.figureChip(mode, ArStatus.reason())"));
+        expect("AR frames redraw with Scan frame off", false, body(vision, "void arFrame()").contains("if (on)"));
+    }
+
+    private static void nothingFromTheFigureReachesTheAi() {
+        String[] files = {"NpcStage", "NpcCutout", "NpcMath", "NpcFigure", "NpcCommand"};
+        String[] banned = {"VisionMode", "VisionItem", "VisionQueue", "pictureTaken", "CameraFrames", "takePicture", "takeNewPhoto", "toggleInterval"};
+        for (String file : files) {
+            String source = read("src/local/pcphone/" + file + ".java");
+            for (String word : banned) {
+                expect(file + " stays away from " + word, false, source.contains(word));
+            }
+        }
+        String vision = read("src/local/pcphone/VisionMode.java");
+        expect("vision queue still only while Scan frame is on", true, body(vision, "void pictureTaken(").contains("if (!on || orientation == null)"));
+        expect("vision anchoring needs the AR switch", true, body(vision, "private boolean arAnchoring()").contains("VoiceService.arAnchorOn(context)"));
+    }
+
+    private static void arIndicatorInThePane() {
+        String page = read("src/local/pcphone/ConversationActivity.java");
+        expect("small AR text", true, body(page, "private View arBadge()").contains("text(\"AR\", 11, GREY)"));
+        expect("in the pane", true, page.contains("cameraPane.addView(arBadge(), arBadgePlace());"));
+        expect("top corner", true, body(page, "private FrameLayout.LayoutParams arBadgePlace()").contains("Gravity.END | Gravity.TOP"));
+        String show = body(page, "private void showArBadge()");
+        expect("green while AR runs, grey otherwise", true, show.contains("CameraService.arRunning()") && show.contains("running ? GREEN : GREY"));
+        expect("follows camera changes", true, body(page, "private void showVisionButtons()").contains("showArBadge();"));
+    }
+
     private static void expect(String name, Object wanted, Object actual) {
         checks++;
-        if (!wanted.equals(actual)) {
+        if (wanted == null ? actual != null : !wanted.equals(actual)) {
             failures++;
             System.out.println("FAIL " + name + ": wanted " + wanted + ", got " + actual);
         }

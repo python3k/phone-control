@@ -109,6 +109,7 @@ public class ConversationActivity extends Activity {
     private ImageView npcThumb;
     private View npcDiscard;
     private TextView npcText;
+    private TextView arBadge;
     private final Runnable npcChanged = this::showNpcTray;
     private GlyphView translationIcon;
     private PreviewFrame shownFrame;
@@ -692,6 +693,7 @@ public class ConversationActivity extends Activity {
         right.setMarginEnd(dp(12));
         cameraPane.addView(buttons, right);
         cameraPane.addView(npcTray(), npcTrayPlace());
+        cameraPane.addView(arBadge(), arBadgePlace());
         return cameraPane;
     }
 
@@ -732,6 +734,29 @@ public class ConversationActivity extends Activity {
         beside.setMarginStart(dp(8));
         npcTray.addView(npcText, beside);
         return npcTray;
+    }
+
+    // A small "AR" in the pane's top right: green while ARCore has the camera, grey otherwise.
+    private View arBadge() {
+        arBadge = text("AR", 11, GREY);
+        arBadge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        arBadge.setShadowLayer(dp(2), 0, 0, Color.BLACK);
+        arBadge.setContentDescription("AR off");
+        return arBadge;
+    }
+
+    private FrameLayout.LayoutParams arBadgePlace() {
+        FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        place.gravity = Gravity.END | Gravity.TOP;
+        place.setMarginEnd(dp(10));
+        place.topMargin = dp(6);
+        return place;
+    }
+
+    private void showArBadge() {
+        boolean running = CameraService.arRunning();
+        arBadge.setTextColor(running ? GREEN : GREY);
+        arBadge.setContentDescription(running ? "AR on" : "AR off");
     }
 
     private FrameLayout.LayoutParams npcTrayPlace() {
@@ -884,6 +909,7 @@ public class ConversationActivity extends Activity {
         npcButton.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
         npcButton.setEnabled(cameraOn);
         showNpcTray();
+        showArBadge();
     }
 
     private void showCameraFrame(PreviewFrame frame) {

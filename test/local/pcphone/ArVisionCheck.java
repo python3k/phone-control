@@ -22,7 +22,7 @@ public final class ArVisionCheck {
         boxSizeSurvivesTheRoundTrip();
         speedGateHysteresis();
         chipTexts();
-        settingDefaultsOnWithConfigKey();
+        settingDefaultsOffWithConfigKey();
         scanFrameStartsAr();
         autoPause();
         planeFindingDisabled();
@@ -154,27 +154,34 @@ public final class ArVisionCheck {
         expect("amber when moving", ArStatus.AMBER, ArStatus.dot(ArStatus.Mode.MOVING));
     }
 
-    private static void settingDefaultsOnWithConfigKey() {
+    private static void settingDefaultsOffWithConfigKey() {
         String voice = read("src/local/pcphone/VoiceService.java");
-        expect("default on", true, voice.contains("static final boolean AR_ANCHOR_DEFAULT = true;"));
+        expect("default off (AR vision parked)", true, voice.contains("static final boolean AR_ANCHOR_DEFAULT = false;"));
         expect("stored key", true, voice.contains("static final String AR_ANCHOR_KEY = \"ar_anchor\";"));
         expect("config key", true, voice.contains("} else if (trimmed.startsWith(\"config ar-anchor \")) {"));
         expect("config tells the camera", true, body(voice, "private void setArAnchor(").contains("CameraService.arSettingChanged();"));
         String settings = read("src/local/pcphone/SettingsActivity.java");
         expect("switch title", true, settings.contains("\"Anchor boxes in 3D (AR)\""));
-        expect("small print", true, settings.contains("\"Uses about 250 MB memory and more battery\""));
+        expect("small print says parked and off", true, settings.contains("\"Parked, off by default. For Scan frame only; figures use AR without it. Uses about 250 MB memory and more battery\""));
         expect("same command as pcphone config", true, body(settings, "private View arAnchorRow(").contains("\"config ar-anchor \", \"on\", \"off\""));
-        expect("default on in the screen", true, settings.contains("stored.getBoolean(VoiceService.AR_ANCHOR_KEY, VoiceService.AR_ANCHOR_DEFAULT)"));
+        expect("default in the screen", true, settings.contains("stored.getBoolean(VoiceService.AR_ANCHOR_KEY, VoiceService.AR_ANCHOR_DEFAULT)"));
         expect("client usage", true, read("client/pcphone.js").contains("ar-anchor on|off"));
     }
 
     private static void scanFrameStartsAr() {
         String service = read("src/local/pcphone/CameraService.java");
         String wanted = body(service, "private boolean arWanted()");
-        expect("needs Scan frame", true, wanted.contains("VisionMode.shared.on()"));
-        expect("needs the switch", true, wanted.contains("VoiceService.arAnchorOn(this)"));
-        expect("needs the camera", true, wanted.contains("current == this"));
+        String visionAsks = body(service, "private boolean visionArAsked()");
+        expect("vision AR needs Scan frame", true, visionAsks.contains("VisionMode.shared.on()"));
+        expect("vision AR needs the switch", true, visionAsks.contains("VoiceService.arAnchorOn(this)"));
+        expect("asked by vision or a figure", true, body(service, "private boolean arAsked()").contains("visionArAsked() || NpcStage.shared.wantsAr()"));
+        expect("needs the camera", true, wanted.contains("current == this") && wanted.contains("arAsked()"));
         String vision = read("src/local/pcphone/VisionMode.java");
+        String anchoring = body(vision, "private boolean arAnchoring()");
+        expect("vision boxes follow AR only with the switch", true, anchoring.contains("CameraService.arRunning()") && anchoring.contains("VoiceService.arAnchorOn(context)"));
+        expect("result anchoring gated by the switch", true, body(vision, "private void anchor(").contains("if (!arAnchoring())"));
+        expect("redraw uses the gated AR view", true, body(vision, "private void redraw(").contains("ArView arView = visionArView();"));
+        expect("VisionMode asks CameraService.arView only through the gate", 1, count(vision, "CameraService.arView()"));
         expect("Scan frame tells the camera", true, body(vision, "String setOn(boolean wanted, String why)").contains("CameraService.visionChanged();"));
         String update = body(service, "private void updateArMode()");
         expect("starts AR", true, update.contains("enterAr();"));

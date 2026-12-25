@@ -96,7 +96,7 @@ public class VoiceService extends Service {
     static final String ECHO_CANCELLER_KEY = "echo_canceller";
     static final boolean ECHO_CANCELLER_DEFAULT = true;
     static final String AR_ANCHOR_KEY = "ar_anchor";
-    static final boolean AR_ANCHOR_DEFAULT = true;
+    static final boolean AR_ANCHOR_DEFAULT = false;
     private static final long REJECTED_CONNECTION_DELAY_MS = 1000;
     static final String ACTION_TOGGLE_MICROPHONE = "local.pcphone.TOGGLE_MICROPHONE";
     private static final long PROCESS_KILL_DELAY_MS = 500;

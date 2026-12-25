@@ -194,39 +194,50 @@ public class CameraService extends Service {
         }
     }
 
-    // AR runs while Scan frame is on with the camera, the AR switch is on, ARCore did not fail in this Scan frame run
-    // and the phone is not moving faster than walking.
+    static void npcChanged() {
+        visionChanged();
+    }
+
+    // AR is asked for by Scan frame with the AR switch on (AR vision, parked) or by a figure waiting or placed (AR NPC).
+    private boolean arAsked() {
+        return visionArAsked() || NpcStage.shared.wantsAr();
+    }
+
+    private boolean visionArAsked() {
+        return VisionMode.shared.on() && VoiceService.arAnchorOn(this);
+    }
+
+    // AR runs while it is asked for with the camera on, ARCore did not fail since it was asked for and the phone is not
+    // moving faster than walking.
     private boolean arWanted() {
-        return current == this && VisionMode.shared.on() && VoiceService.arAnchorOn(this) && !arRefused
-            && !speedGate.paused(SystemClock.uptimeMillis());
+        return current == this && arAsked() && !arRefused && !speedGate.paused(SystemClock.uptimeMillis());
     }
 
     private void updateArMode() {
         if (current != this) {
             return;
         }
-        boolean visionOn = VisionMode.shared.on();
-        boolean settingOn = VoiceService.arAnchorOn(this);
-        if (!visionOn) {
+        boolean asked = arAsked();
+        if (!asked) {
             arRefused = false;
             arRefusedReason = "";
             speedGate.reset();
         }
-        watchSpeed(visionOn && settingOn);
+        watchSpeed(asked);
         boolean wanted = arWanted();
         if (wanted && ar == null && !arSwitching) {
             enterAr();
         } else if (!wanted && ar != null) {
-            leaveAr(!visionOn ? "Scan frame off" : !settingOn ? "the AR switch is off" : arRefused ? "AR failed" : "moving fast");
+            leaveAr(!asked ? "no figure and no AR Scan frame" : arRefused ? "AR failed" : "moving fast");
         }
         if (ar == null && !arSwitching) {
-            showIdleArState(visionOn, settingOn);
+            showIdleArState(asked);
         }
     }
 
-    private void showIdleArState(boolean visionOn, boolean settingOn) {
+    private void showIdleArState(boolean asked) {
         ArStatus.Mode before = ArStatus.mode();
-        if (!visionOn || !settingOn) {
+        if (!asked) {
             ArStatus.set(ArStatus.Mode.OFF, "");
         } else if (arRefused) {
             ArStatus.set(ArStatus.Mode.UNAVAILABLE, arRefusedReason);
@@ -236,6 +247,7 @@ public class CameraService extends Service {
         if (before != ArStatus.mode()) {
             announceChange();
             VisionMode.shared.arChanged();
+            NpcStage.shared.arChanged();
         }
     }
 
@@ -319,7 +331,10 @@ public class CameraService extends Service {
 
             @Override
             public void viewChanged() {
-                mainHandler.post(VisionMode.shared::arFrame);
+                mainHandler.post(() -> {
+                    VisionMode.shared.arFrame();
+                    NpcStage.shared.arChanged();
+                });
             }
 
             @Override
@@ -332,6 +347,7 @@ public class CameraService extends Service {
                 mainHandler.post(() -> {
                     announceChange();
                     VisionMode.shared.arChanged();
+                    NpcStage.shared.arChanged();
                 });
             }
 
@@ -374,7 +390,7 @@ public class CameraService extends Service {
             return;
         }
         DrawingBoard.shared.cameraChanged("ar");
-        showIdleArState(VisionMode.shared.on(), VoiceService.arAnchorOn(this));
+        showIdleArState(arAsked());
         VisionMode.shared.arChanged();
         if (arWanted()) {
             enterAr();

@@ -24,6 +24,7 @@ import java.util.concurrent.Executors;
 
 // NPCs for the session: a picture the user uploads is cut out ahead of time on a worker thread and kept ready; a tap
 // on the camera picture anchors it there with ARCore and the overlay draws it as an upright billboard each AR frame.
+// A figure waiting or placed asks the camera for AR by itself, without Scan frame; nothing here reaches the AI.
 // Everything is transient: it goes when the conversation or session ends, the camera turns off, or (for placed ones)
 // AR ends. Main thread only, except the status getters and sprites().
 final class NpcStage {
@@ -67,7 +68,7 @@ final class NpcStage {
     static final int MAX_SIDE = 1600;
     static final String CUTTING_TEXT = "Cutting out\u2026";
     static final String READY_TEXT = "Tap a spot to place";
-    static final String NEEDS_AR_TEXT = "Turn on Scan frame (AR) to place";
+    static final String UNAVAILABLE_TEXT = "AR not available: ";
     static final String PLACING_TEXT = "Placing\u2026";
     private static final String CACHE_FOLDER = "npc";
 
@@ -84,6 +85,9 @@ final class NpcStage {
     private long nextId = 1;
     private int generation;
     private volatile boolean pendingNow;
+    private volatile boolean wantsArNow;
+    private double[] tapWaiting;
+    private String shownMessage = "";
     private volatile long cutoutMs;
     private volatile double heightM = DEFAULT_HEIGHT_M;
 
@@ -112,12 +116,17 @@ final class NpcStage {
         return state;
     }
 
-    // What the pane shows next to the thumbnail; empty when nothing.
+    // What the pane shows next to the thumbnail; empty when nothing. A ready figure follows AR's state.
     String message() {
-        if (state == State.READY && NEEDS_AR_TEXT.equals(message) && CameraService.arView() != null) {
-            return READY_TEXT;
+        if (state == State.READY && READY_TEXT.equals(message)) {
+            return NpcMath.readyText(ArStatus.mode(), ArStatus.reason());
         }
         return message;
+    }
+
+    // True while a figure is being cut out, waits to be placed or stands placed: the camera then runs AR for it.
+    boolean wantsAr() {
+        return wantsArNow;
     }
 
     Bitmap pendingPicture() {
@@ -165,6 +174,7 @@ final class NpcStage {
         int ticket = ++generation;
         long id = nextId++;
         pending = null;
+        tapWaiting = null;
         show(State.CUTTING, CUTTING_TEXT);
         ContentResolver resolver = context.getContentResolver();
         File cache = new File(context.getCacheDir(), CACHE_FOLDER);
@@ -191,19 +201,25 @@ final class NpcStage {
     void discardPending() {
         generation++;
         pending = null;
+        tapWaiting = null;
         show(State.IDLE, "");
         AppLog.info("npc pending discarded");
     }
 
     // A tap at upright picture shares of the shown frame; true when it was taken as a place for the waiting figure.
+    // Before AR tracks, the latest tap is kept and placed once it does.
     boolean placeAt(double across, double down, int turn) {
         if (pending == null || state == State.PLACING) {
             return false;
         }
-        if (CameraService.arView() == null) {
-            show(State.READY, NEEDS_AR_TEXT);
+        ArView view = CameraService.arView();
+        if (view == null || !view.tracking) {
+            tapWaiting = new double[] {across, down, turn};
+            AppLog.info("npc tap kept until AR tracks");
+            changed();
             return true;
         }
+        tapWaiting = null;
         NpcFigure figure = pending;
         double[] sensor = ArMath.uprightToSensor(across, down, turn);
         int ticket = generation;
@@ -211,11 +227,26 @@ final class NpcStage {
             (feet, camera, source) -> handler.post(() -> placedAt(ticket, figure, feet, camera, source)),
             why -> handler.post(() -> notPlaced(ticket, why)));
         if (!asked) {
-            show(State.READY, NEEDS_AR_TEXT);
+            tapWaiting = new double[] {across, down, turn};
+            show(State.READY, READY_TEXT);
             return true;
         }
         show(State.PLACING, PLACING_TEXT);
         return true;
+    }
+
+    // AR's state or frame changed: a tap kept while AR was starting is placed once it tracks, and the pane follows.
+    void arChanged() {
+        double[] tap = tapWaiting;
+        ArView view = CameraService.arView();
+        if (tap != null && state == State.READY && view != null && view.tracking) {
+            placeAt(tap[0], tap[1], (int) tap[2]);
+            return;
+        }
+        String shown = message();
+        if (!shown.equals(shownMessage)) {
+            changed();
+        }
     }
 
     // A long press at upright picture shares of a picture of this size; true when a placed NPC there was removed.
@@ -282,7 +313,7 @@ final class NpcStage {
             placed.clear();
             publishPlaced();
             if (state == State.PLACING) {
-                show(State.READY, NEEDS_AR_TEXT);
+                show(State.READY, READY_TEXT);
             } else {
                 changed();
             }
@@ -294,6 +325,7 @@ final class NpcStage {
         boolean had = pending != null || !placed.isEmpty() || state != State.IDLE;
         generation++;
         pending = null;
+        tapWaiting = null;
         placed.clear();
         publishPlaced();
         CameraService.npcRemoveAll(reason);
@@ -319,7 +351,7 @@ final class NpcStage {
         }
         cutoutMs = took;
         pending = figure;
-        show(State.READY, CameraService.arView() == null ? NEEDS_AR_TEXT : READY_TEXT);
+        show(State.READY, READY_TEXT);
     }
 
     private void cutFailed(int ticket, String why) {
@@ -337,6 +369,7 @@ final class NpcStage {
         placed.put(figure.id, new Placed(figure, NpcMath.azimuthDegrees(feet, camera)));
         publishPlaced();
         pending = null;
+        tapWaiting = null;
         AppLog.info(String.format(java.util.Locale.ROOT, "npc placed id=%d source=%s feet=%.2f,%.2f,%.2f height=%.2f", figure.id, source, feet[0], feet[1], feet[2], heightM));
         show(State.IDLE, "");
     }
@@ -357,6 +390,13 @@ final class NpcStage {
 
     private void changed() {
         pendingNow = pending != null;
+        shownMessage = message();
+        boolean wanted = pending != null || state == State.CUTTING || state == State.PLACING || !placed.isEmpty();
+        if (wanted != wantsArNow) {
+            wantsArNow = wanted;
+            AppLog.info("npc " + (wanted ? "asks for AR" : "no longer needs AR"));
+            CameraService.npcChanged();
+        }
         for (Runnable listener : new ArrayList<>(listeners)) {
             listener.run();
         }

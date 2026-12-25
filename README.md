@@ -347,7 +347,10 @@ Status: parked on the `ar-vision` branch, not installed, kept for reference unti
 suits interacting with a still room on foot. It does not suit driving or a moving camera: nothing there stays put
 long enough to be worth anchoring.
 
-What it does: with Settings, Camera, "Anchor boxes in 3D (AR)" on (the default; `pcphone config ar-anchor on|off`),
+Off by default on `ar-npc`: Scan frame works as P1 (no AR) unless the switch below is turned on. The code stays for
+reference. AR for figures (AR NPC, below) does not need it.
+
+What it does: with Settings, Camera, "Anchor boxes in 3D (AR)" on (off by default; `pcphone config ar-anchor on|off`),
 switching Scan frame on while the camera is on hands the camera to ARCore. The boxes of vision transcription then stay
 on their objects as the phone moves and turns, instead of drifting as the 3DoF placement does when you walk. Scan frame
 off, the switch off, the camera off or the camera service stopping all bring back the normal camera. With the switch off
@@ -384,7 +387,7 @@ How it works:
 Status fields: `ar_anchor` (the switch), `ar_mode` (`off`, `starting`, `tracking`, `lost`, `paused`, `moving`,
 `unavailable`), `ar_reason` and `ar_anchors`. The app log has `ar heap MB` every 10 s,
 `vision ar anchored=N approx=M`, and `vision diag ar placed=a/b first=(x,y) pose=x,y,z` every second.
-`pcphone arprobe` refuses while AR vision runs.
+`pcphone arprobe` refuses while AR runs (AR vision or a figure).
 
 Measured with the probe on a Galaxy S21+ (Android 14): a plain session with an offscreen GL context works from the
 camera service, tracking after about 1.6 s, about 30 fps, depth `AUTOMATIC` available. The native heap swung between
@@ -398,7 +401,7 @@ may move during the roughly one-second pause.
 
 To test it on the phone later (needs the user's yes before installing):
 
-1. Build and install this branch. Check `ar_anchor` is true in `pcphone status`.
+1. Build and install this branch. Run `pcphone config ar-anchor on` and check `ar_anchor` is true in `pcphone status`.
 2. In a lit, textured room: camera on, Scan frame on. The chip should go from amber "AR starting" to green "AR
    tracking" within a few seconds, and `ar_mode` should read `tracking`.
 3. Turn on interval pictures and let an AI answer a few items. Walk sideways about a metre and turn back: the boxes
@@ -412,16 +415,28 @@ To test it on the phone later (needs the user's yes before installing):
 ## AR NPC
 
 Status: on the `ar-npc` branch, built on AR vision; not merged. Everything runs on the phone, offline, with no cloud
-AI.
+AI: no picture of this flow goes to the AI, and it uses neither Scan frame nor object detection.
 
-What it does: in a conversation with the camera pane open, the figure button (a person with a plus, last in the
-pane's column) opens Android's photo picker. The picture is cut out on the phone: the most salient subject (usually
-the person) on a transparent background, trimmed to its edges. A thumbnail appears at the pane's bottom left with an
-X to discard it, and the chip beside it reads "Cutting out...", then "Tap a spot to place". With Scan frame on and AR
-tracking, a tap on the camera picture anchors the figure there: it stands upright on that spot, always facing the
-camera, 1.7 m tall by default, and stays put while you walk around; it leaves the picture when you turn away and comes
-back when you turn back. Long press on it removes it. Without AR the tap only shows "Turn on Scan frame (AR) to place";
-AR is not started for you (Scan frame also starts vision transcription).
+How to use it:
+
+1. Open a conversation and turn the camera on (the eye), so the camera pane shows.
+2. Tap the figure button (a person with a plus, last in the pane's column) and pick a photo in Android's photo picker.
+3. The photo is cut out on the phone: the most salient subject (usually the person) on a transparent background,
+   trimmed to its edges. A thumbnail appears at the pane's bottom left with an X to discard it; the chip beside it
+   reads "Cutting out...". At the same moment AR starts by itself: the small "AR" at the pane's top right turns green
+   and the chip at the top left reads "AR starting — move the phone slowly".
+4. Move the phone slowly over a lit, textured spot until the chip reads "AR tracking" and the tray reads "Tap a spot to
+   place".
+5. Tap a spot on the floor in the camera picture. The figure stands upright on that spot, always facing the camera,
+   1.7 m tall by default, and stays put while you walk around; it leaves the picture when you turn away and comes back
+   when you turn back. A tap made while AR is still starting is kept (the latest one counts) and placed as soon as AR
+   tracks. Long press on a placed figure removes it.
+
+AR runs while a figure is being cut out, waits to be placed or stands placed. It stops when the last figure is
+discarded (X), removed (long press) or cleared (`pcphone npc clear`), when the camera turns off and when the
+conversation or session ends, unless Scan frame with the AR switch on (AR vision, parked) still wants it. If ARCore
+cannot run, the tray reads "AR not available: ..." and the figure cannot be placed. Above walking speed AR pauses
+("AR paused — moving fast") and placed figures go.
 
 How it works:
 
@@ -439,8 +454,13 @@ How it works:
   shrinks with distance and turns with the phone's roll. Faded while tracking is lost.
 - Views: each figure keeps a list of pictures by angle around it (0 degrees: the side seen when it was placed); the
   overlay picks the one nearest the camera's current angle. There is one view for now; more can be made ahead of time.
+- AR without vision: a figure cutting, waiting or placed asks the camera service for AR (`NpcStage.wantsAr`,
+  `CameraService.arAsked`); it never switches Scan frame on and adds nothing to the vision queue. With Scan frame off
+  the overlay shows only the AR chip ("AR starting", "AR tracking", "AR lost ...") and the figures. With Scan frame on
+  but the AR switch off, vision keeps its P1 placement even while AR runs for a figure. Interval pictures stay as the
+  user set them.
 - Transient: the waiting figure, the placed ones and the cached files go when the conversation changes, the app
-  quits or the camera turns off; placed ones also go when AR ends (Scan frame off).
+  quits or the camera turns off; placed ones also go whenever AR ends.
 
 Commands: `pcphone npc status|clear|height M`. Status fields: `npc_pending`, `npc_placed`, `npc_cutout_ms` (also in
 `pcphone status`), plus `npc_height_m`, `npc_state` and `npc_message` in `pcphone npc status`.

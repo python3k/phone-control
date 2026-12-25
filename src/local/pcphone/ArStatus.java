@@ -1,6 +1,6 @@
 package local.pcphone;
 
-// AR vision's state for status, the overlay chip and the panes. The state itself is written by CameraService and the
+// AR's state (for AR vision or a figure) for status, the overlay chip and the panes. The state itself is written by CameraService and the
 // AR thread, read anywhere.
 final class ArStatus {
 
@@ -18,6 +18,7 @@ final class ArStatus {
     static final int GREEN = 0xFF33CC33;
     static final int RED = 0xFFEE3333;
     static final String STARTING_TEXT = "AR starting \u2014 move the phone slowly";
+    static final String TRACKING_TEXT = "AR tracking";
     static final String PHOTO_TEXT = "Full photo \u2014 AR paused";
     static final String MOVING_TEXT = "AR paused \u2014 moving fast";
 
@@ -65,6 +66,11 @@ final class ArStatus {
             default:
                 return null;
         }
+    }
+
+    // The chip while AR runs for a figure alone (Scan frame off): no count of known objects.
+    static String figureChip(Mode mode, String reason) {
+        return mode == Mode.TRACKING ? TRACKING_TEXT : chip(mode, reason, 0);
     }
 
     static int dot(Mode mode) {

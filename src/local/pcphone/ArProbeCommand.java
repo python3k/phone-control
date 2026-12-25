@@ -12,7 +12,7 @@ import java.util.function.Consumer;
 
 final class ArProbeCommand {
 
-    static final String AR_VISION_BUSY = "AR vision is running (Scan frame with the AR switch on): turn Scan frame off first";
+    static final String AR_VISION_BUSY = "AR is running (a figure in the camera pane, or Scan frame with the AR switch on): clear the figure or turn Scan frame off first";
     static final String CAMERA_BUSY = "the camera view is on and holds the camera (CameraService/LiveCamera): turn it off first";
 
     private final Context context;

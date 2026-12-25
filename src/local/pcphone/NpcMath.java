@@ -175,4 +175,20 @@ final class NpcMath {
         }
         return best;
     }
+
+    // What a figure ready to place says, by AR's state; a tap before tracking is kept and placed once AR tracks.
+    static String readyText(ArStatus.Mode mode, String reason) {
+        switch (mode) {
+            case TRACKING:
+                return NpcStage.READY_TEXT;
+            case UNAVAILABLE:
+                return NpcStage.UNAVAILABLE_TEXT + (reason == null || reason.isEmpty() ? "ARCore failed" : reason);
+            case LOST:
+            case PAUSED:
+            case MOVING:
+                return ArStatus.chip(mode, reason, 0);
+            default:
+                return ArStatus.STARTING_TEXT;
+        }
+    }
 }
