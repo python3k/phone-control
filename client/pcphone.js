@@ -1040,7 +1040,16 @@ function pruneVisionFiles(keep) {
   } catch (none) {
     return;
   }
-  names.sort((a, b) => Number(a.slice(5, -4)) - Number(b.slice(5, -4)));
+  const path = require('path');
+  const age = (name) => {
+    try {
+      return fs.statSync(path.join(VISION_DIR, name)).mtimeMs;
+    } catch (gone) {
+      return 0;
+    }
+  };
+  // Oldest file first; the app restarts its numbering, so the number only breaks ties within one run.
+  names.sort((a, b) => (age(a) - age(b)) || (Number(a.slice(5, -4)) - Number(b.slice(5, -4))));
   for (const name of names.slice(0, Math.max(0, names.length - keep))) {
     try {
       fs.unlinkSync(require('path').join(VISION_DIR, name));

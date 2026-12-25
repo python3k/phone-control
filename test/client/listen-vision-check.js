@@ -36,6 +36,15 @@ for (const id of [9, 10, 11, 12]) {
 }
 check('only the newest three pictures kept', JSON.stringify(fs.readdirSync(dir).sort()) === JSON.stringify(['item-10.jpg', 'item-11.jpg', 'item-12.jpg']));
 
+// After an app restart the numbering starts again: leftovers with higher numbers but older files must go first.
+for (const name of fs.readdirSync(dir)) {
+  const old = new Date(Date.now() - 3600 * 1000);
+  fs.utimesSync(path.join(dir, name), old, old);
+}
+listenLine({ event: 'vision_item', id: 1, kind: 'snapshot', jpeg, width: 1, height: 1 });
+check('after a restart the new picture 1 is kept, the oldest leftover removed',
+  JSON.stringify(fs.readdirSync(dir).sort()) === JSON.stringify(['item-1.jpg', 'item-11.jpg', 'item-12.jpg']));
+
 check('listen asks for vision items, not with --once', source.includes("socket.write(once ? 'take\\n' : 'take\\nvision-listen\\n');"));
 check('no separate vision-watch or vision-next', !source.includes('vision-watch') && !source.includes('vision-next'));
 fs.rmSync(dir, { recursive: true, force: true });
