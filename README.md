@@ -413,7 +413,8 @@ How it works:
 
 - `ArVision` runs a plain ARCore `Session` on its own offscreen EGL thread inside the camera service (`OffscreenGl`, as
   the probe proved). Plane finding is off; depth is `AUTOMATIC`.
-- Preview: drawn with GL from ARCore's camera texture (the GPU path, see AR NPC, Drawing). Without GL, ARCore's CPU
+- Preview: drawn with GL from ARCore's camera texture when the drawing switch is on (the GPU path, see AR NPC,
+  Drawing). With the switch off (the default) or without GL, ARCore's CPU
   image (640x480 YUV, `acquireCameraImage`) is turned upright and handed to the same preview sinks LiveCamera feeds,
   about 15 times a second. Both panes keep their overlay unchanged either way.
 - Interval pictures come from the same CPU image. Each one keeps the camera pose, the camera model of that image
@@ -570,7 +571,15 @@ How it works:
   its window and the figures use the same turn. Pictures for the AI keep their turn from the phone's
   orientation sensor, upright to gravity. The app log has `display rotation N` and `ar display geometry rotation N`.
   A change of the picture's turn clears the draw API's camera shapes, as before.
-- Drawing (GPU path): the camera picture and the figures are drawn by OpenGL ES on the AR thread, into a TextureView in
+- Drawing switch: Settings, Camera, "Draw AR with the graphics chip (experimental)" (`pcphone config ar-gpu on|off`,
+  off by default; small print "Smoother, still experimental. Off uses the processor."). Off, AR is drawn by the
+  processor (the CPU picture path under Fallback below), which is the default and the fallback. On, the next AR start
+  draws with the GPU path below. Switching it off while AR runs hands over to the CPU picture path at once (as a GL
+  failure does, `ar gpu off, CPU picture path: switched off in Settings`); switching it on takes effect at the next AR
+  start (remove the figure and pick a photo again, or turn the camera off and on). `pcphone status` and `pcphone npc
+  status` show `ar_draw` (`cpu` or `gpu`: the switch) and `ar_preview` (`gl`, `cpu` or `off`: what actually runs now).
+  The log has `ar drawing by the processor (Settings), CPU picture path` when AR starts with the switch off.
+- Drawing (GPU path, with the switch on): the camera picture and the figures are drawn by OpenGL ES on the AR thread, into a TextureView in
   the chat camera pane and in the floating camera box (`ArScreen`, `ArGlRenderer`). ARCore writes the camera into an
   external (OES) texture (`setCameraTextureName`). The overlay, the taps, drags, the eraser and the figures all work on
   the upright CPU image with its own camera model (`getImageIntrinsics`), as in the CPU path. The GPU texture can have

@@ -31,6 +31,8 @@ public class SettingsActivity extends Activity {
     private static final long SERVICE_START_WAIT_MS = 700;
     static final String AR_ANCHOR_TITLE = "Anchor boxes in 3D (AR)";
     static final String AR_ANCHOR_NOTE = "Parked, off by default. For Scan frame only; figures use AR without it. Uses about 250 MB memory and more battery";
+    static final String AR_GPU_TITLE = "Draw AR with the graphics chip (experimental)";
+    static final String AR_GPU_NOTE = "Smoother, still experimental. Off uses the processor.";
 
     private LinearLayout rows;
     private String languages = LanguageAllowList.AUTO;
@@ -128,6 +130,7 @@ public class SettingsActivity extends Activity {
         rows.addView(switchRow("Echo canceller (phone microphone)", stored.getBoolean(VoiceService.ECHO_CANCELLER_KEY, VoiceService.ECHO_CANCELLER_DEFAULT), "config echo-canceller ", "on", "off"));
         rows.addView(text("Camera", 19, TEXT));
         rows.addView(arAnchorRow(stored.getBoolean(VoiceService.AR_ANCHOR_KEY, VoiceService.AR_ANCHOR_DEFAULT)));
+        rows.addView(noteSwitchRow(AR_GPU_TITLE, stored.getBoolean(ArDrawSettings.GPU_KEY, ArDrawSettings.GPU_DEFAULT), "config ar-gpu ", AR_GPU_NOTE));
         rows.addView(clearChatsRow());
         rows.addView(picturesRow());
         rows.addView(licensesRow());
@@ -145,6 +148,16 @@ public class SettingsActivity extends Activity {
         row.addView(toggle);
         row.addView(text(unavailable == null ? AR_ANCHOR_NOTE : unavailable, 13, HINT));
         row.setAlpha(unavailable == null ? 1f : 0.5f);
+        return row;
+    }
+
+    private View noteSwitchRow(String title, boolean on, String command, String note) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        Switch toggle = (Switch) switchRow(title, on, command, "on", "off");
+        toggle.setPadding(0, dp(14), 0, 0);
+        row.addView(toggle);
+        row.addView(text(note, 13, HINT));
         return row;
     }
 

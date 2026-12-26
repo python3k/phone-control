@@ -134,6 +134,15 @@ public class CameraService extends Service {
         visionChanged();
     }
 
+    // The AR drawing switch: off ends GL drawing at once (the CPU picture path takes over); on applies at the next AR start.
+    static void arDrawChanged() {
+        CameraService service = current;
+        ArVision vision = service == null ? null : service.ar;
+        if (vision != null && !ArDrawSettings.gpuOn(service)) {
+            vision.gpuOffBySetting();
+        }
+    }
+
     static boolean arRunning() {
         CameraService service = current;
         return service != null && (service.ar != null || service.arSwitching);

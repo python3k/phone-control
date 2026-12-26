@@ -405,7 +405,10 @@ final class ArVision implements Runnable {
             }
             gl = OffscreenGl.create();
             int texture = gl.externalTexture();
-            renderer = startRenderer(gl, texture);
+            renderer = ArDrawSettings.gpuOn(context) ? startRenderer(gl, texture) : null;
+            if (renderer == null && !ArDrawSettings.gpuOn(context)) {
+                AppLog.info("ar drawing by the processor (Settings), CPU picture path");
+            }
             session = new Session(context);
             if (renderer != null) {
                 chooseMatchingCameraConfig(session);
@@ -640,6 +643,15 @@ final class ArVision implements Runnable {
         } finally {
             previewBusy.set(false);
         }
+    }
+
+    // Settings switched the graphics chip off while AR runs: the CPU picture path takes over, as after a GL failure.
+    void gpuOffBySetting() {
+        tasks.add((session, frame) -> {
+            if (gpu) {
+                gpuOff("switched off in Settings");
+            }
+        });
     }
 
     private ArGlRenderer startRenderer(OffscreenGl gl, int texture) {

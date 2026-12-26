@@ -1,5 +1,7 @@
 package local.pcphone;
 
+import android.content.Context;
+
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -11,9 +13,11 @@ final class NpcCommand {
 
     static final String USAGE = "say npc status, clear or height M";
 
+    private final Context context;
     private final Consumer<JSONObject> reply;
 
-    NpcCommand(Consumer<JSONObject> reply) {
+    NpcCommand(Context context, Consumer<JSONObject> reply) {
+        this.context = context;
         this.reply = reply;
     }
 
@@ -63,7 +67,8 @@ final class NpcCommand {
                 .put("ar_frame_fps", ArMeter.rounded(ArMeter.frameFps))
                 .put("ar_cpu_pct", ArMeter.rounded(ArMeter.cpuPercent)).put("ar_ms_update", ArMeter.rounded(ArMeter.updateMs))
                 .put("ar_ms_picture", ArMeter.rounded(ArMeter.pictureMs)).put("ar_ms_draw", ArMeter.rounded(ArMeter.drawMs))
-                .put("ar_ms_gl", ArMeter.rounded(ArMeter.glMs)).put("ar_preview", CameraService.arPreviewPath());
+                .put("ar_ms_gl", ArMeter.rounded(ArMeter.glMs)).put("ar_preview", CameraService.arPreviewPath())
+                .put("ar_draw", ArDrawSettings.drawCode(context != null && ArDrawSettings.gpuOn(context)));
             if (error != null) {
                 status.put("error", error);
             }

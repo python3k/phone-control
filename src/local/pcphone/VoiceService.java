@@ -63,7 +63,7 @@ public class VoiceService extends Service {
         "audio_route", "car_route", "car_route_blocked_by", "voice_output", "voice_output_reason", "microphone_silent", "phone_microphone_muted",
         "claude_connected", "barge_in", "call_guard", "call_active", "whisper_model", "whisper_languages", "wait_s",
         "camera_mode", "camera_interval_on", "camera_interval_s", "camera_source", "vision_on", "translation_on",
-        "ar_anchor", "ar_mode"
+        "ar_anchor", "ar_mode", "ar_draw"
     };
     private static final int PORT = 47321;
     private static final String CHANNEL_ID = "pcphone";
@@ -812,7 +812,7 @@ public class VoiceService extends Service {
                     mainHandler.post(() -> new VisionCommand(json -> sendTo(out, json)).run(visionLine));
                 } else if (NpcCommand.handles(command.trim())) {
                     String npcLine = command.trim();
-                    mainHandler.post(() -> new NpcCommand(json -> sendTo(out, json)).run(npcLine));
+                    mainHandler.post(() -> new NpcCommand(this, json -> sendTo(out, json)).run(npcLine));
                 } else if (ArProbeCommand.handles(command.trim())) {
                     String probeLine = command.trim();
                     mainHandler.post(() -> new ArProbeCommand(this, json -> sendTo(out, json)).run(probeLine));
@@ -1555,6 +1555,8 @@ public class VoiceService extends Service {
             setCameraSource(trimmed.substring("config camera-source ".length()).trim());
         } else if (trimmed.startsWith("config ar-anchor ")) {
             setArAnchor(trimmed.substring("config ar-anchor ".length()).trim());
+        } else if (trimmed.startsWith("config ar-gpu ")) {
+            setArGpu(trimmed.substring("config ar-gpu ".length()).trim());
         } else if (trimmed.startsWith("say ")) {
             mainHandler.post(this::markClaudeSeen);
             speak(trimmed.substring(4));
@@ -1935,6 +1937,17 @@ public class VoiceService extends Service {
         broadcast(event("state"));
     }
 
+    private void setArGpu(String value) {
+        if (!value.equals("on") && !value.equals("off")) {
+            broadcast(event("error").put("where", "config").put("message", "ar-gpu must be on or off"));
+            return;
+        }
+        getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putBoolean(ArDrawSettings.GPU_KEY, value.equals("on")).apply();
+        AppLog.info("AR drawing switched to " + ArDrawSettings.drawCode(value.equals("on")));
+        CameraService.arDrawChanged();
+        broadcast(event("state"));
+    }
+
     private void setCameraSource(String code) {
         CameraSource source = CameraSource.fromCode(code);
         if (source == null) {
@@ -2298,6 +2311,8 @@ public class VoiceService extends Service {
         builder.put("ar_mode", ArStatus.mode().code);
         builder.put("ar_reason", ArStatus.reason());
         builder.put("ar_anchors", ArStatus.anchors());
+        builder.put("ar_draw", ArDrawSettings.drawCode(ArDrawSettings.gpuOn(this)));
+        builder.put("ar_preview", CameraService.arPreviewPath());
         builder.put("npc_pending", NpcStage.shared.pendingNow());
         builder.put("npc_placed", NpcStage.shared.placedCount());
         builder.put("npc_cutout_ms", NpcStage.shared.cutoutMs());
