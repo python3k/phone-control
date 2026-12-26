@@ -45,10 +45,12 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
@@ -738,9 +740,15 @@ public class VoiceService extends Service {
             clientSessions.put(out, SessionDirectory.UNNAMED);
             AppLog.debug("client connected, clients=" + clients.size());
             mainHandler.post(() -> broadcast(event("state")));
+            ImageUpload upload = new ImageUpload();
             String line = reader.readLine();
             while (line != null) {
                 String command = line;
+                if (ImageUpload.handles(command)) {
+                    upload.accept(command);
+                    line = reader.readLine();
+                    continue;
+                }
                 if (!AppLogCommand.handles(command.trim())) {
                     AppLog.info("received command: " + LoggableCommand.describe(command));
                 }
@@ -768,13 +776,28 @@ public class VoiceService extends Service {
                 if (command.trim().startsWith("edit ")) {
                     String[] parts = command.trim().split(" ", 3);
                     RichSay rich = RichSay.decode(parts.length > 2 ? parts[2] : "");
-                    mainHandler.post(() -> editFrom(out, sid, parts[1], rich));
+                    ImageUpload.Taken taken = upload.take();
+                    if (taken.problem != null) {
+                        sendTo(out, event("error").put("where", "edit").put("message", taken.problem).json);
+                    } else {
+                        Map<String, byte[]> images = imagesByHash(taken.images);
+                        String text = ChatImages.withStoredNames(rich.text, new ArrayList<>(images.keySet()));
+                        mainHandler.post(() -> editFrom(out, sid, parts[1], text, rich.plain, images));
+                    }
                 } else if (command.trim().startsWith("say-rich ")) {
                     RichSay rich = RichSay.decode(command.trim().substring("say-rich ".length()));
-                    mainHandler.post(() -> sayFrom(out, sid, rich.text, !rich.plain, rich.spoken, rich.thread));
+                    ImageUpload.Taken taken = upload.take();
+                    if (taken.problem != null) {
+                        sendTo(out, event("error").put("where", "say").put("message", taken.problem).json);
+                    } else {
+                        Map<String, byte[]> images = imagesByHash(taken.images);
+                        String text = ChatImages.withStoredNames(rich.text, new ArrayList<>(images.keySet()));
+                        mainHandler.post(() -> sayFrom(out, sid, text, !rich.plain, rich.spoken, rich.thread, images));
+                    }
                 } else if (command.trim().startsWith("say ")) {
+                    upload.take();
                     String text = command.trim().substring(4);
-                    mainHandler.post(() -> sayFrom(out, sid, text, false, "", SessionDirectory.MAIN_CHAT));
+                    mainHandler.post(() -> sayFrom(out, sid, text, false, "", SessionDirectory.MAIN_CHAT, Collections.emptyMap()));
                 } else if (command.trim().equals("received")) {
                     mainHandler.post(() -> {
                         sessions.markBusy(sid, System.currentTimeMillis());
@@ -1117,7 +1140,8 @@ public class VoiceService extends Service {
     }
 
     // The new message's id goes back first (said), so Claude can edit it or answer in its thread later.
-    private void sayFrom(PrintWriter out, String sessionId, String text, boolean markdown, String spoken, long threadOf) {
+    private void sayFrom(PrintWriter out, String sessionId, String text, boolean markdown, String spoken, long threadOf,
+                         Map<String, byte[]> images) {
         long now = System.currentTimeMillis();
         refreshSessions();
         String problem = threadOf == SessionDirectory.MAIN_CHAT ? null : sessions.threadProblem(sessionId, threadOf);
@@ -1127,6 +1151,7 @@ public class VoiceService extends Service {
         }
         boolean selected = sessions.maySpeak(sessionId);
         boolean spokenNow = selected && voiceCallOn();
+        storeImages(images);
         long id = sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, spokenNow, markdown, threadOf, now);
         publishSessions();
         if (id > 0) {
@@ -1145,7 +1170,7 @@ public class VoiceService extends Service {
     }
 
     // Replaces the text of one of Claude's own messages in place; nothing is spoken.
-    private void editFrom(PrintWriter out, String sessionId, String idText, RichSay rich) {
+    private void editFrom(PrintWriter out, String sessionId, String idText, String newText, boolean plain, Map<String, byte[]> images) {
         long id;
         try {
             id = Long.parseLong(idText.trim());
@@ -1153,11 +1178,12 @@ public class VoiceService extends Service {
             sendTo(out, event("error").put("where", "edit").put("message", "give the message id that pcphone say printed").json);
             return;
         }
-        if (rich.text.trim().isEmpty()) {
+        if (newText.trim().isEmpty()) {
             sendTo(out, event("error").put("where", "edit").put("message", "the new text is empty").json);
             return;
         }
-        SessionDirectory.EditResult result = sessions.edit(sessionId, id, rich.text, !rich.plain, System.currentTimeMillis());
+        storeImages(images);
+        SessionDirectory.EditResult result = sessions.edit(sessionId, id, newText, !plain, System.currentTimeMillis());
         AppLog.info("message edit id=" + id + ": " + result);
         if (result == SessionDirectory.EditResult.EDITED) {
             publishSessions();
@@ -1330,8 +1356,31 @@ public class VoiceService extends Service {
         mainHandler.postDelayed(saveSessionsTask, SESSIONS_SAVE_DELAY_MS);
     }
 
+    // Hashed on the client's reader thread, not the main thread: up to ChatImages.MAX_BYTES per message.
+    private static Map<String, byte[]> imagesByHash(List<byte[]> images) {
+        Map<String, byte[]> byHash = new LinkedHashMap<>();
+        for (byte[] image : images) {
+            byHash.put(ChatImages.hash(image), image);
+        }
+        if (!byHash.isEmpty()) {
+            AppLog.info("chat images received: " + images.size());
+        }
+        return byHash;
+    }
+
+    // Queued on the store's thread before the message that names them exists, so a later save's sweep never misses them.
+    private void storeImages(Map<String, byte[]> images) {
+        if (images.isEmpty()) {
+            return;
+        }
+        File folder = ChatImageFiles.folder(this);
+        sessionStore.execute(() -> ChatImageFiles.write(folder, images));
+    }
+
     private void saveSessions() {
         String text = sessions.encode();
+        Set<String> images = sessions.storedImages();
+        File imageFolder = ChatImageFiles.folder(this);
         File target = new File(getFilesDir(), SESSIONS_FILE);
         File temporary = new File(getFilesDir(), SESSIONS_FILE + ".tmp");
         sessionStore.execute(() -> {
@@ -1344,7 +1393,9 @@ public class VoiceService extends Service {
             }
             if (!temporary.renameTo(target)) {
                 AppLog.info("conversations not saved: rename failed");
+                return;
             }
+            ChatImageFiles.sweep(imageFolder, images);
         });
     }
 

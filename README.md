@@ -198,6 +198,36 @@ pcphone say --thread 42 "Answer"     # answers in the thread under message 42
 
 A message the user types in a thread arrives through `pcphone listen` as `[typed] [thread:42] text`.
 
+### Rich text and images
+
+`pcphone say` shows markdown: headings, bold, italic, bullet and numbered lists, tables, code (inline and fenced),
+links, charts (a fenced `chart` block) and images. `--plain` sends the text as it is.
+
+An image is written as `![caption](PATH)`, where PATH is a PNG, JPEG or WebP file on the Termux side (absolute,
+relative to the current folder, or starting with `~/`). `--image PATH` adds one image at the end of the message and may
+be repeated. `pcphone edit` takes images the same way.
+
+```bash
+pcphone say "Today's chart: ![TSM, last 10 sessions](/tmp/tsm.png)"
+pcphone say --image ~/shot.png "The screen now"
+```
+
+- The app cannot read Termux files, so the client reads each file and sends its bytes to the app ahead of the
+  message (`image-chunk` lines of base64, each image closed by `image-end`, then the usual `say-rich` or `edit`
+  line naming them `attachment:0`, `attachment:1`, ...). The same file used twice is sent once.
+- At most 4 images and 8 MB per message. The client does not shrink images: over the limit it refuses with the
+  reason, as it does for a missing file, a web address or another file type. Images inside fenced code stay text.
+- The app stores each image in its own storage next to the conversations, so it survives a restart like the text.
+  The stored message names it `chat-image:` plus the SHA-256 of its bytes.
+- In the chat an image fills the bubble's width with rounded corners (a very tall one is shown whole, narrower), with
+  its caption below in small grey text. It is decoded at most about 1080 pixels wide. Tap it for full screen: pinch
+  to zoom, drag to move, double tap to zoom in or out, Back closes. An image that is missing or cannot be decoded
+  shows the line "image could not be shown".
+- An image in a line of text splits it: the text before, the image, then the text after. The voice never reads an
+  image out; it says the details are in the chat.
+- Deleting the message, deleting the conversation or clearing the history deletes its images at the next save. An
+  edited message keeps the images of its earlier versions while those versions are kept.
+
 Only the user can delete a chat message: tap it, then Delete. It stays in place as "message deleted by user" (its text
 and earlier versions are gone, also from storage) and can no longer be edited. The assistant is not told (that would
 cost it tokens for nothing). There is no protocol command to delete, and clearing the whole chat history is only in the
