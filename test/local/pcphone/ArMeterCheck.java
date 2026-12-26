@@ -18,6 +18,8 @@ public final class ArMeterCheck {
         rates();
         staleFramesAreSkipped();
         pacedToTheCamera();
+        keepsUpWithTheCamera();
+        cameraConfigChoice();
         wiring();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
@@ -114,6 +116,61 @@ public final class ArMeterCheck {
         String meter = read("src/local/pcphone/ArMeter.java");
         expect("frames= in the perf line", true, meter.contains("updates=%.1f frames=%.1f"));
         expect("ar_frame_fps in npc status", true, read("src/local/pcphone/NpcCommand.java").contains(".put(\"ar_frame_fps\", ArMeter.rounded(ArMeter.frameFps))"));
+    }
+
+    private static void keepsUpWithTheCamera() {
+        expect("30 fps camera, light work: 30 frames a second", true, simulatedFps(33_333_333L, 4_000_000L, 0, 0) >= 29.5);
+        expect("30 fps camera, work of 3 to 13 ms and late wake-ups: no lock at 15 or 10", true, simulatedFps(33_333_333L, 3_000_000L, 0, 10_000_000L) >= 29.0);
+        expect("30 fps camera, a 50 ms hitch every second: no slide to 10", true, simulatedFps(33_333_333L, 4_000_000L, 30, 0) >= 28.0);
+        expect("30 fps camera, a 50 ms hitch every 5 frames: still well above 10", true, simulatedFps(33_333_333L, 4_000_000L, 5, 0) >= 22.0);
+        expect("30 fps camera, work of 40 ms a frame: at least every other frame", true, simulatedFps(33_333_333L, 40_000_000L, 0, 0) >= 14.5);
+        expect("15 fps camera: 15 frames a second", true, simulatedFps(66_666_666L, 4_000_000L, 0, 0) >= 14.5);
+        ArPace slow = new ArPace();
+        long t = 0;
+        for (int i = 0; i < 10; i++) {
+            slow.fresh(1_000_000_000L + i * 100_000_000L, t);
+            t += 100_000_000L;
+        }
+        for (int i = 0; i < 40; i++) {
+            slow.fresh(2_000_000_000L + i * 33_333_333L, t);
+            t += 33_333_333L;
+        }
+        expect("a camera that speeds up is followed (ms)", 33L, slow.intervalNs() / 1_000_000L);
+    }
+
+    private static void cameraConfigChoice() {
+        expect("30 fps beats a wider texture at 15", true, ArCameraChoice.better(30, 30, 640, 15, 15, 1920, true));
+        expect("a range down to 10 loses to a steady 30", false, ArCameraChoice.better(10, 30, 1920, 30, 30, 640, true));
+        expect("a steady 30 beats a range down to 10", true, ArCameraChoice.better(30, 30, 640, 10, 30, 1920, true));
+        expect("same rate: the wider texture for the GL picture", true, ArCameraChoice.better(30, 30, 1920, 30, 30, 1280, true));
+        expect("same rate: no switch for texture on the processor path", false, ArCameraChoice.better(30, 30, 1920, 30, 30, 1280, false));
+        expect("config described for the log", "image 640x480 texture 1920x1440 fps 30-30 depth DO_NOT_USE",
+            ArCameraChoice.describe(640, 480, 1920, 1440, 30, 30, "DO_NOT_USE"));
+        String vision = read("src/local/pcphone/ArVision.java");
+        expect("chosen config logged at start", true, vision.contains("AppLog.info(\"ar camera config \" + describe(session.getCameraConfig()));"));
+        expect("supported configs logged", true, vision.contains("AppLog.info(\"ar camera supported: camera \""));
+        expect("no config above 30 fps", true, vision.contains("each.getFpsRange().getUpper() > ArCameraChoice.MAX_FPS"));
+        expect("both picture paths choose a config", true, vision.contains("chooseCameraConfig(session, renderer != null);"));
+    }
+
+    // The AR loop against a camera with LATEST_CAMERA_IMAGE: update returns the newest frame, work runs only on a
+    // fresh one, then the loop sleeps as ArPace says. Every hitchEvery-th fresh frame takes 50 ms more; work and
+    // wake-ups vary by up to jitterNs.
+    private static double simulatedFps(long cameraNs, long workNs, int hitchEvery, long jitterNs) {
+        ArPace pace = new ArPace();
+        java.util.Random random = new java.util.Random(1);
+        long now = 5_000_000L;
+        long end = 10_000_000_000L;
+        int fresh = 0;
+        while (now < end) {
+            long timestamp = (now / cameraNs) * cameraNs + 1_000L;
+            if (pace.fresh(timestamp, now)) {
+                fresh++;
+                now += workNs + (long) (random.nextDouble() * jitterNs) + (hitchEvery > 0 && fresh % hitchEvery == 0 ? 50_000_000L : 0);
+            }
+            now += pace.sleepMs(now) * 1_000_000L + 300_000L + (long) (random.nextDouble() * jitterNs / 4);
+        }
+        return fresh / 10.0;
     }
 
     private static void wiring() {

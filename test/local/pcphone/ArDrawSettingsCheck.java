@@ -31,7 +31,7 @@ public final class ArDrawSettingsCheck {
         expect("renderer only when the switch is on", true, run.contains("renderer = ArDrawSettings.gpuOn(context) ? startRenderer(gl, texture) : null;"));
         expect("off logs the processor path", true, run.contains("ar drawing by the processor (Settings), CPU picture path"));
         expect("GL path only with a renderer", true, run.contains("gpu = renderer != null;"));
-        expect("matching camera config only for GL", true, run.contains("if (renderer != null) {\n                chooseMatchingCameraConfig(session);"));
+        expect("camera config chosen with the picture path", true, run.contains("chooseCameraConfig(session, renderer != null);"));
         expect("GL init failure still falls back", true, body(vision, "private ArGlRenderer startRenderer(").contains("ar gpu off, CPU picture path"));
         expect("GL failure while running still falls back", true, body(vision, "private void drawGpu(").contains("gpuOff("));
         expect("switching off in a session ends GL", true, body(vision, "void gpuOffBySetting()").contains("gpuOff(\"switched off in Settings\")"));

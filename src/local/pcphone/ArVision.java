@@ -98,7 +98,6 @@ final class ArVision implements Runnable {
     private static final int NO_GEOMETRY = -1;
     private static final float BYTES_PER_MB = 1024f * 1024f;
     private static final int MAX_TEXTURE_WIDTH = 1920;
-    private static final int MAX_FPS = 30;
     private static final float[] IMAGE_CORNERS = {0, 0, 1, 0, 0, 1, 1, 1};
 
     private static final class Held {
@@ -420,9 +419,8 @@ final class ArVision implements Runnable {
                 AppLog.info("ar drawing by the processor (Settings), CPU picture path");
             }
             session = new Session(context);
-            if (renderer != null) {
-                chooseMatchingCameraConfig(session);
-            }
+            logCameraConfigs(session);
+            chooseCameraConfig(session, renderer != null);
             Config config = new Config(session);
             config.setFocusMode(Config.FocusMode.AUTO);
             config.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
@@ -445,6 +443,7 @@ final class ArVision implements Runnable {
             followDisplay(session);
             AppLog.info("ar vision session configured: GLES " + gl.version() + ", depth " + depth + ", planes DISABLED, sensor " + sensorOrientation
                 + ", image " + image + ", texture " + session.getCameraConfig().getTextureSize() + ", preview " + (gpu ? "GL" : "CPU"));
+            AppLog.info("ar camera config " + describe(session.getCameraConfig()));
             session.resume();
             showState(ArStatus.Mode.STARTING, "");
             loop(session);
@@ -689,9 +688,33 @@ final class ArVision implements Runnable {
         }
     }
 
-    // The GL picture is ARCore's texture and the overlay works on the CPU image: a config whose texture has the CPU
-    // image's shape keeps both showing the same view. The CPU image size stays as it is.
-    private static void chooseMatchingCameraConfig(Session session) {
+    private static boolean cameraConfigsLogged;
+
+    private static void logCameraConfigs(Session session) {
+        if (cameraConfigsLogged) {
+            return;
+        }
+        cameraConfigsLogged = true;
+        try {
+            for (CameraConfig each : session.getSupportedCameraConfigs(new CameraConfigFilter(session))) {
+                AppLog.info("ar camera supported: camera " + each.getCameraId() + " " + describe(each));
+            }
+        } catch (RuntimeException problem) {
+            AppLog.info("ar camera configs not listed: " + problem.getClass().getSimpleName());
+        }
+    }
+
+    private static String describe(CameraConfig config) {
+        Size image = config.getImageSize();
+        Size texture = config.getTextureSize();
+        return ArCameraChoice.describe(image.getWidth(), image.getHeight(), texture.getWidth(), texture.getHeight(),
+            config.getFpsRange().getLower(), config.getFpsRange().getUpper(), config.getDepthSensorUsage().name());
+    }
+
+    // Keeps the camera, its depth use and the CPU image size, and takes the config with the best frame rate
+    // (ArCameraChoice). For the GL picture the texture must also have the CPU image's shape, since the picture is
+    // ARCore's texture and the overlay works on the CPU image. The processor path switches only for a better frame rate.
+    private static void chooseCameraConfig(Session session, boolean glPicture) {
         try {
             CameraConfig current = session.getCameraConfig();
             Size image = current.getImageSize();
@@ -700,22 +723,28 @@ final class ArVision implements Runnable {
                 Size texture = each.getTextureSize();
                 boolean sameShape = (long) texture.getWidth() * image.getHeight() == (long) texture.getHeight() * image.getWidth();
                 boolean sameCamera = each.getCameraId().equals(current.getCameraId()) && each.getDepthSensorUsage() == current.getDepthSensorUsage();
-                if (!sameCamera || !each.getImageSize().equals(image) || !sameShape || texture.getWidth() > MAX_TEXTURE_WIDTH || each.getFpsRange().getUpper() > MAX_FPS) {
+                boolean textureFits = !glPicture || (sameShape && texture.getWidth() <= MAX_TEXTURE_WIDTH);
+                if (!sameCamera || !each.getImageSize().equals(image) || !textureFits || each.getFpsRange().getUpper() > ArCameraChoice.MAX_FPS) {
                     continue;
                 }
-                if (best == null || texture.getWidth() > best.getTextureSize().getWidth()) {
+                if (best == null || betterConfig(each, best, glPicture)) {
                     best = each;
                 }
             }
             if (best == null) {
-                AppLog.info("ar gpu: no camera config with a " + image + "-shaped texture, keeping texture " + current.getTextureSize());
-            } else if (!best.getTextureSize().equals(current.getTextureSize())) {
+                AppLog.info("ar camera: no config fits image " + image + ", keeping " + describe(current));
+            } else if (glPicture ? !describe(best).equals(describe(current)) : betterConfig(best, current, false)) {
                 session.setCameraConfig(best);
-                AppLog.info("ar gpu: camera config texture " + best.getTextureSize() + " for image " + image);
+                AppLog.info("ar camera: chose " + describe(best) + " over " + describe(current));
             }
         } catch (RuntimeException problem) {
-            AppLog.info("ar gpu: camera config left as it is: " + problem.getClass().getSimpleName());
+            AppLog.info("ar camera: config left as it is: " + problem.getClass().getSimpleName());
         }
+    }
+
+    private static boolean betterConfig(CameraConfig candidate, CameraConfig best, boolean widerTexture) {
+        return ArCameraChoice.better(candidate.getFpsRange().getLower(), candidate.getFpsRange().getUpper(), candidate.getTextureSize().getWidth(),
+            best.getFpsRange().getLower(), best.getFpsRange().getUpper(), best.getTextureSize().getWidth(), widerTexture);
     }
 
     private void drawGpu(Frame frame, Camera camera, boolean tracking) {
