@@ -27,11 +27,13 @@ final class ArGlRenderer {
         final NpcMath.Billboard billboard;
         final Bitmap picture;
         final boolean outlined;
+        final double leanDegrees;
 
-        Figure(NpcMath.Billboard billboard, Bitmap picture, boolean outlined) {
+        Figure(NpcMath.Billboard billboard, Bitmap picture, boolean outlined, double leanDegrees) {
             this.billboard = billboard;
             this.picture = picture;
             this.outlined = outlined;
+            this.leanDegrees = leanDegrees;
         }
     }
 
@@ -238,7 +240,8 @@ final class ArGlRenderer {
             if (texture == null) {
                 continue;
             }
-            float[] sprite = spriteOnSurface(figure.billboard, (double) figure.picture.getWidth() / figure.picture.getHeight(), fit);
+            float[] sprite = spriteOnSurface(figure.billboard, (double) figure.picture.getWidth() / figure.picture.getHeight(),
+                figure.leanDegrees, fit);
             if (sprite == null) {
                 continue;
             }
@@ -259,9 +262,9 @@ final class ArGlRenderer {
         GLES20.glDisable(GLES20.GL_BLEND);
     }
 
-    // The figure's sprite corners in surface pixels (bottom left, bottom right, top left, top right); null when it is
-    // under a pixel tall.
-    static float[] spriteOnSurface(NpcMath.Billboard b, double widthPerHeight, PictureFit fit) {
+    // The figure's sprite corners in surface pixels (bottom left, bottom right, top left, top right), leaned around the
+    // feet; null when it is under a pixel tall.
+    static float[] spriteOnSurface(NpcMath.Billboard b, double widthPerHeight, double leanDegrees, PictureFit fit) {
         float feetX = fit.x((float) b.feetX);
         float feetY = fit.y((float) b.feetY);
         float headX = fit.x((float) b.headX);
@@ -269,7 +272,7 @@ final class ArGlRenderer {
         if (Math.hypot(headX - feetX, headY - feetY) < 1) {
             return null;
         }
-        return NpcMath.spriteCorners(feetX, feetY, headX, headY, b.upX, b.upY, widthPerHeight);
+        return NpcMath.spriteCorners(feetX, feetY, headX, headY, b.upX, b.upY, widthPerHeight, leanDegrees);
     }
 
     private static void drawStrip(int program, FloatBuffer vertices, int positionSize, int stride) {

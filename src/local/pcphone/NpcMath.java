@@ -177,6 +177,16 @@ final class NpcMath {
     // bottom right, top left, top right (x and y each), in the pixels the points are given in (any uniform scale of
     // the picture's pixels).
     static float[] spriteCorners(double feetX, double feetY, double headX, double headY, double upX, double upY, double widthPerHeight) {
+        return spriteCorners(feetX, feetY, headX, headY, upX, upY, widthPerHeight, 0);
+    }
+
+    // As above, then turned around the feet by leanDegrees in the screen plane (positive turns clockwise on screen, y
+    // down): the figure's lean. GL, the Canvas and the grab area all draw and test these corners.
+    static float[] spriteCorners(double feetX, double feetY, double headX, double headY, double upX, double upY, double widthPerHeight,
+                                 double leanDegrees) {
+        double[] leanedUp = leaned(upX, upY, leanDegrees);
+        upX = leanedUp[0];
+        upY = leanedUp[1];
         double length = Math.hypot(headX - feetX, headY - feetY);
         double rightX = -upY;
         double rightY = upX;
@@ -189,6 +199,14 @@ final class NpcMath {
             (float) (topX - rightX * half), (float) (topY - rightY * half),
             (float) (topX + rightX * half), (float) (topY + rightY * half)
         };
+    }
+
+    // A direction (x, y down) turned clockwise on screen by degrees.
+    static double[] leaned(double x, double y, double degrees) {
+        double turn = Math.toRadians(degrees);
+        double cos = Math.cos(turn);
+        double sin = Math.sin(turn);
+        return new double[] {x * cos - y * sin, x * sin + y * cos};
     }
 
     // Whether a point falls inside a sprite rectangle from spriteCorners, in the same pixels.

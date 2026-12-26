@@ -72,7 +72,7 @@ public final class NpcPlaceCheck {
         expect("just beside it, within the margin", true, NpcMath.coversNear(sprite, 190, 250, 20));
         expect("far from it", false, NpcMath.coversNear(sprite, 300, 250, 20));
         expect("covers has no margin", false, NpcMath.covers(sprite, 190, 250));
-        expect("the grab area is the drawn sprite's rectangle", true, grab.contains("NpcMath.spriteCorners(") && grab.contains("b.upX, b.upY, sprite.widthPerHeight()"));
+        expect("the grab area is the drawn sprite's rectangle", true, grab.contains("NpcMath.coversNear(sprite.corners(pictureWidth, pictureHeight),"));
         String placed = body(stage, "private void placedAt(");
         expect("a move keeps the figure, only its anchor changes", true, placed.contains("boolean moved = pending == null && figure.id == movableId && placed.containsKey(figure.id);"));
         expect("a new placement becomes the movable one", true, placed.contains("movableId = figure.id;"));
@@ -97,7 +97,7 @@ public final class NpcPlaceCheck {
         expect("a kept tap only places a waiting figure", true, body(stage, "void arChanged()").contains("boolean waiting = pending != null && state == State.READY;"));
         String page = read("src/local/pcphone/ConversationActivity.java");
         expect("the pane sends taps while a figure takes them", true, body(page, "private void tapOnPicture(").contains("NpcStage.shared.takesTaps()"));
-        expect("hint while placing", true, stage.contains("MOVE_HINT = \"Drag to move, pinch to resize, then Fix here\"")
+        expect("hint while placing", true, stage.contains("MOVE_HINT = \"Drag to move, pinch to resize, twist to lean, then Fix here\"")
             && body(stage, "String message()").contains("if (message.isEmpty() && placing()) {"));
     }
 
@@ -197,11 +197,11 @@ public final class NpcPlaceCheck {
             start.contains("if (NpcStage.shared.placing())") && start.contains("paneZoom.pinchElsewhere();") && start.contains("figurePinch.start(NpcStage.shared.movableHeightM(), span);"));
         String touch = body(page, "private void touchOnPicture(");
         expect("moves set the figure's height before any zoom", true,
-            touch.indexOf("figureHeightChanged(figurePinch.heightFor(span(motion)))") >= 0
-                && touch.indexOf("figureHeightChanged(") < touch.indexOf("paneZoom.pinchMove("));
-        String changed = body(page, "private void figureHeightChanged(");
+            touch.indexOf("figureShapeChanged(figurePinch.heightFor(span(motion)), figureTwist.leanFor(fingerAngle(motion)))") >= 0
+                && touch.indexOf("figureShapeChanged(") < touch.indexOf("paneZoom.pinchMove("));
+        String changed = body(page, "private void figureShapeChanged(");
         expect("the figure's height is set and redrawn", true, changed.contains("NpcStage.shared.setMovableHeight(metres);") && changed.contains("cameraDrawing.invalidate();"));
-        expect("the label shows metres, not the zoom", true, changed.contains("flashZoomLabel(FigurePinch.label("));
+        expect("the label shows metres and lean, not the zoom", true, changed.contains("flashZoomLabel(FigureTwist.label("));
         expect("the end of a figure pinch is logged", true, body(page, "private void pinchEnd()").contains("NpcStage.shared.movableHeightDone();"));
     }
 
@@ -216,7 +216,7 @@ public final class NpcPlaceCheck {
         pinch.start(0.3, 100);
         near("a big squeeze stops at 0.2 m", 0.2, pinch.heightFor(1));
         String stage = read("src/local/pcphone/NpcStage.java");
-        expect("each placed figure keeps its own height", true, stage.contains("volatile double heightM;") && stage.contains("Placed(NpcFigure figure, double frontAzimuth, double heightM)"));
+        expect("each placed figure keeps its own height", true, stage.contains("volatile double heightM;") && stage.contains("Placed(NpcFigure figure, double frontAzimuth, double heightM, double leanDegrees)"));
         String placed = body(stage, "private void placedAt(");
         expect("a new figure starts at the default (or the height Undo kept), a moved one keeps its height", true,
             placed.contains("double height = moved ? placed.get(figure.id).heightM : Double.isNaN(pendingHeightM) ? heightM : pendingHeightM;"));
@@ -246,7 +246,7 @@ public final class NpcPlaceCheck {
         expect("lift after a pinch is skipped before tap and long press", true,
             touch.indexOf("if (paneZoom.pinched())") >= 0 && touch.indexOf("if (paneZoom.pinched())") < touch.indexOf("tapOnPicture("));
         expect("the picture's touch goes through the pinch handler", true, body(page, "private View cameraPane()").contains("touchOnPicture(motion);"));
-        expect("second finger starts the pinch", true, touch.contains("MotionEvent.ACTION_POINTER_DOWN") && touch.contains("pinchStart(span(motion))"));
+        expect("second finger starts the pinch", true, touch.contains("MotionEvent.ACTION_POINTER_DOWN") && touch.contains("pinchStart(span(motion), fingerAngle(motion))"));
         expect("outside placing the pinch zooms", true, body(page, "private void pinchStart(").contains("paneZoom.pinchStart(span);"));
     }
 
@@ -421,7 +421,8 @@ public final class NpcPlaceCheck {
             command.contains(".put(\"npc_movable\", stage.movableNow()).put(\"camera_zoom\", CameraService.pinchZoom)"));
         expect("no npc_locked", false, command.contains("npc_locked"));
         expect("npc_height_m is the current figure's, beside the default", true,
-            command.contains(".put(\"npc_height_m\", stage.currentHeightNow()).put(\"npc_default_height_m\", stage.heightM())"));
+            command.contains(".put(\"npc_height_m\", stage.currentHeightNow()).put(\"npc_lean_deg\", Math.round(stage.currentLeanNow()))")
+                && command.contains(".put(\"npc_default_height_m\", stage.heightM())"));
     }
 
     private static void near(String name, double wanted, double actual) {

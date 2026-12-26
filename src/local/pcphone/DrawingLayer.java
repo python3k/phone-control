@@ -147,10 +147,10 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     }
 
     // An NPC is a flat sprite facing the screen (NpcMath.spriteCorners, the rectangle long press tests and GL draws):
-    // on its feet point, as tall as the line from feet to head, standing along the screen's up; faded while AR
-    // tracking is lost. A thin dashed yellow outline while taps still move it.
+    // on its feet point, as tall as the line from feet to head, standing along the screen's up and turned around its
+    // feet by the figure's lean; faded while AR tracking is lost. A thin dashed yellow outline while taps still move it.
     private void drawNpc(Canvas canvas, NpcStage.Sprite sprite, PictureFit fit) {
-        float[] corners = ArGlRenderer.spriteOnSurface(sprite.billboard, sprite.widthPerHeight(), fit);
+        float[] corners = ArGlRenderer.spriteOnSurface(sprite.billboard, sprite.widthPerHeight(), sprite.leanDegrees, fit);
         if (corners == null) {
             return;
         }

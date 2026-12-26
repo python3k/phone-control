@@ -256,7 +256,7 @@ public final class NpcCheck {
         expect("sprites from the current AR view", true, layer.contains("ArView view = CameraService.arView();") && layer.contains("NpcStage.shared.sprites(view)"));
         expect("figures left to GL when it draws them", true, layer.contains("view != null && !view.gpu"));
         String draw = body(layer, "private void drawNpc(");
-        expect("the same screen-facing sprite as GL and long press", true, draw.contains("ArGlRenderer.spriteOnSurface(sprite.billboard, sprite.widthPerHeight(), fit)"));
+        expect("the same screen-facing sprite as GL and long press", true, draw.contains("ArGlRenderer.spriteOnSurface(sprite.billboard, sprite.widthPerHeight(), sprite.leanDegrees, fit)"));
         expect("bitmap corners onto the sprite's corners", true, draw.contains("float[] from = {0, h, w, h, 0, 0, w, 0};"));
         expect("faded while tracking is lost", true, draw.contains("sprite.tracking ? 255 : 128"));
     }

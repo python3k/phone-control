@@ -737,7 +737,7 @@ final class ArVision implements Runnable {
             if (outlined) {
                 outlinedId = entry.getKey();
             }
-            figures.add(new ArGlRenderer.Figure(billboard, picture, outlined));
+            figures.add(new ArGlRenderer.Figure(billboard, picture, outlined, NpcStage.shared.leanFor(entry.getKey())));
         }
         if (outlinedId != outlinedShown) {
             outlinedShown = outlinedId;

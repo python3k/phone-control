@@ -161,7 +161,7 @@ public final class ArGpuCheck {
         for (double pitch : new double[] {-40, -15, 0, 20}) {
             float[] pose = pose(0, 1.4f, 0, 10, pitch, -90);
             NpcMath.Billboard b = NpcMath.billboard(feet, 1.7, pose, MODEL, 90);
-            float[] sprite = ArGlRenderer.spriteOnSurface(b, 0.45, fit);
+            float[] sprite = ArGlRenderer.spriteOnSurface(b, 0.45, 0, fit);
             String name = "pitch " + pitch;
             near("left edge vertical, " + name, sprite[0], sprite[4]);
             near("right edge vertical, " + name, sprite[2], sprite[6]);
@@ -175,7 +175,7 @@ public final class ArGpuCheck {
         }
         for (double roll : new double[] {-70, -110}) {
             NpcMath.Billboard b = NpcMath.billboard(feet, 1.7, pose(0, 1.4f, 0, 10, -20, roll), MODEL, 90);
-            float[] sprite = ArGlRenderer.spriteOnSurface(b, 0.45, fit);
+            float[] sprite = ArGlRenderer.spriteOnSurface(b, 0.45, 0, fit);
             double lean = Math.toDegrees(Math.atan2(Math.abs(sprite[4] - sprite[0]), sprite[1] - sprite[5]));
             expect("a phone rolled 20 degrees stands the sprite along world up, roll " + roll, true, Math.abs(lean - 20) < 0.5);
             double dot = (sprite[2] - sprite[0]) * (sprite[4] - sprite[0]) + (sprite[3] - sprite[1]) * (sprite[5] - sprite[1]);
@@ -184,7 +184,7 @@ public final class ArGpuCheck {
         }
         NpcMath.Billboard down = NpcMath.billboard(new float[] {0.01f, 0f, 0.3f}, 0.5, pose(0, 1.4f, 0, 0, -90, -90), MODEL, 90);
         expect("looking straight down still gives a direction", true, down != null && Math.abs(Math.hypot(down.upX, down.upY) - 1) < 1e-6);
-        expect("too small to draw", null, ArGlRenderer.spriteOnSurface(new NpcMath.Billboard(0.5, 0.5, 0.5, 0.5, 3, 0, -1), 0.5, fit));
+        expect("too small to draw", null, ArGlRenderer.spriteOnSurface(new NpcMath.Billboard(0.5, 0.5, 0.5, 0.5, 3, 0, -1), 0.5, 0, fit));
     }
 
     private static void spriteIsWhatLongPressTests() {
@@ -192,7 +192,7 @@ public final class ArGpuCheck {
         float[] window = GlGeometry.sharedWindow(textureCornersInImage(TEXTURE), 90);
         PictureFit fit = PictureFit.shown(475, 550, 0, picture[0], picture[1], window, 1.6f);
         NpcMath.Billboard b = NpcMath.billboard(new float[] {0f, 0f, -2f}, 1.7, pose(0, 1.4f, 0, 0, -20, -90), MODEL, 90);
-        float[] s = ArGlRenderer.spriteOnSurface(b, 0.4, fit);
+        float[] s = ArGlRenderer.spriteOnSurface(b, 0.4, 0, fit);
         float[][] inside = {{lerp(s[0], s[2], 0.05f), lerp(s[1], s[5], 0.05f)}, {lerp(s[0], s[2], 0.95f), lerp(s[1], s[5], 0.95f)}, {lerp(s[0], s[2], 0.5f), lerp(s[1], s[5], 0.5f)}};
         float[][] outside = {{s[0] - 4, lerp(s[1], s[5], 0.5f)}, {s[2] + 4, lerp(s[1], s[5], 0.5f)}, {lerp(s[0], s[2], 0.5f), s[5] - 4}, {lerp(s[0], s[2], 0.5f), s[1] + 4}};
         for (float[] at : inside) {
