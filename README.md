@@ -727,6 +727,14 @@ How it works:
     path applies the same scale with a colour filter but does not soften. The log has `npc ground light=on|off
     intensity=X` on every change and `npc ground light=on intensity=X (first estimate)`; status `npc_light`, and
     `pcphone npc status` also `npc_light_intensity` (the last estimate, null before the first).
+  - Test chips: while at least one figure is placed, a row of four chips sits at the top of the camera pane (also in
+    full screen), centred between the figure list and the button column, one line below the AR chip: "Shadow soft"
+    (each tap cycles off, soft, core), "Feet", "Light" and "All". Yellow is on, grey off. "All" switches every effect
+    off and keeps the choice, and a second tap brings that choice back (the defaults when none was kept), for a quick
+    before and after. The chips write the same settings as `pcphone config` and Settings, so all three stay in step
+    (`NpcGroundChips`, `NpcGroundSettings`). The row scrolls sideways when the pane is too narrow. Settings, Camera,
+    "Test buttons for the figure effects" (`pcphone config npc-ground-chips on|off`, on by default on this branch)
+    hides the row; status `npc_ground_chips`. The log has `npc ground all off` or `npc ground all back to S,F,L`.
   - Feet hidden by the carpet (the real floor covering the soles) would need depth occlusion at the feet. Not possible
     on this phone: its depth from motion is far too coarse at floor level (measured earlier), so it is not built.
 - Fallback: when the GL context cannot draw on screen or its programs fail, or screens keep failing while AR runs, the

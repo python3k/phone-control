@@ -39,6 +39,12 @@ final class NpcGround {
     static final double MAX_FACTOR = 1.2;
     static final float SOFTEN_PX = 0.8f;
 
+    static final int CHIP_SHADOW = 0;
+    static final int CHIP_FEET = 1;
+    static final int CHIP_LIGHT = 2;
+    static final int CHIP_ALL = 3;
+    static final int CHIP_COUNT = 4;
+
     // A cut-out's alpha, one row at a time (y from the top), so only the bottom rows need reading.
     interface AlphaRows {
         int width();
@@ -372,6 +378,21 @@ final class NpcGround {
 
     static String onOff(boolean on) {
         return on ? "on" : "off";
+    }
+
+    // The test chips show while their switch is on and at least one figure is placed.
+    static boolean chipsShown(boolean switchOn, int placedFigures) {
+        return switchOn && placedFigures > 0;
+    }
+
+    // The chips' words: Shadow with its style, Feet, Light, All.
+    static String[] chipLabels(Choice choice) {
+        return new String[] {"Shadow " + choice.shadow, "Feet", "Light", "All"};
+    }
+
+    // Which chips are on (yellow): each effect by its switch, All while any effect is on.
+    static boolean[] chipsOn(Choice choice) {
+        return new boolean[] {!SHADOW_OFF.equals(choice.shadow), choice.feetTrim, choice.light, choice.anyOn()};
     }
 
     // The before/after switch: with any effect on, all go off and the choice is kept; with all off, the kept choice
