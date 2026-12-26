@@ -9,7 +9,7 @@ import android.view.View;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, FULLSCREEN, FULLSCREEN_EXIT, ERASER }
+    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ADD_3D, FULLSCREEN, FULLSCREEN_EXIT, ERASER }
 
     private static final float GRID = 24f;
     private static final float LIT_BULB_RADIUS = 2.1f;
@@ -150,6 +150,8 @@ final class GlyphView extends View {
             drawScan(canvas);
         } else if (glyph == Glyph.PERSON_ADD) {
             drawPersonAdd(canvas);
+        } else if (glyph == Glyph.ADD_3D) {
+            drawAdd3d(canvas);
         } else if (glyph == Glyph.FULLSCREEN) {
             drawFullscreen(canvas, false);
         } else if (glyph == Glyph.ERASER) {
@@ -445,6 +447,29 @@ final class GlyphView extends View {
         stroke.setStrokeWidth(2.2f);
         canvas.drawLine(18.2f, 14.2f, 18.2f, 21.6f, stroke);
         canvas.drawLine(14.5f, 17.9f, 21.9f, 17.9f, stroke);
+    }
+
+    // 3D+ (layout C1): "3D" in strokes as thick as the other glyphs, a small plus at the top right.
+    private void drawAdd3d(Canvas canvas) {
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        stroke.setStrokeWidth(2f);
+        Path three = new Path();
+        three.moveTo(3.2f, 10f);
+        three.cubicTo(4f, 7.6f, 9f, 7.6f, 9f, 10.8f);
+        three.cubicTo(9f, 12.9f, 7.2f, 13.6f, 5.8f, 13.6f);
+        three.cubicTo(7.6f, 13.6f, 9.4f, 14.5f, 9.4f, 16.7f);
+        three.cubicTo(9.4f, 20.4f, 4f, 20.6f, 3f, 18.3f);
+        canvas.drawPath(three, stroke);
+        Path d = new Path();
+        d.moveTo(11.8f, 8.6f);
+        d.lineTo(13.4f, 8.6f);
+        d.cubicTo(18.4f, 8.6f, 18.4f, 19.6f, 13.4f, 19.6f);
+        d.lineTo(11.8f, 19.6f);
+        d.close();
+        canvas.drawPath(d, stroke);
+        stroke.setStrokeWidth(2.2f);
+        canvas.drawLine(20.2f, 2.8f, 20.2f, 8.2f, stroke);
+        canvas.drawLine(17.5f, 5.5f, 22.9f, 5.5f, stroke);
     }
 
     // Camera full screen (mockup P1_IN_COLUMN): four corners pointing out; leaving it, the same corners pointing in.

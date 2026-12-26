@@ -47,6 +47,7 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     private final Paint visionOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint npcPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Matrix npcMatrix = new Matrix();
+    private final android.graphics.Xfermode addMode = new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD);
     private final Paint npcOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final PlacingDot placingDot;
 
@@ -169,12 +170,17 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         if (corners == null) {
             return;
         }
-        float w = sprite.picture.getWidth();
-        float h = sprite.picture.getHeight();
-        float[] from = {0, h, w, h, 0, 0, w, 0};
-        npcMatrix.setPolyToPoly(from, 0, corners, 0, 4);
-        npcPaint.setAlpha(sprite.tracking ? 255 : 128);
-        canvas.drawBitmap(sprite.picture, npcMatrix, npcPaint);
+        int alpha = sprite.tracking ? 255 : 128;
+        if (sprite.secondWeight <= 0) {
+            float w = sprite.picture.getWidth();
+            float h = sprite.picture.getHeight();
+            float[] from = {0, h, w, h, 0, 0, w, 0};
+            npcMatrix.setPolyToPoly(from, 0, corners, 0, 4);
+            npcPaint.setAlpha(alpha);
+            canvas.drawBitmap(sprite.picture, npcMatrix, npcPaint);
+        } else {
+            drawBlended(canvas, sprite, fit, corners, alpha);
+        }
         if (sprite.movable) {
             path.reset();
             path.moveTo(corners[0], corners[1]);
@@ -184,6 +190,35 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
             path.close();
             canvas.drawPath(path, npcOutline);
         }
+    }
+
+    // Two views cross-faded, each at its own width on the same feet and head: in a layer of its own the first goes in
+    // at (1 - weight) and the second is added at weight (premultiplied colours, so the sum is the mix), then the layer
+    // is laid over the picture at the sprite's alpha.
+    private void drawBlended(Canvas canvas, NpcStage.Sprite sprite, PictureFit fit, float[] corners, int alpha) {
+        RectF bounds = new RectF(corners[0], corners[1], corners[0], corners[1]);
+        for (int i = 2; i < corners.length; i += 2) {
+            bounds.union(corners[i], corners[i + 1]);
+        }
+        int layer = canvas.saveLayerAlpha(bounds, alpha);
+        drawView(canvas, sprite, sprite.picture, fit, Math.round(255 * (1 - (float) sprite.secondWeight)), null);
+        drawView(canvas, sprite, sprite.second, fit, Math.round(255 * (float) sprite.secondWeight), addMode);
+        canvas.restoreToCount(layer);
+    }
+
+    private void drawView(Canvas canvas, NpcStage.Sprite sprite, android.graphics.Bitmap view, PictureFit fit, int alpha,
+                          android.graphics.Xfermode mode) {
+        float[] own = ArGlRenderer.spriteOnSurface(sprite.billboard, NpcStage.Sprite.aspect(view), sprite.leanDegrees, fit);
+        if (own == null) {
+            return;
+        }
+        float w = view.getWidth();
+        float h = view.getHeight();
+        npcMatrix.setPolyToPoly(new float[] {0, h, w, h, 0, 0, w, 0}, 0, own, 0, 4);
+        npcPaint.setAlpha(alpha);
+        npcPaint.setXfermode(mode);
+        canvas.drawBitmap(view, npcMatrix, npcPaint);
+        npcPaint.setXfermode(null);
     }
 
     // The vision overlay: text overlaid with its yellow translation, outlined in dark on a transparent background,

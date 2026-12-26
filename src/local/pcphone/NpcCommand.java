@@ -60,7 +60,7 @@ final class NpcCommand {
             JSONObject status = new JSONObject().put("event", "npc").put("ok", error == null)
                 .put("npc_pending", stage.pendingNow()).put("npc_placed", stage.placedCount())
                 .put("npc_figures", stage.figureCount())
-                .put("npc_360", NpcMeshes.shared.readyCount()).put("npc_view", NpcMeshes.shared.viewCode())
+                .put("npc_views", stage.viewCountsText()).put("npc_build_pct", stage.buildPercent())
                 .put("mesh_queue", NpcMeshes.shared.waitingCount()).put("mesh_building", NpcMeshes.shared.buildingText())
                 .put("npc_cutout_ms", stage.cutoutMs()).put("npc_height_m", stage.currentHeightNow()).put("npc_lean_deg", Math.round(stage.currentLeanNow())).put("npc_default_height_m", stage.heightM())
                 .put("npc_state", stage.state().name().toLowerCase(java.util.Locale.ROOT)).put("npc_message", stage.message())

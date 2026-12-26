@@ -1563,6 +1563,8 @@ public class VoiceService extends Service {
             setCameraSteady(trimmed.substring("config camera-steady ".length()).trim());
         } else if (trimmed.startsWith("config ar-steady ")) {
             setArSteady(trimmed.substring("config ar-steady ".length()).trim());
+        } else if (trimmed.startsWith("config figure-builder ")) {
+            setFigureBuilder(trimmed.substring("config figure-builder ".length()).trim());
         } else if (trimmed.startsWith("config mesh-")) {
             setMesh(trimmed.substring("config mesh-".length()).trim());
         } else if (trimmed.startsWith("config debug-log ")) {
@@ -1955,6 +1957,18 @@ public class VoiceService extends Service {
         getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putBoolean(ArDrawSettings.GPU_KEY, value.equals("on")).apply();
         AppLog.info("AR drawing switched to " + ArDrawSettings.drawCode(value.equals("on")));
         CameraService.arDrawChanged();
+        broadcast(event("state"));
+    }
+
+    // config figure-builder views|triposr: how the 3D+ button turns pictures into a 3D figure.
+    private void setFigureBuilder(String value) {
+        FigureBuilders.Kind kind = FigureBuilders.Kind.of(value);
+        if (kind == null) {
+            broadcast(event("error").put("where", "config").put("message", "figure-builder must be views or triposr"));
+            return;
+        }
+        FigureBuilders.store(this, kind);
+        AppLog.info("figure builder " + kind.code());
         broadcast(event("state"));
     }
 
@@ -2422,8 +2436,9 @@ public class VoiceService extends Service {
         builder.put("npc_pending", NpcStage.shared.pendingNow());
         builder.put("npc_placed", NpcStage.shared.placedCount());
         builder.put("npc_cutout_ms", NpcStage.shared.cutoutMs());
-        builder.put("npc_360", NpcMeshes.shared.readyCount());
-        builder.put("npc_view", NpcMeshes.shared.viewCode());
+        builder.put("figure_builder", FigureBuilders.stored(this).code());
+        builder.put("npc_views", NpcStage.shared.viewCountsText());
+        builder.put("npc_build_pct", NpcStage.shared.buildPercent());
         builder.put("mesh_queue", NpcMeshes.shared.waitingCount());
         builder.put("mesh_building", NpcMeshes.shared.buildingText());
         builder.put("mesh_grid", MeshSettings.grid(this) == MeshSettings.GRID_AUTO ? "auto" : String.valueOf(MeshSettings.grid(this)));

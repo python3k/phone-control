@@ -23,7 +23,8 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-// NPCs for the session: a picture the user attaches is cut out ahead of time on a worker thread and waits; a tap on
+// NPCs for the session: a picture the user attaches is cut out ahead of time on a worker thread and waits (several
+// pictures from the 3D+ button are built into one 3D figure by the chosen FigureBuilder instead); a tap on
 // the camera picture anchors it there with ARCore and it is drawn as a flat sprite facing the screen each AR frame.
 // Several figures stand at once: attaching another one adds it, and a figure still being placed is fixed where it
 // stands first. The latest placed figure stays movable: a tap or a one-finger drag anywhere on the picture re-anchors
@@ -33,7 +34,7 @@ import java.util.concurrent.Executors;
 // and the eraser wipes all. A long press does nothing. A figure waiting or placed asks the camera for AR by itself.
 // Nothing here reaches the AI or the disk: it goes when the conversation or session ends, the camera turns off or the
 // pane closes, and (for placed ones) when AR ends. Main thread only, except the status getters,
-// sprites(), pictureFor(), heightFor(), leanFor() and outlined().
+// sprites(), blendFor(), heightFor(), leanFor() and outlined().
 final class NpcStage {
 
     enum State { IDLE, CUTTING, READY, PLACING, FAILED }
@@ -43,23 +44,33 @@ final class NpcStage {
         final long id;
         final NpcMath.Billboard billboard;
         final Bitmap picture;
+        // The second view cross-faded over the first by secondWeight; the same picture with weight 0 when there is one.
+        final Bitmap second;
+        final double secondWeight;
         final boolean tracking;
         final boolean movable;
         final double leanDegrees;
         final boolean guessed;
 
-        Sprite(long id, NpcMath.Billboard billboard, Bitmap picture, boolean tracking, boolean movable, double leanDegrees, boolean guessed) {
+        Sprite(long id, NpcMath.Billboard billboard, NpcFigure.Blend blend, boolean tracking, boolean movable, double leanDegrees, boolean guessed) {
             this.id = id;
             this.billboard = billboard;
-            this.picture = picture;
+            this.picture = blend.first.picture;
+            this.second = blend.second.picture;
+            this.secondWeight = blend.blended() ? blend.secondWeight : 0;
             this.tracking = tracking;
             this.movable = movable;
             this.leanDegrees = leanDegrees;
             this.guessed = guessed;
         }
 
+        // The wider of the two views: the rectangle drawn, outlined and grabbed.
         double widthPerHeight() {
-            return (double) picture.getWidth() / picture.getHeight();
+            return Math.max(aspect(picture), aspect(second));
+        }
+
+        static double aspect(Bitmap view) {
+            return (double) view.getWidth() / view.getHeight();
         }
     }
 
@@ -89,7 +100,12 @@ final class NpcStage {
     static final double MIN_HEIGHT_M = 0.1;
     static final double MAX_HEIGHT_M = 10;
     static final int MAX_SIDE = 1600;
+    static final int VIEW_MAX_HEIGHT = ViewFrame.MAX_HEIGHT_PX;
+    static final int VIEW_MAX_WIDTH = 2 * ViewFrame.MAX_HEIGHT_PX;
+    static final int MAX_VIEWS = 24;
     static final String CUTTING_TEXT = "Cutting out\u2026";
+    static final String BUILDING_TEXT = "Building 3D\u2026";
+    static final String BUILD_FAILED_TEXT = "3D build failed: ";
     static final String READY_TEXT = "Tap a spot to place";
     static final String UNAVAILABLE_TEXT = "AR not available: ";
     static final String PLACING_TEXT = "Placing\u2026";
@@ -115,7 +131,10 @@ final class NpcStage {
     private State state = State.IDLE;
     private String message = "";
     private long nextId = 1;
-    private int generation;
+    private volatile int generation;
+    private long buildingId = NONE;
+    private volatile int buildPercentNow = -1;
+    private volatile String viewCountsNow = "";
     private volatile boolean pendingNow;
     private volatile boolean wantsArNow;
     private double[] tapWaiting;
@@ -205,6 +224,31 @@ final class NpcStage {
             ids.add(NONE);
         }
         return ids;
+    }
+
+    // The number of views behind each of trayIds(): 1 for a 2D figure, the pictures kept for a 3D one, 0 while one is
+    // being cut out or built.
+    List<Integer> trayViewCounts() {
+        List<Integer> counts = new ArrayList<>();
+        for (Long id : NpcMath.attachOrder(placed.keySet())) {
+            counts.add(placed.get(id).figure.views().size());
+        }
+        if (pending != null) {
+            counts.add(pending.views().size());
+        } else if (state == State.CUTTING) {
+            counts.add(0);
+        }
+        return counts;
+    }
+
+    // The 3D build's progress (0 to 100) while one runs, else -1.
+    int buildPercent() {
+        return buildPercentNow;
+    }
+
+    // Status: the views of every figure in attach order, the waiting one last ("1,8"); empty when there is none.
+    String viewCountsText() {
+        return viewCountsNow;
     }
 
     // Which thumbnail has the yellow border: the figure cut out, waiting or being placed; -1 when all are fixed.
@@ -452,12 +496,14 @@ final class NpcStage {
         pendingHeightM = Double.NaN;
         pendingLeanDegrees = 0;
         endGestures();
+        buildingId = NONE;
+        buildPercentNow = -1;
         show(State.CUTTING, CUTTING_TEXT);
         ContentResolver resolver = context.getContentResolver();
         worker.execute(() -> {
             long startedAt = SystemClock.elapsedRealtime();
             try {
-                Bitmap source = decode(resolver, picture);
+                Bitmap source = decode(resolver, picture, MAX_SIDE, MAX_SIDE);
                 Bitmap figure = cutout.cut(source);
                 long took = SystemClock.elapsedRealtime() - startedAt;
                 if (figure == null) {
@@ -473,6 +519,88 @@ final class NpcStage {
                 cutout.release();
             }
         });
+    }
+
+    // 3D+: the pictures, each with its {azimuth, elevation}, become one 3D figure through the chosen FigureBuilder on
+    // the worker, decoded one at a time no taller than VIEW_MAX_HEIGHT; as with upload(), the figure being placed is
+    // fixed and a waiting one gives way. Progress shows on the new thumbnail.
+    void uploadViews(List<Uri> pictures, double[][] angles) {
+        if (context == null || pictures.isEmpty()) {
+            return;
+        }
+        int ticket = ++generation;
+        long id = nextId++;
+        if (placing()) {
+            AppLog.info("npc fixed id=" + movableId + " (new 3D figure)");
+            forgetMovable();
+        }
+        pending = null;
+        pendingHeightM = Double.NaN;
+        pendingLeanDegrees = 0;
+        endGestures();
+        buildingId = id;
+        buildPercentNow = 0;
+        show(State.CUTTING, BUILDING_TEXT);
+        ContentResolver resolver = context.getContentResolver();
+        FigureBuilders.Kind kind = FigureBuilders.stored(context);
+        List<AngledPicture> angled = new ArrayList<>();
+        for (int i = 0; i < pictures.size(); i++) {
+            Uri picture = pictures.get(i);
+            angled.add(new AngledPicture(() -> decode(resolver, picture, VIEW_MAX_WIDTH, VIEW_MAX_HEIGHT), angles[i][0], angles[i][1]));
+        }
+        AppLog.info("npc 3d build id=" + id + " pictures=" + pictures.size() + " builder=" + kind.code());
+        FigureBuilder.Progress progress = new FigureBuilder.Progress() {
+            @Override
+            public void at(int done, int total) {
+                int percent = total <= 0 ? 0 : Math.max(0, Math.min(100, done * 100 / total));
+                handler.post(() -> buildProgress(ticket, percent));
+            }
+
+            @Override
+            public boolean cancelled() {
+                return ticket != generation;
+            }
+        };
+        worker.execute(() -> {
+            long startedAt = SystemClock.elapsedRealtime();
+            try {
+                NpcFigure figure = FigureBuilders.create(kind, cutout).build(id, angled, progress);
+                long took = SystemClock.elapsedRealtime() - startedAt;
+                AppLog.info("npc 3d built id=" + id + " views=" + figure.views().size() + " ms=" + took);
+                handler.post(() -> buildDone(ticket, figure, took));
+            } catch (Exception | OutOfMemoryError problem) {
+                AppLog.info("npc 3d build failed id=" + id + ": " + problem.getClass().getSimpleName() + ": " + problem.getMessage());
+                String why = problem.getMessage() == null ? problem.getClass().getSimpleName() : problem.getMessage();
+                handler.post(() -> buildFailed(ticket, why));
+            } finally {
+                cutout.release();
+            }
+        });
+    }
+
+    private void buildProgress(int ticket, int percent) {
+        if (ticket == generation && state == State.CUTTING && percent > buildPercentNow) {
+            buildPercentNow = percent;
+            changed();
+        }
+    }
+
+    private void buildDone(int ticket, NpcFigure figure, long took) {
+        if (ticket != generation) {
+            return;
+        }
+        buildingId = NONE;
+        buildPercentNow = -1;
+        cutDone(ticket, figure, took);
+    }
+
+    private void buildFailed(int ticket, String why) {
+        if (ticket != generation) {
+            return;
+        }
+        buildingId = NONE;
+        buildPercentNow = -1;
+        show(State.FAILED, BUILD_FAILED_TEXT + why);
     }
 
     // The X on the thumbnail being cut out or waiting (and `npc clear`): a running cut-out, the waiting figure and the
@@ -609,14 +737,15 @@ final class NpcStage {
         }
     }
 
-    // For the GL drawing on the AR thread: the picture a placed NPC shows from this camera position (the view nearest
-    // the camera's angle around it), or null when it is not placed.
-    Bitmap pictureFor(long id, float[] feet, float[] camera) {
+    // For the GL drawing on the AR thread: the views a placed NPC shows from this camera position (the two nearest
+    // the camera's direction around it, cross-faded), or null when it is not placed.
+    NpcFigure.Blend blendFor(long id, float[] feet, float[] camera) {
         Placed one = placedNow.get(id);
-        if (one == null) {
-            return null;
-        }
-        return NpcMeshes.shared.shown(id, one.figure).facing(NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth).picture;
+        return one == null ? null : blendOf(one, feet, camera);
+    }
+
+    private static NpcFigure.Blend blendOf(Placed one, float[] feet, float[] camera) {
+        return one.figure.blend(NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth, ViewBlend.cameraElevationDegrees(feet, one.heightM, camera));
     }
 
     // For the GL drawing on the AR thread: a placed NPC's own height (pinch while placing), or 0 when it is not placed.
@@ -635,7 +764,7 @@ final class NpcStage {
         return id == outlinedNow;
     }
 
-    // The placed NPCs as this AR frame shows them, farthest first, each with the view nearest the camera's angle around it.
+    // The placed NPCs as this AR frame shows them, farthest first, each with the views nearest the camera's direction.
     List<Sprite> sprites(ArView view) {
         List<Sprite> sprites = new ArrayList<>();
         Map<Long, Placed> now = placedNow;
@@ -653,8 +782,7 @@ final class NpcStage {
             if (billboard == null) {
                 continue;
             }
-            double angle = NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth;
-            sprites.add(new Sprite(id, billboard, NpcMeshes.shared.shown(id, one.figure).facing(angle).picture, view.tracking, id == outlinedNow,
+            sprites.add(new Sprite(id, billboard, blendOf(one, feet, camera), view.tracking, id == outlinedNow,
                 one.leanDegrees, one.guessed));
         }
         return sprites;
@@ -805,6 +933,17 @@ final class NpcStage {
         currentHeightNow = placed.containsKey(current) ? placed.get(current).heightM : heightM;
         currentLeanNow = placed.containsKey(current) ? placed.get(current).leanDegrees : 0;
         figuresNow = placed.size() + (pending != null ? 1 : 0);
+        if (state != State.CUTTING) {
+            buildingId = NONE;
+            buildPercentNow = -1;
+        }
+        StringBuilder counts = new StringBuilder();
+        for (Integer count : trayViewCounts()) {
+            if (count > 0) {
+                counts.append(counts.length() == 0 ? "" : ",").append(count);
+            }
+        }
+        viewCountsNow = counts.toString();
         shownMessage = message();
         NpcMeshes.shared.keepOnly(figureIds());
         boolean wanted = pending != null || state == State.CUTTING || state == State.PLACING || !placed.isEmpty();
@@ -818,19 +957,13 @@ final class NpcStage {
         }
     }
 
-    // The flat cut-out of a placed or waiting figure, the picture its 3D build reads; null when there is none.
-    Bitmap photoOf(long id) {
-        if (pending != null && pending.id == id) {
-            return pending.front().picture;
-        }
-        Placed one = placed.get(id);
-        return one == null ? null : one.figure.front().picture;
-    }
-
     private List<Long> figureIds() {
         List<Long> ids = new ArrayList<>(placed.keySet());
         if (pending != null) {
             ids.add(pending.id);
+        }
+        if (buildingId != NONE) {
+            ids.add(buildingId);
         }
         return ids;
     }
@@ -839,14 +972,15 @@ final class NpcStage {
         placedNow = new LinkedHashMap<>(placed);
     }
 
-    private static Bitmap decode(ContentResolver resolver, Uri picture) throws IOException {
+    // The picture no wider than maxWidth and no taller than maxHeight (older systems: halved until it fits).
+    static Bitmap decode(ContentResolver resolver, Uri picture, int maxWidth, int maxHeight) throws IOException {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, picture), (decoder, info, source) -> {
                 decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                int longest = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
-                if (longest > MAX_SIDE) {
-                    double scale = (double) MAX_SIDE / longest;
-                    decoder.setTargetSize((int) Math.round(info.getSize().getWidth() * scale), (int) Math.round(info.getSize().getHeight() * scale));
+                double scale = Math.min((double) maxWidth / info.getSize().getWidth(), (double) maxHeight / info.getSize().getHeight());
+                if (scale < 1) {
+                    decoder.setTargetSize(Math.max(1, (int) Math.round(info.getSize().getWidth() * scale)),
+                        Math.max(1, (int) Math.round(info.getSize().getHeight() * scale)));
                 }
             });
         }
@@ -857,7 +991,7 @@ final class NpcStage {
         }
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inSampleSize = 1;
-        while (Math.max(bounds.outWidth, bounds.outHeight) / options.inSampleSize > MAX_SIDE) {
+        while (bounds.outWidth / options.inSampleSize > maxWidth || bounds.outHeight / options.inSampleSize > maxHeight) {
             options.inSampleSize *= 2;
         }
         try (InputStream input = resolver.openInputStream(picture)) {

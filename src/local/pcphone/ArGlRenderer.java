@@ -21,23 +21,32 @@ import java.util.Map;
 // depth image is one more texture: the figure program hides the parts of a figure behind real surfaces.
 final class ArGlRenderer {
 
-    // A placed figure for one frame: its feet and head in the picture, the picture it shows from here and whether taps
-    // move it.
+    // A placed figure for one frame: its feet and head in the picture, the two views it shows from here (the second
+    // cross-faded over the first by secondWeight) and whether taps move it.
     static final class Figure {
         final NpcMath.Billboard billboard;
         final Bitmap picture;
+        final Bitmap second;
+        final double secondWeight;
         final boolean outlined;
         final double leanDegrees;
         final double feetDepthM;
         final double headDepthM;
 
-        Figure(NpcMath.Billboard billboard, Bitmap picture, boolean outlined, double leanDegrees, double feetDepthM, double headDepthM) {
+        Figure(NpcMath.Billboard billboard, NpcFigure.Blend blend, boolean outlined, double leanDegrees, double feetDepthM, double headDepthM) {
             this.billboard = billboard;
-            this.picture = picture;
+            this.picture = blend.first.picture;
+            this.second = blend.second.picture;
+            this.secondWeight = blend.blended() ? blend.secondWeight : 0;
             this.outlined = outlined;
             this.leanDegrees = leanDegrees;
             this.feetDepthM = feetDepthM;
             this.headDepthM = headDepthM;
+        }
+
+        // The wider of the two views: the quad drawn; each view is sampled centred in it at its own width.
+        double widthPerHeight() {
+            return Math.max(NpcStage.Sprite.aspect(picture), NpcStage.Sprite.aspect(second));
         }
     }
 
@@ -78,6 +87,10 @@ final class ArGlRenderer {
         + "precision mediump float;\n"
         + "#endif\n"
         + "uniform sampler2D u_picture;\n"
+        + "uniform sampler2D u_second;\n"
+        + "uniform float u_mix;\n"
+        + "uniform float u_scaleFirst;\n"
+        + "uniform float u_scaleSecond;\n"
         + "uniform float u_alpha;\n"
         + "uniform float u_outlined;\n"
         + "uniform vec2 u_size;\n"
@@ -88,8 +101,15 @@ final class ArGlRenderer {
         + "varying vec2 v_uv;\n"
         + "varying vec2 v_depthUv;\n"
         + "varying float v_depth;\n"
+        + "vec4 centred(sampler2D picture, float scale) {\n"
+        + "  vec2 uv = vec2(0.5 + (v_uv.x - 0.5) * scale, v_uv.y);\n"
+        + "  if (uv.x < 0.0 || uv.x > 1.0) {\n"
+        + "    return vec4(0.0);\n"
+        + "  }\n"
+        + "  return texture2D(picture, uv);\n"
+        + "}\n"
         + "void main() {\n"
-        + "  vec4 color = texture2D(u_picture, v_uv) * u_alpha;\n"
+        + "  vec4 color = mix(centred(u_picture, u_scaleFirst), centred(u_second, u_scaleSecond), u_mix) * u_alpha;\n"
         + ArOcclusion.shaderLines()
         + "  if (u_outlined > 0.5) {\n"
         + "    vec2 fromStart = v_uv * u_size;\n"
@@ -329,6 +349,7 @@ final class ArGlRenderer {
         GLES20.glUniform3f(GLES20.glGetUniformLocation(figureProgram, "u_dash"), dash[0], dash[1], dash[2]);
         GLES20.glUniform1i(GLES20.glGetUniformLocation(figureProgram, "u_picture"), 0);
         GLES20.glUniform1i(GLES20.glGetUniformLocation(figureProgram, "u_depth"), 1);
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(figureProgram, "u_second"), 2);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_occlude"), depthReady ? 1f : 0f);
         if (depthReady) {
             GLES20.glUniform2f(GLES20.glGetUniformLocation(figureProgram, "u_depthTexel"), 1f / depthWidth, 1f / depthHeight);
@@ -338,10 +359,12 @@ final class ArGlRenderer {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         for (Figure figure : figures) {
             Integer texture = textureOf(figure.picture);
-            if (texture == null) {
+            Integer secondTexture = figure.secondWeight > 0 ? textureOf(figure.second) : texture;
+            if (texture == null || secondTexture == null) {
                 continue;
             }
-            float[] sprite = spriteOnSurface(figure.billboard, (double) figure.picture.getWidth() / figure.picture.getHeight(),
+            double widthPerHeight = figure.widthPerHeight();
+            float[] sprite = spriteOnSurface(figure.billboard, widthPerHeight,
                 figure.leanDegrees, fit);
             if (sprite == null) {
                 continue;
@@ -358,7 +381,13 @@ final class ArGlRenderer {
                 figureVertices.put(depthUv[corner * 2 + 1]);
                 figureVertices.put((float) (corner < 2 ? figure.feetDepthM : figure.headDepthM));
             }
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, secondTexture);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_mix"), (float) figure.secondWeight);
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_scaleFirst"), (float) (widthPerHeight / NpcStage.Sprite.aspect(figure.picture)));
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_scaleSecond"), (float) (widthPerHeight / NpcStage.Sprite.aspect(figure.second)));
             GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_outlined"), figure.outlined ? 1f : 0f);
             GLES20.glUniform2f(GLES20.glGetUniformLocation(figureProgram, "u_size"),
                 (float) Math.hypot(sprite[2] - sprite[0], sprite[3] - sprite[1]), (float) Math.hypot(sprite[4] - sprite[0], sprite[5] - sprite[1]));

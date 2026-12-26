@@ -18,7 +18,7 @@ public final class MeshCheck {
         queueBuildsOneAtATimeInTapOrder();
         memoryGateDecides();
         viewsArePickedByTheCameraAngle();
-        oneSwitchForEveryFigure();
+        meshesServeTheTriposrBuilder();
         gridIsQueriedInSlices();
         surfaceNetsMakeASphere();
         largestPartDropsSpecks();
@@ -28,7 +28,6 @@ public final class MeshCheck {
         meshTravelsInOneMessageEachWay();
         settingsParse();
         buildRunsInItsOwnProcess();
-        paneHasTheViewSwitchAndCircles();
         nineButtonsFitThePane();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
@@ -141,32 +140,29 @@ public final class MeshCheck {
         expect("past a full turn", 90.0, figure.facing(450).angleDegrees);
         expect("358 is the front", 0.0, figure.facing(358).angleDegrees);
         String stage = read("src/local/pcphone/NpcStage.java");
-        expect("GL path picks through the switch", true, stage.contains("NpcMeshes.shared.shown(id, one.figure).facing(NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth)"));
-        expect("CPU path picks through the switch", true, stage.contains("NpcMeshes.shared.shown(id, one.figure).facing(angle)"));
-        expect("GL path asks the stage", true, read("src/local/pcphone/ArVision.java").contains("NpcStage.shared.pictureFor(id, feet, cameraAt)"));
+        expect("both paths blend the figure's own views", true, body(stage, "private static NpcFigure.Blend blendOf(").contains("one.figure.blend(")
+            && body(stage, "List<Sprite> sprites(ArView view)").contains("blendOf(one, feet, camera)"));
+        expect("GL path asks the stage", true, read("src/local/pcphone/ArVision.java").contains("NpcStage.shared.blendFor(id, feet, cameraAt)"));
     }
 
-    private static void oneSwitchForEveryFigure() {
-        NpcFigure flatA = new NpcFigure(1, Collections.singletonList(new NpcFigure.View(0, null)));
-        NpcFigure turnedA = new NpcFigure(1, Arrays.asList(new NpcFigure.View(0, null), new NpcFigure.View(180, null)));
-        NpcFigure flatB = new NpcFigure(2, Collections.singletonList(new NpcFigure.View(0, null)));
-        expect("3D view: a figure with 3D shows its views", turnedA, MeshViews.shown(true, turnedA, flatA));
-        expect("3D view: a figure without 3D stays flat", flatB, MeshViews.shown(true, null, flatB));
-        expect("2D view: a figure with 3D shows its cut-out", flatA, MeshViews.shown(false, turnedA, flatA));
-        expect("2D view: a figure without 3D stays flat", flatB, MeshViews.shown(false, null, flatB));
+    private static void meshesServeTheTriposrBuilder() {
         String meshes = read("src/local/pcphone/NpcMeshes.java");
-        expect("one switch for all figures", true, body(meshes, "boolean toggleView()").contains("view3d = !view3d;"));
-        expect("switch only while a figure has 3D", true, body(meshes, "boolean toggleView()").contains("if (turned.isEmpty())"));
-        expect("switch logged", true, body(meshes, "boolean toggleView()").contains("AppLog.info(\"mesh view \" + viewCode())"));
-        expect("3D view by default", true, meshes.contains("private volatile boolean view3d = true;"));
-        expect("switching frees nothing", false, body(meshes, "boolean toggleView()").contains("turned.remove") || body(meshes, "boolean toggleView()").contains("clear()"));
+        expect("no 3D/flat switch left", false, meshes.contains("toggleView") || meshes.contains("view3d") || meshes.contains("VIEW_3D"));
         expect("the mesh is dropped once its views are drawn", false, meshes.contains("Map<Long, Mesh>"));
+        expect("the builder waits for the views", true, body(meshes, "NpcFigure buildNow(").contains("finished.await(PROGRESS_POLL_MS, TimeUnit.MILLISECONDS)"));
+        expect("a cancelled builder stops waiting", true, body(meshes, "NpcFigure buildNow(").contains("progress.cancelled()"));
+        expect("nothing stays here after the hand-over", true, body(meshes, "NpcFigure buildNow(").contains("handler.post(() -> forget(id))")
+            && body(meshes, "private void forget(").contains("turned.remove(id)"));
+        expect("views drawn and failures wake the builder", true, body(meshes, "private void viewsDrawn(").contains("finish(build.id)")
+            && body(meshes, "private void failed(").contains("finish(id)"));
         expect("figures that went take their views", true, body(meshes, "void keepOnly(").contains("turned.keySet().retainAll(ids)"));
         expect("stage passes its figures on every change", true, body(read("src/local/pcphone/NpcStage.java"), "private void changed()").contains("NpcMeshes.shared.keepOnly(figureIds())"));
+        expect("the figure being built counts as one", true, body(read("src/local/pcphone/NpcStage.java"), "private List<Long> figureIds()").contains("ids.add(buildingId)"));
         expect("log lines", true, meshes.contains("\"mesh queued id=\"") && meshes.contains("\"mesh start id=\"") && meshes.contains("\"mesh stage id=\"")
             && meshes.contains("mesh done id=%d s=%.1f verts=%d peak_mb=%d") && meshes.contains("\"mesh failed id=\"") && meshes.contains("\"mesh 360 id=\""));
         String voice = read("src/local/pcphone/VoiceService.java");
-        expect("status fields", true, voice.contains("\"npc_360\"") && voice.contains("\"npc_view\"") && voice.contains("\"mesh_queue\"") && voice.contains("\"mesh_building\""));
+        expect("status fields", true, voice.contains("\"figure_builder\"") && voice.contains("\"npc_views\"") && voice.contains("\"mesh_queue\"") && voice.contains("\"mesh_building\""));
+        expect("old status fields gone", false, voice.contains("\"npc_360\"") || voice.contains("\"npc_view\""));
     }
 
     private static void gridIsQueriedInSlices() {
@@ -522,33 +518,6 @@ public final class MeshCheck {
         String licenses = read("src/local/pcphone/Licenses.java");
         expect("TripoSR license listed", true, licenses.contains("\"triposr.txt\""));
         expect("TripoSR license text", true, read("licenses/triposr.txt").contains("MIT License"));
-    }
-
-    private static void paneHasTheViewSwitchAndCircles() {
-        String page = read("src/local/pcphone/ConversationActivity.java");
-        String pane = body(page, "private View cameraPane()");
-        expect("360 view button after the figure button", true, pane.indexOf("buttons.addButton(meshViewButton())") > pane.indexOf("buttons.addButton(npcButton)"));
-        expect("360 view button before full screen", true, pane.indexOf("buttons.addButton(meshViewButton())") < pane.indexOf("buttons.addButton(fullscreenButton)"));
-        String look = body(page, "private void showMeshViewButton()");
-        expect("greyed out and not tappable until a figure has 3D", true, look.contains("boolean usable = meshes.readyCount() > 0;")
-            && look.contains("setEnabled(usable)") && look.contains("DISABLED_ALPHA"));
-        expect("never hidden", false, look.contains("setVisibility"));
-        expect("yellow while 3D shows", true, look.contains("paneButtonLook(on)"));
-        expect("the button turns with the phone like the others (every child of the column turns)", true,
-            page.contains("paneButtons.getChildAt(i).animate().rotation(iconsTurned)"));
-        expect("refreshed with the tray", true, body(page, "private void showNpcTray()").contains("showMeshViewButton();")
-            && body(page, "private void showNpcTray()").contains("showMeshBadges();"));
-        String thumb = body(page, "private void addMeshBadge(");
-        expect("360 circle at the top left", true, thumb.contains("Gravity.TOP | Gravity.START"));
-        expect("same size as the X", true, thumb.contains("dp(22), dp(22)") && body(page, "private View npcThumb(").contains("dp(22), dp(22), Gravity.TOP | Gravity.END"));
-        String tap = body(page, "private void meshTap(");
-        expect("a finished figure's circle builds nothing again", true, tap.indexOf("MeshQueue.State.READY") < tap.indexOf("meshes.request("));
-        expect("no model: a short note instead", true, tap.contains("meshes.missingText()"));
-        String badges = body(page, "private void showMeshBadges()");
-        expect("waiting and memory lines", true, badges.contains("MESH_WAITING_TEXT") && badges.contains("MESH_MEMORY_TEXT") && badges.contains("MESH_FAILED_TEXT"));
-        expect("stage line under the bar", true, badges.contains("MeshProgress.label(entry.percent, entry.stage)"));
-        expect("listens to the builds", true, body(page, "protected void onResume()").contains("NpcMeshes.shared.listen(npcChanged)")
-            && body(page, "protected void onPause()").contains("NpcMeshes.shared.unlisten(npcChanged)"));
     }
 
     private static void nineButtonsFitThePane() {

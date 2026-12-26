@@ -18,6 +18,8 @@ import android.os.SharedMemory;
 import android.system.ErrnoException;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -25,21 +27,22 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
-// The figures' 3D builds (mockup T1, with the user's later change): a tap on a thumbnail's 360 circle queues that
-// figure; one build runs at a time in the build process (MeshService), only when the system has enough free memory;
-// the finished mesh comes back once, its views all around are drawn here (MeshRaster) and the mesh is dropped. Then
-// the figure keeps both its flat cut-out and its views, so the column's 360 button switches every figure between the
-// 3D view (the view nearest the camera's angle) and the flat one at once, with no work. A figure's X, the eraser and
-// the camera closing take its build (stopped if running), its views and its place in the queue. Nothing goes to disk.
-// Main thread only, except shown() and the status getters.
+// TripoSR builds for TriposrBuilder (pcphone config figure-builder triposr): buildNow queues a cut-out and waits; one
+// build runs at a time in the build process (MeshService), only when the system has enough free memory; the finished
+// mesh comes back once, its views all around are drawn here (MeshRaster), the mesh is dropped and the figure goes to
+// the waiting builder, which hands it to the stage; nothing of it stays here. A figure's X, the eraser and the camera
+// closing stop its build (keepOnly, or the builder's cancel). Nothing goes to disk. Main thread only, except
+// buildNow() and the status getters.
 final class NpcMeshes {
 
     static final NpcMeshes shared = new NpcMeshes();
-    static final String VIEW_3D = "3d";
-    static final String VIEW_2D = "2d";
+    private static final long PROGRESS_POLL_MS = 250;
     private static final long MEMORY_RETRY_MS = 3000;
     private static final long NEXT_BUILD_DELAY_MS = 1500;
     private static final long DEFAULT_LOAD_MS = 3000;
@@ -52,16 +55,18 @@ final class NpcMeshes {
     private final Map<Long, Bitmap> photos = new HashMap<>();
     private final Map<Long, NpcFigure> turned = new HashMap<>();
     private volatile Map<Long, NpcFigure> turnedNow = Collections.emptyMap();
+    private final Map<Long, CountDownLatch> waiters = new HashMap<>();
+    private final Map<Long, String> failures = new ConcurrentHashMap<>();
     private final List<Runnable> listeners = new ArrayList<>();
     private final Messenger inbox = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
     private final Runnable pump = this::pump;
     private Context context;
     private Connection connection;
     private WireBuild current;
-    private volatile boolean view3d = true;
-    private volatile int readyNow;
     private volatile int waitingNow;
     private volatile String buildingNow = "";
+    private volatile long buildingIdNow = -1;
+    private volatile int buildingPercentNow;
     private long loadMs = DEFAULT_LOAD_MS;
     private long encodeMs = DEFAULT_ENCODE_MS;
     private long encodeWithArMs = DEFAULT_ENCODE_WITH_AR_MS;
@@ -95,7 +100,7 @@ final class NpcMeshes {
         listeners.remove(listener);
     }
 
-    // The folder the model is read from, else null (the 360 circles then only explain where to put it).
+    // The folder the model is read from, else null (the build then fails with missingText()).
     File modelFolder() {
         return context == null ? null : MeshSettings.modelFolder(context);
     }
@@ -104,9 +109,63 @@ final class NpcMeshes {
         return context == null ? "" : MeshSettings.missingText(context);
     }
 
-    // A tap on a thumbnail's 360 circle: a new or failed figure is queued; a queued, building or finished one stays as
-    // it is. True when it was queued.
-    boolean request(long id, Bitmap photo) {
+    // On the builder's worker: queues the cut-out, waits for its views and returns the figure; throws when the build
+    // failed or the builder was cancelled (the build is then stopped). The figure is not kept here.
+    NpcFigure buildNow(long id, Bitmap photo, FigureBuilder.Progress progress) throws IOException, InterruptedException {
+        if (modelFolder() == null) {
+            throw new IOException(missingText());
+        }
+        CountDownLatch finished = new CountDownLatch(1);
+        handler.post(() -> {
+            waiters.put(id, finished);
+            if (!request(id, photo)) {
+                failures.put(id, "not queued");
+                finished.countDown();
+            }
+        });
+        try {
+            while (!finished.await(PROGRESS_POLL_MS, TimeUnit.MILLISECONDS)) {
+                if (progress.cancelled()) {
+                    throw new InterruptedIOException("cancelled");
+                }
+                progress.at(buildingIdNow == id ? buildingPercentNow : 0, 100);
+            }
+            NpcFigure built = turnedNow.get(id);
+            if (built == null) {
+                String why = failures.get(id);
+                throw new IOException(why == null ? "3D build stopped" : why);
+            }
+            return built;
+        } finally {
+            handler.post(() -> forget(id));
+        }
+    }
+
+    // The build's figure went to its builder, or the builder gave up: its queue place, views and waiter go.
+    private void forget(long id) {
+        waiters.remove(id);
+        failures.remove(id);
+        boolean running = queue.remove(id);
+        photos.remove(id);
+        turned.remove(id);
+        if (running) {
+            AppLog.info("mesh cancelled id=" + id + " (builder stopped)");
+            stopBuild();
+            handler.postDelayed(pump, NEXT_BUILD_DELAY_MS);
+        }
+        publish();
+        changed();
+    }
+
+    private void finish(long id) {
+        CountDownLatch waiter = waiters.remove(id);
+        if (waiter != null) {
+            waiter.countDown();
+        }
+    }
+
+    // A new or failed figure is queued; a queued, building or finished one stays as it is. True when it was queued.
+    private boolean request(long id, Bitmap photo) {
         if (context == null || photo == null || !queue.request(id)) {
             return false;
         }
@@ -117,14 +176,16 @@ final class NpcMeshes {
         return true;
     }
 
-    MeshQueue.Entry entry(long id) {
-        return queue.get(id);
-    }
-
     // The figures still there; every other figure's build, views and queue place go.
     void keepOnly(Collection<Long> ids) {
         Long stopped = queue.keepOnly(ids);
         boolean any = photos.keySet().retainAll(ids) | turned.keySet().retainAll(ids);
+        for (Long waiting : new ArrayList<>(waiters.keySet())) {
+            if (!ids.contains(waiting)) {
+                failures.put(waiting, "figure removed");
+                finish(waiting);
+            }
+        }
         if (stopped != null) {
             AppLog.info("mesh cancelled id=" + stopped + " (figure removed)");
             stopBuild();
@@ -135,34 +196,6 @@ final class NpcMeshes {
             publish();
             handler.post(this::changed);
         }
-    }
-
-    // The column's 360 button: every figure with 3D between its views and its flat cut-out. Only while one has 3D.
-    boolean toggleView() {
-        if (turned.isEmpty()) {
-            return false;
-        }
-        view3d = !view3d;
-        AppLog.info("mesh view " + viewCode());
-        changed();
-        return true;
-    }
-
-    boolean view3d() {
-        return view3d;
-    }
-
-    String viewCode() {
-        return view3d ? VIEW_3D : VIEW_2D;
-    }
-
-    // For the AR drawing (any thread): the figure as it shows now, its 3D views or its flat cut-out.
-    NpcFigure shown(long id, NpcFigure flat) {
-        return MeshViews.shown(view3d, turnedNow.get(id), flat);
-    }
-
-    int readyCount() {
-        return readyNow;
     }
 
     int waitingCount() {
@@ -410,6 +443,7 @@ final class NpcMeshes {
             publish();
             AppLog.info("mesh 360 id=" + build.id + " views=" + views.size());
         }
+        finish(build.id);
         changed();
         handler.postDelayed(pump, NEXT_BUILD_DELAY_MS);
     }
@@ -417,6 +451,8 @@ final class NpcMeshes {
     private void failed(long id, String why) {
         AppLog.info("mesh failed id=" + id + " why=" + why);
         queue.failed(id, why);
+        failures.put(id, why == null ? "failed" : why);
+        finish(id);
         if (current != null && current.id == id) {
             current.done = true;
             current = null;
@@ -470,16 +506,14 @@ final class NpcMeshes {
 
     private void publish() {
         turnedNow = Collections.unmodifiableMap(new HashMap<>(turned));
-        if (turned.isEmpty() && !view3d) {
-            view3d = true;
-        }
     }
 
     private void changed() {
-        readyNow = turned.size();
         waitingNow = queue.waitingCount();
         MeshQueue.Entry building = queue.building();
         buildingNow = building == null ? "" : building.id + "/" + building.percent;
+        buildingIdNow = building == null ? -1 : building.id;
+        buildingPercentNow = building == null ? 0 : building.percent;
         for (Runnable listener : new ArrayList<>(listeners)) {
             listener.run();
         }

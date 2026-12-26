@@ -21,11 +21,6 @@ final class MeshViews {
         return gap <= PHOTO_SPAN_DEGREES + 1e-9;
     }
 
-    // The column's one switch for every figure: its views in the 3D view, else (and always without 3D) its cut-out.
-    static NpcFigure shown(boolean view3d, NpcFigure turned, NpcFigure flat) {
-        return view3d && turned != null ? turned : flat;
-    }
-
     static int drawnCount() {
         int drawn = 0;
         for (int i = 0; i < COUNT; i++) {
