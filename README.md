@@ -508,21 +508,27 @@ How to use it:
    1.7 m tall by default, and stays put while you walk around; it leaves the picture when you turn away and comes back
    when you turn back. A tap made while AR is still starting is kept (the latest one counts) and placed as soon as AR
    tracks.
-6. Placing: the new figure has a thin dashed yellow outline, the tray reads "Drag to move, pinch to resize, twist to lean,
-   then Fix here" and a red "✓ Fix here" button shows at the bottom centre of the pane. Put one finger on or near the figure
-   and drag: it slides along the floor under the finger, keeping its offset to the finger, re-anchored with ARCore
-   about once per AR frame (no new cut-out, nothing uploaded). A plain tap no longer moves it (a tap focuses the
-   camera). Pinch with two fingers to make the figure taller or shorter (0.2 m to 5 m, in step with the fingers'
+6. Placing: the new figure has a thin dashed yellow outline and a small yellow dot (a ring in the focus ring's yellow,
+   about 14 dp, with a dark halo) right at its feet, the tray reads "Tap or drag to move the dot, pinch to resize, twist
+   to lean, then Fix here" and a red "✓ Fix here" button shows at the bottom centre of the pane. The dot is exactly where
+   the figure stands: tap anywhere on the picture and the dot and the feet go to the surface ARCore finds under the
+   finger (its hit test, else the depth image), so tapping farther up the floor puts the figure farther away; there is
+   no separate depth control and no "Place here" button. A tap also focuses the camera there, without the focus ring.
+   A one-finger drag anywhere on the picture does the same continuously: the dot stays under the finger and the feet
+   follow, re-anchored with ARCore about once per AR frame (no new cut-out, nothing uploaded). The dot tracks the
+   anchor as the phone moves, in both drawing paths. When no surface is found under the finger, the feet go 2 m along
+   the line of sight under the finger (ArPlacement.FALLBACK_DISTANCE_M), the dot turns thin, dimmed and hollow and the
+   tray reads "No surface under the dot: distance guessed". Pinch with two fingers to make the figure taller or shorter (0.2 m to 5 m, in step with the fingers'
    distance; its feet stay put, it grows upward); a small "1.7 m" label shows while pinching and fades. The height
    belongs to that figure; `pcphone npc height M` only sets the height new figures start with.
    Twist the two fingers to lean the figure in the picture: it turns around its feet (the feet stay put) by as much as
    the line between the fingers turns, any angle from -180 to 180 degrees, so it can lean or lie down; it settles on
    upright and on lying sideways (0 and plus or minus 90 degrees) within 5 degrees. Pinch and twist work in the same
    gesture, and the label then reads both, e.g. "1.7 m · 35°". The lean belongs to that figure: a drag keeps it and
-   Undo brings it back. The outline and the area a drag can start from turn with it.
+   Undo brings it back. The outline turns with it.
    A second finger ends a drag, and a pinch never turns into a drag.
-7. Tap "✓ Fix here" to fix it, for good: it can no longer be dragged, sized or leaned, a pinch zooms the camera again, the
-   outline goes and nothing shows at the bottom of the pane.
+7. Tap "✓ Fix here" to fix it, for good: it can no longer be moved, sized or leaned, a pinch zooms the camera again, the
+   outline and the dot go, nothing shows at the bottom of the pane and a tap focuses the camera again (with the ring).
 8. The eraser (an eraser block over a short line, on a red tinted circle, "Remove figure") is the last button of the
    pane's column, after full screen, and shows only while a figure exists (waiting, being placed or fixed). A tap
    removes the figure at once (its anchor goes; AR stops when nothing else wants it) and a bar "Figure removed ·
@@ -570,8 +576,10 @@ How it works:
   only in memory; nothing is written to a file (an older build's `cache/npc` folder is removed once at start).
 - Placing: the tap's point in the picture goes to ARCore's CPU image, then ARCore's hit test there (depth point,
   feature point or plane); failing that, the depth image around that pixel; failing that, 2 m along the ray. An
-  anchor is made at that point (the feet). A drag does the same for the same figure at the finger's point (`FigureDrag`):
-  one placement is in flight at a time and the newest finger point waits for it, so moves follow the AR frames; each new
+  anchor is made at that point (the feet). While placing, a tap (`NpcStage.moveTo`) or a drag (`FigureDrag`) does the
+  same for the same figure at the finger's point, with no offset, so the feet stand on the placing dot (`PlacingDot`,
+  drawn by the Canvas overlay at the feet each AR frame shows, also over the GL picture, hollow when the source was
+  the 2 m guess): one placement is in flight at a time and the newest finger point waits for it, so moves follow the AR frames; each new
   anchor replaces the old one, which is detached. The app log has `npc placed`, `npc dragged id=N moves=M` and one
   `npc moved` for the final spot, `npc height id=N m=H (pinch)`, `npc lean id=N deg=D (twist)`, `npc fixed`, `npc removed id=N (eraser)` and
   `npc undo id=N: ...`.

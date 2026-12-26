@@ -23,9 +23,9 @@ import java.util.concurrent.Executors;
 
 // NPCs for the session: a picture the user uploads is cut out ahead of time on a worker thread and kept ready; a tap
 // on the camera picture anchors it there with ARCore and it is drawn as a flat sprite facing the screen each AR frame.
-// The latest placed figure stays movable: a one-finger drag that starts on or near it re-anchors it under the finger
-// (no new cut-out), a pinch sets its height and a twist leans it, until it is fixed for good; a plain tap no longer
-// moves it. One figure at a time: a new upload replaces the placed one, fixed or not. A long press does nothing.
+// The latest placed figure stays movable: a tap or a one-finger drag anywhere on the picture re-anchors its feet on the
+// surface under the finger, where the yellow placing dot shows (no new cut-out), a pinch sets its height and a twist
+// leans it, until it is fixed for good. One figure at a time: a new upload replaces the placed one, fixed or not. A long press does nothing.
 // A figure waiting or placed asks the camera for AR by itself, without Scan frame; nothing here reaches the AI.
 // Everything is transient: it goes when the conversation or session ends, the camera turns off, or (for placed ones)
 // AR ends. Main thread only, except the status getters, sprites(), pictureFor(), heightFor(), leanFor() and outlined().
@@ -41,24 +41,20 @@ final class NpcStage {
         final boolean tracking;
         final boolean movable;
         final double leanDegrees;
+        final boolean guessed;
 
-        Sprite(long id, NpcMath.Billboard billboard, Bitmap picture, boolean tracking, boolean movable, double leanDegrees) {
+        Sprite(long id, NpcMath.Billboard billboard, Bitmap picture, boolean tracking, boolean movable, double leanDegrees, boolean guessed) {
             this.id = id;
             this.billboard = billboard;
             this.picture = picture;
             this.tracking = tracking;
             this.movable = movable;
             this.leanDegrees = leanDegrees;
+            this.guessed = guessed;
         }
 
         double widthPerHeight() {
             return (double) picture.getWidth() / picture.getHeight();
-        }
-
-        // The leaned rectangle (NpcMath.spriteCorners, as GL draws it) in pixels of a picture this size.
-        float[] corners(double pictureWidth, double pictureHeight) {
-            return NpcMath.spriteCorners(billboard.feetX * pictureWidth, billboard.feetY * pictureHeight, billboard.headX * pictureWidth,
-                billboard.headY * pictureHeight, billboard.upX, billboard.upY, widthPerHeight(), leanDegrees);
         }
     }
 
@@ -71,9 +67,10 @@ final class NpcStage {
         final double leanDegrees;
         final double frontAzimuth;
         final float[] feet;
+        final boolean guessed;
 
         Removed(NpcFigure figure, boolean wasPlaced, boolean wasMovable, double heightM, double leanDegrees, double frontAzimuth,
-                float[] feet) {
+                float[] feet, boolean guessed) {
             this.figure = figure;
             this.wasPlaced = wasPlaced;
             this.wasMovable = wasMovable;
@@ -81,18 +78,22 @@ final class NpcStage {
             this.leanDegrees = leanDegrees;
             this.frontAzimuth = frontAzimuth;
             this.feet = feet;
+            this.guessed = guessed;
         }
     }
 
     private static final class Placed {
         final NpcFigure figure;
         final double frontAzimuth;
+        // No surface was found under the finger: the feet stand at ArPlacement.FALLBACK_DISTANCE_M along the ray.
+        final boolean guessed;
         volatile double heightM;
         volatile double leanDegrees;
 
-        Placed(NpcFigure figure, double frontAzimuth, double heightM, double leanDegrees) {
+        Placed(NpcFigure figure, double frontAzimuth, boolean guessed, double heightM, double leanDegrees) {
             this.figure = figure;
             this.frontAzimuth = frontAzimuth;
+            this.guessed = guessed;
             this.heightM = heightM;
             this.leanDegrees = leanDegrees;
         }
@@ -109,11 +110,12 @@ final class NpcStage {
     static final String UNAVAILABLE_TEXT = "AR not available: ";
     static final String PLACING_TEXT = "Placing\u2026";
     static final String NOT_MOVED_TEXT = "Could not move: ";
-    static final String MOVE_HINT = "Drag to move, pinch to resize, twist to lean, then Fix here";
+    static final String MOVE_HINT = "Tap or drag to move the dot, pinch to resize, twist to lean, then Fix here";
+    static final String GUESSED_TEXT = "No surface under the dot: distance guessed";
+    // ArVision.placeNpc's source when neither the hit test nor the depth image found a surface.
+    static final String GUESSED_SOURCE = "approx";
     static final String REMOVED_TEXT = "Figure removed";
     static final String RESTORED_AS_PENDING_TEXT = "AR stopped: tap a spot to place the figure again";
-    // How near the figure a drag may start, as a share of the picture's height.
-    static final double GRAB_MARGIN_SHARE = 0.06;
     private static final long NONE = 0;
     // Older builds kept each cut-out here; nothing reads it, so it is only removed.
     private static final String OLD_CACHE_FOLDER = "npc";
@@ -215,9 +217,10 @@ final class NpcStage {
             }
             Placed one = last.getValue();
             float[] feet = view == null ? null : view.npcs.get(last.getKey());
-            taken = new Removed(one.figure, true, last.getKey() == movableId, one.heightM, one.leanDegrees, one.frontAzimuth, feet);
+            taken = new Removed(one.figure, true, last.getKey() == movableId, one.heightM, one.leanDegrees, one.frontAzimuth, feet,
+                one.guessed);
         } else if (pending != null) {
-            taken = new Removed(pending, false, false, Double.isNaN(pendingHeightM) ? heightM : pendingHeightM, pendingLeanDegrees, 0, null);
+            taken = new Removed(pending, false, false, Double.isNaN(pendingHeightM) ? heightM : pendingHeightM, pendingLeanDegrees, 0, null, false);
         }
         if (taken == null) {
             return false;
@@ -271,7 +274,7 @@ final class NpcStage {
             CameraService.npcRemove(taken.figure.id);
             return;
         }
-        placed.put(taken.figure.id, new Placed(taken.figure, taken.frontAzimuth, taken.heightM, taken.leanDegrees));
+        placed.put(taken.figure.id, new Placed(taken.figure, taken.frontAzimuth, taken.guessed, taken.heightM, taken.leanDegrees));
         publishPlaced();
         movableId = taken.wasMovable ? taken.figure.id : NONE;
         latestId = taken.figure.id;
@@ -364,7 +367,7 @@ final class NpcStage {
         }
     }
 
-    // True when a tap goes to a figure: only one waiting to be placed. A placed figure moves by drag, never by a tap.
+    // True when a tap places a figure: only one waiting to be placed. A figure being placed moves by moveTo instead.
     boolean takesTaps() {
         return pending != null;
     }
@@ -483,21 +486,17 @@ final class NpcStage {
         return true;
     }
 
-    // The movable figure's feet as upright picture shares when the point (shares of a picture of this size) lies on or
-    // near it; null when it does not, or no figure is movable.
-    double[] movableFeetAt(double across, double down, int pictureWidth, int pictureHeight) {
-        ArView view = CameraService.arView();
-        if (!placing() || view == null) {
-            return null;
+    // A tap while placing: the movable figure's feet go to the surface under this point (upright picture shares), as a
+    // drag does; while a placement is in flight the point waits and goes when it returns.
+    void moveTo(double across, double down, int turn) {
+        if (!placing()) {
+            return;
         }
-        for (Sprite sprite : sprites(view)) {
-            NpcMath.Billboard b = sprite.billboard;
-            if (sprite.id == movableId && NpcMath.coversNear(sprite.corners(pictureWidth, pictureHeight), across * pictureWidth,
-                down * pictureHeight, GRAB_MARGIN_SHARE * pictureHeight)) {
-                return new double[] {b.feetX, b.feetY};
-            }
+        if (state == State.PLACING) {
+            dragTarget = new double[] {across, down, turn};
+            return;
         }
-        return null;
+        moveMovable(across, down, turn);
     }
 
     // A drag of the movable figure: its feet go to this point (upright picture shares). One AR placement is in flight
@@ -615,7 +614,7 @@ final class NpcStage {
             }
             double angle = NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth;
             sprites.add(new Sprite(entry.getKey(), billboard, one.figure.facing(angle).picture, view.tracking, entry.getKey() == outlinedNow,
-                one.leanDegrees));
+                one.leanDegrees, one.guessed));
         }
         return sprites;
     }
@@ -696,12 +695,13 @@ final class NpcStage {
         }
         double height = moved ? placed.get(figure.id).heightM : Double.isNaN(pendingHeightM) ? heightM : pendingHeightM;
         double lean = moved ? placed.get(figure.id).leanDegrees : pendingLeanDegrees;
-        placed.put(figure.id, new Placed(figure, NpcMath.azimuthDegrees(feet, camera), height, lean));
+        boolean guessed = GUESSED_SOURCE.equals(source);
+        placed.put(figure.id, new Placed(figure, NpcMath.azimuthDegrees(feet, camera), guessed, height, lean));
         publishPlaced();
         if (!moved) {
             pending = null;
             pendingHeightM = Double.NaN;
-        pendingLeanDegrees = 0;
+            pendingLeanDegrees = 0;
             movableId = figure.id;
         }
         latestId = figure.id;
@@ -712,7 +712,7 @@ final class NpcStage {
             AppLog.info(String.format(java.util.Locale.ROOT, "npc %s id=%d source=%s feet=%.2f,%.2f,%.2f height=%.2f lean=%.0f",
                 moved ? "moved" : "placed", figure.id, source, feet[0], feet[1], feet[2], height, lean));
         }
-        show(State.IDLE, "");
+        show(State.IDLE, guessed ? GUESSED_TEXT : "");
         sendDragTarget();
     }
 

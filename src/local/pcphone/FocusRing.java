@@ -8,7 +8,7 @@ final class FocusRing {
 
     private static final int SIZE_DP = 28;
     private static final int STROKE_DP = 2;
-    private static final int COLOUR = 0xFFFFC107;
+    static final int COLOUR = 0xFFFFC107;
     private static final long SHOWN_MS = 1200;
 
     private FocusRing() {

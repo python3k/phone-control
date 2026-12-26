@@ -18,6 +18,7 @@ public final class NpcPlaceCheck {
         dragMovesTheFigureWithoutANewCutOut();
         dragGesture();
         fixingStopsTheTaps();
+        placingDotFollowsTapsAndDrags();
         fixButtonInThePane();
         pinchWhilePlacingScalesTheFigure();
         figureHeightIsPerFigureAndClamped();
@@ -64,15 +65,11 @@ public final class NpcPlaceCheck {
         expect("the last point is sent when the drag ends", true, body(stage, "void dragEnd()").contains("sendDragTarget();"));
         expect("a drag is logged once, not per move", true, body(stage, "private void placedAt(").contains("if (midDrag) {")
             && body(stage, "void dragEnd()").contains("\"npc dragged id=\""));
-        String grab = body(stage, "double[] movableFeetAt(");
-        expect("a drag starts only on or near the movable figure", true, grab.contains("sprite.id == movableId && NpcMath.coversNear(")
-            && grab.contains("GRAB_MARGIN_SHARE * pictureHeight"));
-        float[] sprite = NpcMath.spriteCorners(100, 400, 100, 100, 0, -1, 0.5);
-        expect("on the figure", true, NpcMath.coversNear(sprite, 100, 250, 0));
-        expect("just beside it, within the margin", true, NpcMath.coversNear(sprite, 190, 250, 20));
-        expect("far from it", false, NpcMath.coversNear(sprite, 300, 250, 20));
-        expect("covers has no margin", false, NpcMath.covers(sprite, 190, 250));
-        expect("the grab area is the drawn sprite's rectangle", true, grab.contains("NpcMath.coversNear(sprite.corners(pictureWidth, pictureHeight),"));
+        expect("no grab area: a drag anywhere moves the figure", false, stage.contains("movableFeetAt(") || stage.contains("GRAB_MARGIN_SHARE"));
+        String tapMove = body(stage, "void moveTo(");
+        expect("a tap moves only a movable figure", true, tapMove.contains("if (!placing())"));
+        expect("a tap uses the same placement as a drag, one in flight", true, tapMove.contains("moveMovable(across, down, turn);")
+            && tapMove.contains("if (state == State.PLACING) {") && tapMove.contains("dragTarget = new double[] {across, down, turn};"));
         String placed = body(stage, "private void placedAt(");
         expect("a move keeps the figure, only its anchor changes", true, placed.contains("boolean moved = pending == null && figure.id == movableId && placed.containsKey(figure.id);"));
         expect("a new placement becomes the movable one", true, placed.contains("movableId = figure.id;"));
@@ -97,30 +94,31 @@ public final class NpcPlaceCheck {
         expect("a kept tap only places a waiting figure", true, body(stage, "void arChanged()").contains("boolean waiting = pending != null && state == State.READY;"));
         String page = read("src/local/pcphone/ConversationActivity.java");
         expect("the pane sends taps while a figure takes them", true, body(page, "private void tapOnPicture(").contains("NpcStage.shared.takesTaps()"));
-        expect("hint while placing", true, stage.contains("MOVE_HINT = \"Drag to move, pinch to resize, twist to lean, then Fix here\"")
+        expect("hint while placing", true, stage.contains("MOVE_HINT = \"Tap or drag to move the dot, pinch to resize, twist to lean, then Fix here\"")
             && body(stage, "String message()").contains("if (message.isEmpty() && placing()) {"));
     }
 
     private static void dragGesture() {
         FigureDrag drag = new FigureDrag();
-        drag.down(100, 100, 0.5, 0.5, new double[] {0.5, 0.7});
+        drag.down(100, 100, true);
         expect("inside the slop it is not a drag yet", false, drag.move(104, 103, 10));
         expect("past the slop it drags", true, drag.move(100, 140, 10));
-        double[] feet = drag.feetFor(0.6, 0.55);
-        near("the feet keep their offset across", 0.6, feet[0]);
-        near("the feet keep their offset down", 0.75, feet[1]);
-        expect("kept inside the picture", 1.0, drag.feetFor(0.6, 0.9)[1]);
+        double[] feet = FigureDrag.feetFor(0.6, 0.55);
+        near("the feet go right under the finger across", 0.6, feet[0]);
+        near("the feet go right under the finger down", 0.55, feet[1]);
+        expect("kept inside the picture", 1.0, FigureDrag.feetFor(0.6, 1.3)[1]);
+        expect("kept inside the picture, left", 0.0, FigureDrag.feetFor(-0.2, 0.5)[0]);
         expect("lifting ends a drag (no tap)", true, drag.end());
         expect("only once", false, drag.end());
-        drag.down(100, 100, 0.2, 0.2, null);
-        expect("a touch away from the figure never drags", false, drag.move(300, 300, 10));
+        drag.down(100, 100, false);
+        expect("with no figure being placed a touch never drags", false, drag.move(300, 300, 10));
         expect("so its lift is a tap", false, drag.end());
-        drag.down(100, 100, 0.5, 0.5, new double[] {0.5, 0.7});
-        expect("a still touch on the figure is no drag", false, drag.end());
-        drag.down(100, 100, 0.5, 0.5, new double[] {0.5, 0.7});
+        drag.down(100, 100, true);
+        expect("a still touch is no drag, so its lift is a tap", false, drag.end());
+        drag.down(100, 100, true);
         expect("a second finger before moving ends nothing", false, drag.secondFinger());
         expect("and the pinch never becomes a drag", false, drag.move(200, 200, 10));
-        drag.down(100, 100, 0.5, 0.5, new double[] {0.5, 0.7});
+        drag.down(100, 100, true);
         drag.move(100, 140, 10);
         expect("a second finger ends a running drag", true, drag.secondFinger());
         expect("and it does not come back", false, drag.move(100, 200, 10));
@@ -131,13 +129,48 @@ public final class NpcPlaceCheck {
             touch.indexOf("if (figureDrag.end()) {") >= 0 && touch.indexOf("if (figureDrag.end()) {") < touch.indexOf("tapOnPicture("));
         expect("a second finger ends the drag", true, touch.contains("if (figureDrag.secondFinger()) {"));
         expect("a long press does nothing", false, page.contains("longPressOnPicture("));
-        expect("the grab only while placing", true, body(page, "private void grabFigure(").contains("!NpcStage.shared.placing()"));
+        expect("the grab only while placing, anywhere on the picture", true,
+            body(page, "private void grabFigure(").contains("figureDrag.down(x, y, shownFrame != null && NpcStage.shared.placing());"));
+        expect("the feet go under the finger, no offset", true, body(page, "private void dragFigureTo(").contains("FigureDrag.feetFor(fit.across(x), fit.down(y))"));
         expect("the drag point goes through the zoom", true, body(page, "private void dragFigureTo(").contains("shownFit(cameraView.getWidth(), cameraView.getHeight())"));
+    }
+
+    // While placing, a tap or drag moves the yellow dot and the feet together: the dot is drawn at the feet themselves,
+    // hollow when no surface was found; after Fix it goes and a tap focuses with the ring again.
+    private static void placingDotFollowsTapsAndDrags() {
+        String page = read("src/local/pcphone/ConversationActivity.java");
+        String tap = body(page, "private void tapOnPicture(");
+        expect("a tap while placing moves the feet there", true, tap.contains("if (onPicture && placing) {\n                NpcStage.shared.moveTo(across, down, frame.rotation);"));
+        expect("and focuses there without the ring", true, tap.contains("NpcStage.shared.moveTo(across, down, frame.rotation);\n                focusAt(x, y, false);"));
+        expect("a waiting figure is placed before any move", true, tap.indexOf("NpcStage.shared.placeAt(") < tap.indexOf("NpcStage.shared.moveTo("));
+        expect("otherwise a tap focuses with the ring", true, tap.contains("focusAt(x, y, true);"));
+        expect("the ring only when asked", true, body(page, "private void focusAt(").contains("service.focusOn(spot) && ring"));
+        String layer = read("src/local/pcphone/DrawingLayer.java");
+        String draw = body(layer, "private void drawContent(");
+        expect("the dot is drawn at the movable figure's feet", true, draw.contains("if (sprite.movable) {")
+            && draw.contains("placingDot.draw(canvas, fit.x((float) sprite.billboard.feetX), fit.y((float) sprite.billboard.feetY), sprite.guessed);"));
+        expect("in both drawing paths: sprites for the dot also on GPU, bitmaps only on CPU", true,
+            draw.contains("fit != null && view != null ? NpcStage.shared.sprites(view)") && draw.contains("if (figuresOnCanvas) {\n                drawNpc("));
+        expect("the overlay keeps redrawing while the dot shows", true, draw.contains("if (moving || dotShown) {"));
+        String stage = read("src/local/pcphone/NpcStage.java");
+        expect("the dot follows the outline flag, so Fix hides it", true, body(stage, "List<Sprite> sprites(ArView view)").contains("entry.getKey() == outlinedNow")
+            && body(stage, "private void changed()").contains("outlinedNow = placing() ? movableId : NONE;"));
+        String placed = body(stage, "private void placedAt(");
+        expect("no surface found is a guess", true, placed.contains("boolean guessed = GUESSED_SOURCE.equals(source);"));
+        expect("and the tray says so", true, placed.contains("show(State.IDLE, guessed ? GUESSED_TEXT : \"\");"));
+        String ar = read("src/local/pcphone/ArVision.java");
+        expect("the guess is ArVision's fallback source", true, body(ar, "void placeNpc(").contains("source = \"" + NpcStage.GUESSED_SOURCE + "\";"));
+        String dot = read("src/local/pcphone/PlacingDot.java");
+        expect("the dot uses the focus ring's yellow", true, dot.contains("ring.setColor(FocusRing.COLOUR);") && dot.contains("centre.setColor(FocusRing.COLOUR);"));
+        expect("about 14 dp", 14f, PlacingDot.SIZE_DP);
+        expect("with a dark halo", true, dot.contains("canvas.drawCircle(x, y, radius, halo);"));
+        expect("hollow and dimmed when guessed", true, dot.contains("ring.setAlpha(guessed ? GUESSED_ALPHA : 255);") && dot.contains("if (!guessed) {"));
+        expect("no Place here button and no depth slider", false, page.contains("Place here") || page.contains("SeekBar"));
     }
 
     private static void fixingStopsTheTaps() {
         String stage = read("src/local/pcphone/NpcStage.java");
-        expect("taps go to a figure only while one waits; a tap never moves a placed one", true, body(stage, "boolean takesTaps()").contains("return pending != null;"));
+        expect("taps place a figure only while one waits", true, body(stage, "boolean takesTaps()").contains("return pending != null;"));
         expect("fix ends any drag", true, body(stage, "void fix()").contains("dragging = false;") && body(stage, "void fix()").contains("dragTarget = null;"));
         expect("placing means movable", true, body(stage, "boolean placing()").contains("return movable();"));
         String fix = body(stage, "void fix()");
@@ -155,7 +188,8 @@ public final class NpcPlaceCheck {
         expect("outline follows the figure's own corners", true, draw.contains("npcMatrix.setPolyToPoly(from, 0, corners, 0, 4)") && draw.contains("path.moveTo(corners[0], corners[1])"));
         expect("outline is dashed and yellow", true, layer.contains("npcOutline.setPathEffect(new DashPathEffect(") && layer.contains("npcOutline.setColor(VISION_YELLOW)"));
         String page = read("src/local/pcphone/ConversationActivity.java");
-        expect("after Fix nothing grabs the figure", true, body(read("src/local/pcphone/NpcStage.java"), "double[] movableFeetAt(").contains("if (!placing() || view == null)"));
+        expect("after Fix nothing grabs the figure", true, body(page, "private void grabFigure(").contains("NpcStage.shared.placing()")
+            && body(stage, "void moveTo(").contains("if (!placing())"));
     }
 
     private static void fixButtonInThePane() {
@@ -216,7 +250,7 @@ public final class NpcPlaceCheck {
         pinch.start(0.3, 100);
         near("a big squeeze stops at 0.2 m", 0.2, pinch.heightFor(1));
         String stage = read("src/local/pcphone/NpcStage.java");
-        expect("each placed figure keeps its own height", true, stage.contains("volatile double heightM;") && stage.contains("Placed(NpcFigure figure, double frontAzimuth, double heightM, double leanDegrees)"));
+        expect("each placed figure keeps its own height", true, stage.contains("volatile double heightM;") && stage.contains("Placed(NpcFigure figure, double frontAzimuth, boolean guessed, double heightM, double leanDegrees)"));
         String placed = body(stage, "private void placedAt(");
         expect("a new figure starts at the default (or the height Undo kept), a moved one keeps its height", true,
             placed.contains("double height = moved ? placed.get(figure.id).heightM : Double.isNaN(pendingHeightM) ? heightM : pendingHeightM;"));
