@@ -25,6 +25,9 @@ public final class ArSteadyCheck {
         shiftFollowsTheRotationForEveryTurn();
         steadiedWorldPointStaysPut();
         cropMarginCoversThePane();
+        roomFollowsThePane();
+        chatPaneCutsMoreThanTheFixedLimit();
+        pansFollowInsideTheChatPaneRoom();
         tapPlaceDrawRoundTrip();
         settingsAndWiring();
         cameraTwoStabilization();
@@ -250,8 +253,8 @@ public final class ArSteadyCheck {
                         double[] smooth = steady.update(real, (long) (t * 1e9));
                         double[] shift = ArSteady.shift(real, smooth, MODEL, 90);
                         worstShift = Math.max(worstShift, Math.max(Math.abs(shift[0]), Math.abs(shift[1])));
-                        double lag = ArSteady.angle(real, smooth);
-                        if (lag >= 0.98 * ArSteady.MAX_LAG_RAD) {
+                        double room = Math.tan(ArSteady.MAX_LAG_RAD);
+                        if (ArSteady.lagShare(smooth, real, room, room) >= 0.98) {
                             atLimit += dt;
                         }
                         double calm = ArSteady.angle(yawPitch(yaw, -0.1), smooth);
@@ -347,6 +350,207 @@ public final class ArSteadyCheck {
         }
     }
 
+    private static final float[] PORTRAIT_WINDOW = {0.125f, 0f, 0.875f, 1f};
+    private static final float[] LANDSCAPE_WINDOW = {0f, 0.125f, 1f, 0.875f};
+
+    private static float[] windowFor(int turn) {
+        return turn % 180 == 90 ? PORTRAIT_WINDOW : LANDSCAPE_WINDOW;
+    }
+
+    private static int[] viewFor(int turn, int across, int down) {
+        return turn % 180 == 90 ? new int[] {across, down} : new int[] {down, across};
+    }
+
+    private static boolean covers(PictureFit fit, float[] window, int[] view) {
+        return fit.x(window[0]) <= 0.5f && fit.y(window[1]) <= 0.5f && fit.x(window[2]) >= view[0] - 0.5f && fit.y(window[3]) >= view[1] - 0.5f;
+    }
+
+    // The room is how far the drawn window reaches past the pane: the phone's chat pane (1080 wide, half the page high)
+    // and full screen, every turn (the 640x480 image and 1920x1080 texture share the window ARCore gives), digital zoom.
+    private static void roomFollowsThePane() {
+        for (int turn : TURNS) {
+            int[] picture = GlGeometry.uprightSize(640, 480, turn);
+            float[] window = windowFor(turn);
+            boolean sideways = turn % 180 == 90;
+            int[] chat = viewFor(turn, 1080, 1136);
+            double[] chatRoom = ArSteady.room(chat[0], chat[1], picture[0], picture[1], window, 1f);
+            double tight = 0.75 * ArSteady.MARGIN / (1 - 2 * ArSteady.MARGIN) * (1 - 2 * ArSteady.MARGIN);
+            near("turn " + turn + " chat pane: the tight way MARGIN of the window", tight, sideways ? chatRoom[0] : chatRoom[1]);
+            expect("turn " + turn + " chat pane: the pane cuts the window the other way, over three times the room (" + (sideways ? chatRoom[1] : chatRoom[0]) + ")", true,
+                (sideways ? chatRoom[1] : chatRoom[0]) > 3 * ArSteady.MARGIN);
+            PictureFit chatFit = PictureFit.shown(chat[0], chat[1], 0, picture[0], picture[1], window, 1f, new float[] {0, 0, (float) ArSteady.CROP_ZOOM});
+            double acrossPx = (sideways ? chatRoom[0] * chatFit.width : chatRoom[1] * chatFit.height);
+            near("turn " + turn + " chat pane: about 103 px the tight way", 102.857, acrossPx);
+            int[] full = viewFor(turn, 1080, 2400);
+            double[] fullRoom = ArSteady.room(full[0], full[1], picture[0], picture[1], window, 1f);
+            near("turn " + turn + " full screen: the long way MARGIN of the window", ArSteady.MARGIN, sideways ? fullRoom[1] : fullRoom[0]);
+            expect("turn " + turn + " full screen: the short way more than the fixed limit", true, (sideways ? fullRoom[0] : fullRoom[1]) > 0.75 * ArSteady.MARGIN + 0.01);
+            double[] zoomed = ArSteady.room(chat[0], chat[1], picture[0], picture[1], window, 2f);
+            double zoomedTight = 0.75 * (1 - 1 / (2 * ArSteady.CROP_ZOOM)) / 2;
+            near("turn " + turn + " chat pane zoomed 2x: the tight way grows with the zoom", zoomedTight, sideways ? zoomed[0] : zoomed[1]);
+            double[] tan = ArSteady.tanRoom(chatRoom, MODEL, turn);
+            near("turn " + turn + ": sensor x room from " + (sideways ? "down" : "across"), (sideways ? chatRoom[1] : chatRoom[0]) / MODEL.fx, tan[0]);
+            near("turn " + turn + ": sensor y room from " + (sideways ? "across" : "down"), (sideways ? chatRoom[0] : chatRoom[1]) / MODEL.fy, tan[1]);
+            for (int[] view : new int[][] {chat, full, {1080, 1080}, {700, 1500}}) {
+                for (float zoom : new float[] {1f, 1.1f, 2f}) {
+                    double[] room = ArSteady.room(view[0], view[1], picture[0], picture[1], window, zoom);
+                    for (double[] corner : new double[][] {{1, 1}, {-1, -1}, {1, -1}, {-1, 1}}) {
+                        String name = "turn " + turn + " view " + view[0] + "x" + view[1] + " zoom " + zoom + " shift " + corner[0] + "," + corner[1];
+                        float[] steady = ArSteady.steadyWithin(corner, room);
+                        expect(name + ": the shift is cut to the room", true, Math.abs(steady[0]) <= room[0] + 1e-6 && Math.abs(steady[1]) <= room[1] + 1e-6);
+                        expect(name + ": no edge shows", true, covers(PictureFit.shown(view[0], view[1], 0, picture[0], picture[1], window, zoom, steady), window, view));
+                        float[] past = {(float) (corner[0] * (room[0] + 0.002)), (float) (corner[1] * (room[1] + 0.002)), (float) ArSteady.CROP_ZOOM};
+                        expect(name + ": the room is all there is (a bit past it an edge shows)", false,
+                            covers(PictureFit.shown(view[0], view[1], 0, picture[0], picture[1], window, zoom, past), window, view));
+                    }
+                }
+            }
+        }
+        double[] a = {0.06, 0.3};
+        double[] b = {0.1, 0.08};
+        double[] tighter = ArSteady.tighter(ArSteady.tighter(null, a), b);
+        near("the tightest pane decides across", 0.06, tighter[0]);
+        near("the tightest pane decides down", 0.08, tighter[1]);
+        near("no pane: MARGIN of the window across", 0.75 * ArSteady.MARGIN, ArSteady.defaultRoom(PORTRAIT_WINDOW)[0]);
+        near("no pane: MARGIN of the window down", ArSteady.MARGIN, ArSteady.defaultRoom(PORTRAIT_WINDOW)[1]);
+    }
+
+    // A loose hold (also slowly drifting or with body sway) in the chat pane, as ArShake measures it: the fixed limit
+    // (the filter's 0.075 rad, the shift cut to MARGIN of the window) against the room the pane leaves. Every frame the
+    // shift stays in the room and no edge shows.
+    private static double[] paneCut(boolean roomAware, double fps, int turn, int[] view, float zoom, double drift, double bodyDeg) {
+        int[] picture = GlGeometry.uprightSize(640, 480, turn);
+        float[] window = windowFor(turn);
+        double[] room = ArSteady.room(view[0], view[1], picture[0], picture[1], window, zoom);
+        double[] tan = ArSteady.tanRoom(room, MODEL, turn);
+        PictureFit still = PictureFit.shown(view[0], view[1], 0, picture[0], picture[1], window, zoom, new float[] {0, 0, (float) ArSteady.CROP_ZOOM});
+        double raw = 0;
+        double shown = 0;
+        boolean inside = true;
+        for (int seed = 1; seed <= 12; seed++) {
+            Random random = new Random(seed);
+            Hand hand = new Hand(random, 0.7, 1.5, 3, 0.2, 1);
+            ArShake shake = new ArShake();
+            shake.scale(still.width, still.height);
+            ArSteady steady = new ArSteady();
+            double t = 0;
+            for (int frame = 0; t < 12; frame++) {
+                t += (0.8 + 0.4 * random.nextDouble()) / fps;
+                long nanos = (long) (t * 1e9);
+                double body = Math.toRadians(bodyDeg) * Math.sin(2 * Math.PI * 0.15 * t + seed);
+                double[] real = yawPitch(0.3 + hand.at(0, t) + 0.5 * body, -0.1 + hand.at(1, t) + drift * t + body);
+                float[] applied = roomAware
+                    ? ArSteady.steadyWithin(ArSteady.shift(real, steady.update(real, nanos, tan[0], tan[1]), MODEL, turn), room)
+                    : ArSteady.steady(ArSteady.shift(real, steady.update(real, nanos), MODEL, turn), window);
+                if (roomAware && frame % 7 == 0) {
+                    inside &= Math.abs(applied[0]) <= room[0] + 1e-6 && Math.abs(applied[1]) <= room[1] + 1e-6
+                        && covers(PictureFit.shown(view[0], view[1], 0, picture[0], picture[1], window, zoom, applied), window, view);
+                }
+                shake.add(real[0], real[1], real[2], real[3], applied[0], applied[1], room[0], room[1], MODEL, turn, nanos);
+                if (frame == 2 * (int) fps) {
+                    shake.take();
+                }
+            }
+            ArShake.Reading reading = shake.take();
+            raw += reading.rawPx;
+            shown += reading.steadyPx;
+        }
+        return new double[] {100 * (1 - shown / raw), inside ? 1 : 0};
+    }
+
+    private static void chatPaneCutsMoreThanTheFixedLimit() {
+        double[][] holds = {{0, 0}, {0.04, 0}, {0, 6}};
+        String[] names = {"loose hold", "loose hold drifting 0.04 rad/s", "loose hold with body sway"};
+        for (int turn : new int[] {90, 0}) {
+            int[] chat = viewFor(turn, 1080, 1136);
+            double fixedSum = 0;
+            double roomSum = 0;
+            double zoomedSum = 0;
+            for (double fps : new double[] {10, 30}) {
+                for (int i = 0; i < holds.length; i++) {
+                    double fixed = paneCut(false, fps, turn, chat, 1f, holds[i][0], holds[i][1])[0];
+                    double[] aware = paneCut(true, fps, turn, chat, 1f, holds[i][0], holds[i][1]);
+                    double zoomed = paneCut(true, fps, turn, chat, 1.1f, holds[i][0], holds[i][1])[0];
+                    String name = "turn " + turn + " chat pane " + fps + " fps " + names[i];
+                    expect(name + ": the shift never leaves the room, no edge", 1.0, aware[1]);
+                    expect(name + ": not worse than the fixed limit (" + Math.round(aware[0]) + "% against " + Math.round(fixed) + "%)", true, aware[0] >= fixed - 0.5);
+                    fixedSum += fixed;
+                    roomSum += aware[0];
+                    zoomedSum += zoomed;
+                }
+            }
+            int cases = 2 * holds.length;
+            System.out.println(String.format(java.util.Locale.ROOT, "turn %d chat pane mean cut: fixed limit %.1f%%, room %.1f%%, room zoomed 1.1x %.1f%%",
+                turn, fixedSum / cases, roomSum / cases, zoomedSum / cases));
+            expect("turn " + turn + " chat pane: the room cuts more on average", true, roomSum > fixedSum + cases);
+            expect("turn " + turn + " chat pane zoomed 1.1x: the room it adds cuts clearly more", true, zoomedSum > fixedSum + 5 * cases);
+        }
+    }
+
+    // Pans in the chat pane with a loose hold's shake: the shift stays in the room, the lag sits at the filter's limit
+    // for at most 0.3 s, the shift is at the edge (the picture moving one to one) no longer than with the fixed limit,
+    // and after a still pan the smoothed direction is back within 3 s.
+    private static void pansFollowInsideTheChatPaneRoom() {
+        int turn = 90;
+        int[] picture = GlGeometry.uprightSize(640, 480, turn);
+        double[] room = ArSteady.room(1080, 1136, picture[0], picture[1], PORTRAIT_WINDOW, 1f);
+        double[] tan = ArSteady.tanRoom(room, MODEL, turn);
+        double cap = Math.tan(ArSteady.MAX_ROOM_RAD);
+        double limitX = Math.min(cap, ArSteady.ROOM_OVERSHOOT * tan[0]);
+        double limitY = Math.min(cap, ArSteady.ROOM_OVERSHOOT * tan[1]);
+        for (double fps : new double[] {10, 30}) {
+            for (double rate : new double[] {0.1, 0.3, 1.0}) {
+                for (boolean across : new boolean[] {true, false}) {
+                    for (double swayDeg : new double[] {0, 3}) {
+                        double[] edge = new double[2];
+                        double atLimit = 0;
+                        double back = -1;
+                        boolean inside = true;
+                        for (int mode = 0; mode < 2; mode++) {
+                            boolean roomAware = mode == 1;
+                            Random random = new Random(5);
+                            Hand hand = new Hand(random, 0.7, 1.5, swayDeg, swayDeg == 0 ? 0 : 0.2, 0);
+                            ArSteady steady = new ArSteady();
+                            double t = 0;
+                            while (t < 8) {
+                                double dt = (0.8 + 0.4 * random.nextDouble()) / fps;
+                                t += dt;
+                                double pan = rate * Math.max(0, Math.min(t, 3) - 1);
+                                double yaw = 0.3 + (across ? 0 : pan);
+                                double pitch = -0.1 + (across ? pan : 0);
+                                double[] real = yawPitch(yaw + hand.at(0, t), pitch + hand.at(1, t));
+                                double[] smooth = roomAware ? steady.update(real, (long) (t * 1e9), tan[0], tan[1]) : steady.update(real, (long) (t * 1e9));
+                                double[] shift = ArSteady.shift(real, smooth, MODEL, turn);
+                                float[] applied = roomAware ? ArSteady.steadyWithin(shift, room) : ArSteady.steady(shift, PORTRAIT_WINDOW);
+                                double[] limit = roomAware ? room : ArSteady.defaultRoom(PORTRAIT_WINDOW);
+                                if (Math.abs(applied[0]) >= 0.999 * limit[0] || Math.abs(applied[1]) >= 0.999 * limit[1]) {
+                                    edge[mode] += dt;
+                                }
+                                if (!roomAware) {
+                                    continue;
+                                }
+                                inside &= Math.abs(applied[0]) <= room[0] + 1e-6 && Math.abs(applied[1]) <= room[1] + 1e-6;
+                                if (ArSteady.lagShare(smooth, real, limitX, limitY) >= 0.98) {
+                                    atLimit += dt;
+                                }
+                                if (swayDeg == 0 && t > 3 && back < 0 && ArSteady.angle(yawPitch(yaw, pitch), smooth) < 0.25 * Math.atan(Math.min(tan[0], tan[1]))) {
+                                    back = t - 3;
+                                }
+                            }
+                        }
+                        String name = "chat pane pan " + (across ? "across " : "down ") + rate + " rad/s at " + fps + " fps" + (swayDeg == 0 ? "" : " with shake");
+                        expect(name + ": the shift stays in the room", true, inside);
+                        expect(name + ": at the filter's limit at most 0.3 s (" + atLimit + " s)", true, atLimit <= 0.3);
+                        expect(name + ": at the edge no longer than with the fixed limit (" + edge[1] + " s against " + edge[0] + " s)", true, edge[1] <= edge[0] + 0.15);
+                        if (swayDeg == 0) {
+                            expect(name + ": back on the real direction within 3 s (" + back + " s)", true, back >= 0 && back <= 3);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // A tap at a screen point, through the steadied fit, places a world point that is drawn at the same screen point;
     // its depth image share is the tapped sensor point.
     private static void tapPlaceDrawRoundTrip() {
@@ -405,8 +609,15 @@ public final class ArSteadyCheck {
         String vision = read("src/local/pcphone/ArVision.java");
         String steadyFor = body(vision, "private float[] steadyFor(");
         expect("steady only with GL and the switch", true, steadyFor.contains("ArDrawSettings.steadies(gpu, steadyWanted)"));
-        expect("not tracking: crop kept, no shift", true, steadyFor.contains("ArSteady.steady(new double[] {0, 0}, window)"));
-        expect("smoothed from ARCore's rotation", true, steadyFor.contains("steadyFilter.update(real, timestampNs)") && steadyFor.contains("pose.qx(), pose.qy(), pose.qz(), pose.qw()"));
+        expect("not tracking: crop kept, no shift", true, steadyFor.contains("ArSteady.steadyWithin(new double[] {0, 0}, steadyRoom)"));
+        expect("smoothed from ARCore's rotation", true, steadyFor.contains("steadyFilter.update(real, timestampNs, tanRoom[0], tanRoom[1])") && steadyFor.contains("pose.qx(), pose.qy(), pose.qz(), pose.qw()"));
+        expect("room measured on every frame, on or off", true, steadyFor.indexOf("steadyRoom = shownRoom();") < steadyFor.indexOf("if (!on)"));
+        expect("filter room from the panes' room", true, steadyFor.contains("ArSteady.tanRoom(steadyRoom, model, shownTurn)"));
+        expect("shift cut to the panes' room", true, steadyFor.contains("ArSteady.steadyWithin(ArSteady.shift(real, smooth, model, shownTurn), steadyRoom)"));
+        String shownRoom = body(vision, "private double[] shownRoom(");
+        expect("room from every drawn pane, its size and zoom", true, shownRoom.contains("ArSteady.room(screen.width, screen.height, size[0], size[1], window, screen.zoom)") && shownRoom.contains("screen.drawable()"));
+        expect("the tightest pane decides", true, shownRoom.contains("ArSteady.tighter("));
+        expect("no pane: MARGIN of the window", true, shownRoom.contains("ArSteady.defaultRoom(window)"));
         String draw = body(vision, "private void drawGpu(");
         expect("GL draws with the steady picture", true, draw.contains("renderer.draw(figures, tracking, size[0], size[1], window, shownTurn, steadyNow);"));
         expect("panes get the same steady picture", true, body(vision, "private void publishGpu(").contains("steadyNow"));
