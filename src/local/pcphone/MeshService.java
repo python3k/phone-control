@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.DeadObjectException;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
@@ -17,7 +18,9 @@ import android.os.Message;
 import android.os.Messenger;
 import android.os.Process;
 import android.os.RemoteException;
+import android.os.SharedMemory;
 import android.os.SystemClock;
+import android.system.ErrnoException;
 import android.util.Log;
 
 import java.io.BufferedReader;
@@ -27,8 +30,8 @@ import java.io.IOException;
 
 // The 3D build in a process of its own (":mesh"), a short foreground service with a progress notification: if the
 // system runs short of memory its low-memory killer takes this process, not the camera and AR in the app's. One build
-// per process: the app sends the picture in parts, then BUILD; this replies with progress, the mesh in parts and DONE,
-// or FAILED, and then ends its own process, so the model's memory is surely given back. It stops early (FAILED, then
+// per process: the app sends BUILD with the picture in one shared memory region (MeshMemory); this replies with progress,
+// then DONE with the mesh in one shared memory region, or FAILED, and then ends its own process, so the model's memory is surely given back. It stops early (FAILED, then
 // the process ends) when the system's free memory falls below the abort floor, on a critical trim signal, at the short
 // service's time limit and on CANCEL.
 public final class MeshService extends Service {
@@ -44,7 +47,6 @@ public final class MeshService extends Service {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Messenger inbox = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
-    private byte[] picture;
     private Messenger client;
     private volatile long buildId = -1;
     private volatile boolean ended;
@@ -107,31 +109,39 @@ public final class MeshService extends Service {
 
     private boolean receive(Message message) {
         Bundle data = message.getData();
-        if (message.what == MeshWire.IMAGE_PART) {
-            int total = data.getInt(MeshWire.TOTAL);
-            if (picture == null || picture.length != total) {
-                picture = new byte[total];
+        if (message.what == MeshWire.BUILD) {
+            SharedMemory memory = MeshMemory.from(data);
+            byte[] input = null;
+            String unreadable = null;
+            try {
+                if (buildId >= 0) {
+                    return true;
+                }
+                input = memory == null ? null : MeshMemory.read(memory, from -> MeshWire.takeInput(from, data.getInt(MeshWire.BYTES)));
+            } catch (ErrnoException | RuntimeException problem) {
+                unreadable = "picture not read: " + problem.getClass().getSimpleName() + ": " + problem.getMessage();
+            } finally {
+                MeshMemory.close(memory);
             }
-            byte[] part = data.getByteArray(MeshWire.BYTES);
-            System.arraycopy(part, 0, picture, data.getInt(MeshWire.OFFSET), part.length);
-        } else if (message.what == MeshWire.BUILD && buildId < 0) {
             client = message.replyTo;
-            start(data);
+            start(data, input, unreadable);
         } else if (message.what == MeshWire.CANCEL) {
             end();
         }
         return true;
     }
 
-    private void start(Bundle data) {
+    private void start(Bundle data, byte[] input, String unreadable) {
         buildId = data.getLong(MeshWire.ID);
+        if (unreadable != null) {
+            fail(unreadable);
+            return;
+        }
         int grid = data.getInt(MeshWire.GRID);
         int threads = data.getInt(MeshWire.THREADS);
         File folder = new File(data.getString(MeshWire.FOLDER));
         loadExpectedMs = data.getLong(MeshWire.LOAD_MS);
         encodeExpectedMs = data.getLong(MeshWire.ENCODE_MS);
-        byte[] input = picture;
-        picture = null;
         HandlerThread watcher = new HandlerThread("mesh-watch");
         watcher.start();
         Handler watch = new Handler(watcher.getLooper());
@@ -212,37 +222,27 @@ public final class MeshService extends Service {
             }
             ended = true;
         }
-        sendArray(MeshWire.POSITIONS, mesh.positions, null);
-        sendArray(MeshWire.COLOURS, mesh.colours, null);
-        sendArray(MeshWire.TRIANGLES, null, mesh.triangles);
-        Bundle done = new Bundle();
-        done.putLong(MeshWire.ID, buildId);
-        done.putDouble(MeshWire.SECONDS, seconds);
-        done.putLong(MeshWire.PEAK_MB, peakMb());
-        done.putLong(MeshWire.LOAD_MS, loadMs);
-        done.putLong(MeshWire.ENCODE_MS, encodeMs);
-        done.putIntArray(MeshWire.TOTAL, new int[] {mesh.positions.length, mesh.colours.length, mesh.triangles.length});
-        send(MeshWire.DONE, done);
-        main.post(this::end);
-    }
-
-    private void sendArray(int kind, float[] floats, int[] ints) {
-        int total = floats != null ? floats.length : ints.length;
-        for (int part = 0; part < MeshWire.parts(total); part++) {
-            int start = MeshWire.partStart(part);
-            int end = MeshWire.partEnd(part, total);
-            Bundle data = new Bundle();
-            data.putLong(MeshWire.ID, buildId);
-            data.putInt(MeshWire.KIND, kind);
-            data.putInt(MeshWire.OFFSET, start);
-            data.putInt(MeshWire.TOTAL, total);
-            if (floats != null) {
-                data.putFloatArray(MeshWire.FLOATS, java.util.Arrays.copyOfRange(floats, start, end));
-            } else {
-                data.putIntArray(MeshWire.INTS, java.util.Arrays.copyOfRange(ints, start, end));
-            }
-            send(MeshWire.MESH_PART, data);
+        SharedMemory memory = null;
+        try {
+            memory = MeshMemory.write("pcphone-mesh-result", MeshWire.meshBytes(mesh), to -> MeshWire.putMesh(to, mesh));
+            Bundle done = new Bundle();
+            done.putLong(MeshWire.ID, buildId);
+            done.putDouble(MeshWire.SECONDS, seconds);
+            done.putLong(MeshWire.PEAK_MB, peakMb());
+            done.putLong(MeshWire.LOAD_MS, loadMs);
+            done.putLong(MeshWire.ENCODE_MS, encodeMs);
+            done.putParcelable(MeshWire.MEMORY, memory);
+            send(MeshWire.DONE, done);
+        } catch (ErrnoException | RuntimeException | OutOfMemoryError noMemory) {
+            Bundle failed = new Bundle();
+            failed.putLong(MeshWire.ID, buildId);
+            failed.putString(MeshWire.WHY, "shared memory: " + noMemory.getClass().getSimpleName() + ": " + noMemory.getMessage());
+            failed.putLong(MeshWire.PEAK_MB, peakMb());
+            send(MeshWire.FAILED, failed);
+        } finally {
+            MeshMemory.close(memory);
         }
+        main.post(this::end);
     }
 
     private void fail(String why) {
@@ -269,8 +269,9 @@ public final class MeshService extends Service {
         message.setData(data);
         try {
             to.send(message);
-        } catch (RemoteException gone) {
-            Log.i(TAG, "mesh client gone: " + gone.getMessage());
+        } catch (RemoteException notSent) {
+            Log.i(TAG, notSent instanceof DeadObjectException ? "mesh client gone"
+                : "mesh send failed: " + notSent.getClass().getSimpleName() + ": " + notSent.getMessage());
         }
     }
 

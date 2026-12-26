@@ -1,6 +1,7 @@
 package local.pcphone;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -24,7 +25,7 @@ public final class MeshCheck {
         uprightTurnsTheTriposrFrame();
         rasterDrawsEveryViewAtOneSize();
         inputIsPreparedAsUpstream();
-        meshTravelsInParts();
+        meshTravelsInOneMessageEachWay();
         settingsParse();
         buildRunsInItsOwnProcess();
         paneHasTheViewSwitchAndCircles();
@@ -383,32 +384,98 @@ public final class MeshCheck {
         expect("from 0 to 1", 128 / 255f, chw[0]);
     }
 
-    private static void meshTravelsInParts() {
-        int total = MeshWire.PART_ITEMS * 2 + 5;
-        expect("parts", 3, MeshWire.parts(total));
-        expect("one part at least", 1, MeshWire.parts(0));
-        expect("parts stay under the transaction limit", true, MeshWire.PART_ITEMS * 4 < 512 * 1024);
-        float[] positions = new float[total];
-        for (int i = 0; i < total; i++) {
-            positions[i] = i;
+    private static void meshTravelsInOneMessageEachWay() {
+        byte[] input = new byte[TriposrInput.SIZE * TriposrInput.SIZE * 3];
+        for (int i = 0; i < input.length; i++) {
+            input[i] = (byte) (i * 31 + 7);
         }
-        int[] triangles = {0, 1, 2};
-        float[] colours = {0.5f, 0.5f, 0.5f};
-        MeshWire.MeshParts parts = new MeshWire.MeshParts();
-        for (int part = MeshWire.parts(total) - 1; part >= 0; part--) {
-            int start = MeshWire.partStart(part);
-            parts.add(MeshWire.POSITIONS, start, total, Arrays.copyOfRange(positions, start, MeshWire.partEnd(part, total)), null);
+        ByteBuffer picture = ByteBuffer.allocateDirect(input.length);
+        MeshWire.putInput(picture, input);
+        picture.flip();
+        expect("picture back byte for byte", true, Arrays.equals(input, MeshWire.takeInput(picture, input.length)));
+        expect("a picture longer than its region is refused", true, refused(() -> MeshWire.takeInput(ByteBuffer.allocate(4), 5)));
+
+        int vertices = 70001;
+        float[] positions = new float[vertices * 3];
+        float[] colours = new float[vertices * 3];
+        int[] triangles = new int[vertices * 6];
+        for (int i = 0; i < positions.length; i++) {
+            positions[i] = i * 0.001f - 50f;
+            colours[i] = (i % 256) / 255f;
         }
-        expect("not complete before DONE", false, parts.complete());
-        parts.add(MeshWire.COLOURS, 0, 3, colours, null);
-        parts.add(MeshWire.TRIANGLES, 0, 3, null, triangles);
-        parts.expect(total, 3, 3);
-        expect("complete", true, parts.complete());
-        expect("positions back whole", true, Arrays.equals(positions, parts.mesh().positions));
-        MeshWire.MeshParts missing = new MeshWire.MeshParts();
-        missing.add(MeshWire.POSITIONS, 0, total, Arrays.copyOfRange(positions, 0, MeshWire.PART_ITEMS), null);
-        missing.expect(total, 0, 0);
-        expect("a missing part is noticed", false, missing.complete());
+        for (int i = 0; i < triangles.length; i++) {
+            triangles[i] = (i * 7919) % vertices;
+        }
+        positions[1] = Float.NaN;
+        positions[2] = -0f;
+        Mesh mesh = new Mesh(positions, colours, triangles);
+        int size = MeshWire.meshBytes(mesh);
+        expect("mesh size", 12 + 4 * (positions.length + colours.length + triangles.length), size);
+        ByteBuffer region = ByteBuffer.allocateDirect(size);
+        MeshWire.putMesh(region, mesh);
+        expect("mesh fills its region exactly", size, region.position());
+        region.flip();
+        Mesh back = MeshWire.takeMesh(region);
+        expect("positions back bit for bit", true, Arrays.equals(positions, back.positions));
+        expect("colours back bit for bit", true, Arrays.equals(colours, back.colours));
+        expect("triangles back", true, Arrays.equals(triangles, back.triangles));
+        Mesh plain = new Mesh(new float[] {1, 2, 3}, new float[0], new int[] {0, 0, 0});
+        ByteBuffer small = ByteBuffer.allocate(MeshWire.meshBytes(plain));
+        MeshWire.putMesh(small, plain);
+        small.flip();
+        expect("a mesh without colours", 0, MeshWire.takeMesh(small).colours.length);
+        ByteBuffer cut = ByteBuffer.allocate(size - 4);
+        region.rewind();
+        region.limit(size - 4);
+        cut.put(region);
+        cut.flip();
+        expect("a cut mesh is refused", true, refused(() -> MeshWire.takeMesh(cut)));
+
+        String wire = read("src/local/pcphone/MeshWire.java");
+        String meshes = read("src/local/pcphone/NpcMeshes.java");
+        String service = read("src/local/pcphone/MeshService.java");
+        String memory = read("src/local/pcphone/MeshMemory.java");
+        expect("no burst of picture parts", false, wire.contains("IMAGE_PART") || meshes.contains("IMAGE_PART") || service.contains("IMAGE_PART"));
+        expect("no burst of mesh parts", false, wire.contains("MESH_PART") || meshes.contains("MESH_PART") || service.contains("MESH_PART"));
+        String connected = body(meshes, "public void onServiceConnected");
+        expect("one BUILD message with the picture region", true, connected.contains("order.putParcelable(MeshWire.MEMORY, picture)")
+            && connected.contains("sendTo(service, MeshWire.BUILD, order)") && !connected.contains("for ("));
+        expect("picture region closed on every path", true, connected.contains("} finally {\n                MeshMemory.close(picture);"));
+        expect("send failures by class", true, body(meshes, "static String sendFailure").contains("problem instanceof DeadObjectException ? \"build process gone\"")
+            && body(meshes, "static String sendFailure").contains("\"mesh send failed: \" + problem.getClass().getSimpleName()"));
+        expect("build process gone only when dead", 1, count(meshes, "? \"build process gone\""));
+        expect("no other build process gone", 2, count(meshes, "build process gone"));
+        expect("android older than 8.1 told plainly", true, body(meshes, "private void connect").contains("if (!MeshMemory.supported())"));
+        String received = body(meshes, "private boolean receive(Message message)");
+        expect("app closes the mesh region on every path", true, received.contains("} finally {\n            MeshMemory.close(memory);"));
+        String sent = body(service, "private void sendMesh");
+        expect("one DONE message with the mesh region", true, sent.contains("done.putParcelable(MeshWire.MEMORY, memory)") && !sent.contains("for ("));
+        expect("service closes the mesh region on every path", true, sent.contains("} finally {\n            MeshMemory.close(memory);"));
+        String got = body(service, "private boolean receive(Message message)");
+        expect("service closes the picture region on every path", true, got.contains("} finally {\n                MeshMemory.close(memory);"));
+        expect("service logs send failures by class", true, body(service, "private void send(int what").contains("\"mesh send failed: \" + notSent.getClass().getSimpleName()"));
+        expect("writer closes its region when filling fails", true, body(memory, "static SharedMemory write").contains("memory.close();\n            throw problem;"));
+        expect("writer unmaps", true, body(memory, "static SharedMemory write").contains("SharedMemory.unmap(mapped)"));
+        String reading = body(memory, "static <T> T read");
+        expect("reader unmaps and always closes", true, reading.contains("SharedMemory.unmap(mapped)") && reading.contains("} finally {\n            memory.close();"));
+        expect("nothing to disk", false, memory.contains("java.io.File") || memory.contains("FileOutputStream"));
+    }
+
+    private static boolean refused(Runnable action) {
+        try {
+            action.run();
+            return false;
+        } catch (IllegalArgumentException expected) {
+            return true;
+        }
+    }
+
+    private static int count(String text, String part) {
+        int found = 0;
+        for (int at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1)) {
+            found++;
+        }
+        return found;
     }
 
     private static void settingsParse() {

@@ -7,12 +7,15 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.graphics.Bitmap;
 import android.os.Bundle;
+import android.os.DeadObjectException;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Message;
 import android.os.Messenger;
 import android.os.RemoteException;
+import android.os.SharedMemory;
+import android.system.ErrnoException;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -39,7 +42,6 @@ final class NpcMeshes {
     static final String VIEW_2D = "2d";
     private static final long MEMORY_RETRY_MS = 3000;
     private static final long NEXT_BUILD_DELAY_MS = 1500;
-    private static final int IMAGE_PART_BYTES = 196608;
     private static final long DEFAULT_LOAD_MS = 3000;
     private static final long DEFAULT_ENCODE_MS = 20000;
     private static final long DEFAULT_ENCODE_WITH_AR_MS = 60000;
@@ -67,7 +69,6 @@ final class NpcMeshes {
     private static final class WireBuild {
         final long id;
         final boolean withAr;
-        final MeshWire.MeshParts parts = new MeshWire.MeshParts();
         byte[] input;
         boolean done;
 
@@ -225,6 +226,10 @@ final class NpcMeshes {
             failed(build.id, "empty picture");
             return;
         }
+        if (!MeshMemory.supported()) {
+            failed(build.id, "needs Android 8.1 or later (shared memory)");
+            return;
+        }
         build.input = input;
         Intent intent = new Intent(context, MeshService.class);
         Connection link = new Connection(build, grid, threads, folder);
@@ -261,16 +266,11 @@ final class NpcMeshes {
                 return;
             }
             service = new Messenger(binder);
+            byte[] input = build.input;
+            build.input = null;
+            SharedMemory picture = null;
             try {
-                byte[] input = build.input;
-                build.input = null;
-                for (int offset = 0; offset < input.length; offset += IMAGE_PART_BYTES) {
-                    Bundle part = new Bundle();
-                    part.putInt(MeshWire.TOTAL, input.length);
-                    part.putInt(MeshWire.OFFSET, offset);
-                    part.putByteArray(MeshWire.BYTES, java.util.Arrays.copyOfRange(input, offset, Math.min(input.length, offset + IMAGE_PART_BYTES)));
-                    sendTo(service, MeshWire.IMAGE_PART, part);
-                }
+                picture = MeshMemory.write("pcphone-mesh-picture", input.length, to -> MeshWire.putInput(to, input));
                 Bundle order = new Bundle();
                 order.putLong(MeshWire.ID, build.id);
                 order.putInt(MeshWire.GRID, grid);
@@ -278,9 +278,15 @@ final class NpcMeshes {
                 order.putString(MeshWire.FOLDER, folder.getAbsolutePath());
                 order.putLong(MeshWire.LOAD_MS, loadMs);
                 order.putLong(MeshWire.ENCODE_MS, build.withAr ? encodeWithArMs : encodeMs);
+                order.putParcelable(MeshWire.MEMORY, picture);
+                order.putInt(MeshWire.BYTES, input.length);
                 sendTo(service, MeshWire.BUILD, order);
-            } catch (RemoteException gone) {
-                failed(build.id, "build process gone");
+            } catch (RemoteException notSent) {
+                failed(build.id, sendFailure(notSent));
+            } catch (ErrnoException | RuntimeException noMemory) {
+                failed(build.id, "shared memory: " + noMemory.getClass().getSimpleName() + ": " + noMemory.getMessage());
+            } finally {
+                MeshMemory.close(picture);
             }
         }
 
@@ -299,38 +305,54 @@ final class NpcMeshes {
         service.send(message);
     }
 
+    // "build process gone" only when the process died; any other refusal (a too large transaction) by its class.
+    static String sendFailure(RemoteException problem) {
+        return problem instanceof DeadObjectException ? "build process gone"
+            : "mesh send failed: " + problem.getClass().getSimpleName() + ": " + problem.getMessage();
+    }
+
     private boolean receive(Message message) {
         Bundle data = message.getData();
+        SharedMemory memory = message.what == MeshWire.DONE ? MeshMemory.from(data) : null;
+        try {
+            take(message.what, data, memory);
+        } finally {
+            MeshMemory.close(memory);
+        }
+        return true;
+    }
+
+    // One message from the build process; memory (DONE's mesh) is closed by the caller.
+    private void take(int what, Bundle data, SharedMemory memory) {
         WireBuild build = current;
         if (build == null || data.getLong(MeshWire.ID, -1) != build.id || build.done) {
-            return true;
+            return;
         }
-        if (message.what == MeshWire.PROGRESS) {
+        if (what == MeshWire.PROGRESS) {
             MeshProgress.Stage stage = MeshProgress.Stage.named(data.getString(MeshWire.STAGE));
             int percent = data.getInt(MeshWire.PERCENT);
             progress(build.id, percent, stage);
-        } else if (message.what == MeshWire.MESH_PART) {
-            build.parts.add(data.getInt(MeshWire.KIND), data.getInt(MeshWire.OFFSET), data.getInt(MeshWire.TOTAL),
-                data.getFloatArray(MeshWire.FLOATS), data.getIntArray(MeshWire.INTS));
-        } else if (message.what == MeshWire.DONE) {
-            int[] totals = data.getIntArray(MeshWire.TOTAL);
-            build.parts.expect(totals[0], totals[1], totals[2]);
-            if (!build.parts.complete()) {
-                failed(build.id, "mesh incomplete");
-                return true;
+        } else if (what == MeshWire.DONE) {
+            Mesh mesh;
+            try {
+                if (memory == null) {
+                    throw new IllegalStateException("no mesh");
+                }
+                mesh = MeshMemory.read(memory, MeshWire::takeMesh);
+            } catch (ErrnoException | RuntimeException unreadable) {
+                failed(build.id, "mesh not read: " + unreadable.getClass().getSimpleName() + ": " + unreadable.getMessage());
+                return;
             }
             build.done = true;
             remember(build.withAr, data.getLong(MeshWire.LOAD_MS), data.getLong(MeshWire.ENCODE_MS));
-            Mesh mesh = build.parts.mesh();
             AppLog.info(String.format(Locale.ROOT, "mesh done id=%d s=%.1f verts=%d peak_mb=%d", build.id,
                 data.getDouble(MeshWire.SECONDS), mesh.vertexCount(), data.getLong(MeshWire.PEAK_MB)));
             unbind();
             drawViews(build, mesh);
-        } else if (message.what == MeshWire.FAILED) {
+        } else if (what == MeshWire.FAILED) {
             AppLog.info("mesh build process peak_mb=" + data.getLong(MeshWire.PEAK_MB));
             failed(build.id, data.getString(MeshWire.WHY));
         }
-        return true;
     }
 
     private void progress(long id, int percent, MeshProgress.Stage stage) {
@@ -409,8 +431,8 @@ final class NpcMeshes {
         if (link != null && link.service != null) {
             try {
                 sendTo(link.service, MeshWire.CANCEL, new Bundle());
-            } catch (RemoteException gone) {
-                AppLog.info("mesh cancel not sent: build process gone");
+            } catch (RemoteException notSent) {
+                AppLog.info("mesh cancel not sent: " + sendFailure(notSent));
             }
         }
         if (current != null) {

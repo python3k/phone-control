@@ -740,8 +740,9 @@ Each figure can get a 3D shape, built on the phone with TripoSR (MIT; see `docs/
   size, the figure's axis at the centre); the three nearest the front (within 15 degrees) show the real photo, so the
   face stays sharp. The mesh itself is dropped once its views are drawn.
 - Where it runs: in a process of its own (`MeshService`, `:mesh`, a short foreground service with a progress
-  notification), so the low-memory killer takes the build, not the camera and AR. The picture goes there, the mesh
-  comes back in parts; the process ends after each build, which gives the model's memory back. The encoder session is
+  notification), so the low-memory killer takes the build, not the camera and AR. The picture goes there and the mesh
+  comes back in one message each, the data in one shared memory region (Android 8.1 and up; only its handle passes
+  through the binder, nothing goes to disk); the process ends after each build, which gives the model's memory back. The encoder session is
   closed right after its one run, the density grid is asked slice by slice, and the build runs at a lower thread
   priority.
 - Memory guard: a build starts only when the system has at least `mesh-min-mb` free (2200 MB by default), else it
