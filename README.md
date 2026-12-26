@@ -634,10 +634,12 @@ How it works:
   and `ar_ms_occl` (time per frame to take and upload the depth image).
 - Steady picture (GPU path only): Settings, Camera, "Steady picture in AR" (`pcphone config ar-steady on|off`, on by
   default; small print: only while AR is drawn with the graphics chip, cropped a little at the edges). A virtual
-  stabilizer (`ArSteady`): a smoothed camera orientation follows ARCore's real one through a one-euro filter on the
-  rotation (cutoff 0.5 Hz while held still, rising by 3 Hz per rad/s of turning, so pans follow quickly), never more
-  than 0.06 rad behind (a sudden turn is followed at once). The picture is zoomed in by 1/(1 - 2 x 6%) about 1.14x and
-  shifted by where the real camera's optical axis lies in the smoothed camera's view, cut to 6% of the shown window
+  stabilizer (`ArSteady`): a smoothed camera orientation follows ARCore's real one through two equal low passes in a
+  row on the rotation (cutoff 0.2 Hz while held, rising by 3 Hz per rad/s of averaged signed turn rate above 0.1 rad/s,
+  so hand sway averages out but a pan follows, and by up to 3 Hz more as the lag nears its limit), never more than
+  0.075 rad behind (a sudden turn is followed at once). Each frame is smoothed in steps of at most 1/60 s with the real
+  orientation interpolated, so 10 and 30 frames a second behave alike. The picture is zoomed in by 1/(1 - 2 x 8%)
+  about 1.19x and shifted by where the real camera's optical axis lies in the smoothed camera's view, cut to 8% of the shown window
   each way, so no edge shows. Only that shift (pitch and yaw) is corrected, not the roll; walking (translation) is not
   smoothed. The shift goes into the picture's fit (`PictureFit.steadied`), which the GL picture, the figures, the
   Canvas overlay, taps, drags, the eraser and the occlusion depth all use, so figures stay glued to the shifted

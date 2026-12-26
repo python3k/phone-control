@@ -20,6 +20,8 @@ public final class ArSteadyCheck {
         firstSampleAndGapsTakeTheRealOrientation();
         shakeIsSmoothed();
         pansAndJumpsBypassQuickly();
+        handShakeIsCutAtTenAndThirtyFps();
+        pansFollowInsideTheMargin();
         shiftFollowsTheRotationForEveryTurn();
         steadiedWorldPointStaysPut();
         cropMarginCoversThePane();
@@ -48,7 +50,8 @@ public final class ArSteadyCheck {
         double[] left = ArSteady.rotate(yawPitch(Math.PI / 2, 0), new double[] {0, 0, -1});
         near("a quarter turn left looks down -x, x", -1, left[0]);
         near("a quarter turn left looks down -x, z", 0, left[2]);
-        near("alpha at a 1 Hz cutoff and 30 fps", 1 / (1 + (1 / (2 * Math.PI)) / (1 / 30.0)), ArSteady.alpha(1, 1 / 30.0));
+        near("alpha at a 1 Hz cutoff and 30 fps", 1 - Math.exp(-2 * Math.PI / 30.0), ArSteady.alpha(1, 1 / 30.0));
+        near("alpha does not depend on the step: three steps make one", 1 - Math.pow(1 - ArSteady.alpha(1, 1 / 30.0), 3), ArSteady.alpha(1, 0.1));
     }
 
     private static void firstSampleAndGapsTakeTheRealOrientation() {
@@ -111,6 +114,160 @@ public final class ArSteadyCheck {
         double[] jumped = yawPitch(Math.toRadians(30), 0);
         double lag = ArSteady.angle(jumped, steady.update(jumped, 30 * FRAME_NS + 1));
         expect("a sudden 30 degree turn is followed within the limit at once", true, lag <= ArSteady.MAX_LAG_RAD + 1e-9);
+    }
+
+    // Hand motion per axis (yaw, pitch): two sways, a tremor of 8 to 12 Hz and a slow wander, each with a random phase.
+    private static final class Hand {
+        private final double[][] hz = new double[2][4];
+        private final double[][] rad = new double[2][4];
+        private final double[][] phase = new double[2][4];
+
+        Hand(Random random, double swayLowHz, double swayHighHz, double swayDeg, double tremorDeg, double wanderDeg) {
+            for (int axis = 0; axis < 2; axis++) {
+                for (int k = 0; k < 4; k++) {
+                    double low = k < 2 ? swayLowHz : k == 2 ? 8 : 0.2;
+                    double high = k < 2 ? swayHighHz : k == 2 ? 12 : 0.8;
+                    double deg = k < 2 ? swayDeg / Math.sqrt(2) : k == 2 ? tremorDeg : wanderDeg;
+                    hz[axis][k] = low + (high - low) * random.nextDouble();
+                    rad[axis][k] = Math.toRadians(deg) * (0.5 + 0.5 * random.nextDouble());
+                    phase[axis][k] = 2 * Math.PI * random.nextDouble();
+                }
+            }
+        }
+
+        double at(int axis, double t) {
+            double sum = 0;
+            for (int k = 0; k < 4; k++) {
+                sum += rad[axis][k] * Math.sin(2 * Math.PI * hz[axis][k] * t + phase[axis][k]);
+            }
+            return sum;
+        }
+    }
+
+    private interface Smoother {
+        double[] update(double[] real, long nanos);
+    }
+
+    // The filter before this tuning (one-euro on the rotation, 0.5 Hz plus 3 Hz per rad/s of the averaged turn speed,
+    // at most 0.06 rad behind), to show it reproduces the phone's measured cut of about 30%.
+    private static final class OneEuro implements Smoother {
+        private double[] smooth;
+        private double[] last;
+        private double speed;
+        private long lastNanos;
+
+        public double[] update(double[] real, long nanos) {
+            double dt = (nanos - lastNanos) / 1e9;
+            lastNanos = nanos;
+            if (smooth == null) {
+                smooth = real;
+                last = real;
+                return real;
+            }
+            speed += oldAlpha(1.0, dt) * (ArSteady.angle(last, real) / dt - speed);
+            smooth = ArSteady.slerp(smooth, real, oldAlpha(0.5 + 3.0 * speed, dt));
+            double lag = ArSteady.angle(smooth, real);
+            if (lag > 0.06) {
+                smooth = ArSteady.slerp(smooth, real, 1 - 0.06 / lag);
+            }
+            last = real;
+            return smooth;
+        }
+
+        private static double oldAlpha(double hz, double dt) {
+            return 1 / (1 + 1 / (2 * Math.PI * hz * dt));
+        }
+    }
+
+    // The mean ArShake cut over 12 hands of 12 s each, frames every 1/fps with 20% jitter, steady on through the margin.
+    private static double cut(boolean tuned, double fps, double swayLowHz, double swayHighHz, double swayDeg, double tremorDeg, double wanderDeg) {
+        double raw = 0;
+        double shown = 0;
+        for (int seed = 1; seed <= 12; seed++) {
+            Random random = new Random(seed);
+            Hand hand = new Hand(random, swayLowHz, swayHighHz, swayDeg, tremorDeg, wanderDeg);
+            ArShake shake = new ArShake();
+            shake.scale(1080, 1440);
+            ArSteady steady = new ArSteady();
+            Smoother smoother = tuned ? steady::update : new OneEuro();
+            double t = 0;
+            for (int frame = 0; t < 12; frame++) {
+                t += (0.8 + 0.4 * random.nextDouble()) / fps;
+                long nanos = (long) (t * 1e9);
+                double[] real = yawPitch(0.3 + hand.at(0, t), -0.1 + hand.at(1, t));
+                float[] applied = ArSteady.steady(ArSteady.shift(real, smoother.update(real, nanos), MODEL, 90), null);
+                shake.add(real[0], real[1], real[2], real[3], applied[0], applied[1], MODEL, 90, nanos);
+                if (frame == 2 * (int) fps) {
+                    shake.take();
+                }
+            }
+            ArShake.Reading reading = shake.take();
+            raw += reading.rawPx;
+            shown += reading.steadyPx;
+        }
+        return 100 * (1 - shown / raw);
+    }
+
+    // Realistic hand shake: the asked band (sway 1 to 4 Hz of 0.5 to 1 degree twice, tremor 0.1 to 0.3 degree) and a
+    // loosely held phone like the one measured (sway 0.7 to 1.5 Hz of 1 to 2 degrees twice, tremor 0.1 to 0.2 degree,
+    // wander 0.2 to 0.8 Hz of 0.5 to 1 degree). The old filter's cut on the loose hold is about the phone's 30%.
+    private static void handShakeIsCutAtTenAndThirtyFps() {
+        double[] tuned = new double[2];
+        for (int i = 0; i < 2; i++) {
+            double fps = i == 0 ? 10 : 30;
+            double band = cut(true, fps, 1, 4, 1.5, 0.3, 0);
+            double loose = cut(true, fps, 0.7, 1.5, 3, 0.2, 1);
+            double oldLoose = cut(false, fps, 0.7, 1.5, 3, 0.2, 1);
+            double oldBand = cut(false, fps, 1, 4, 1.5, 0.3, 0);
+            tuned[i] = loose;
+            expect(fps + " fps: the old filter cuts the loose hold about as on the phone (" + Math.round(oldLoose) + "%)", true, oldLoose > 20 && oldLoose < 45);
+            expect(fps + " fps: band shake cut at least 90% (" + Math.round(band) + "%, old " + Math.round(oldBand) + "%)", true, band >= 90);
+            expect(fps + " fps: loose hold cut at least 65% (" + Math.round(loose) + "%)", true, loose >= 65);
+            expect(fps + " fps: loose hold cut over twice as much as before", true, 100 - loose < (100 - oldLoose) / 2);
+        }
+        expect("10 and 30 fps cut alike (" + Math.round(tuned[0]) + "% and " + Math.round(tuned[1]) + "%)", true, Math.abs(tuned[0] - tuned[1]) < 10);
+    }
+
+    // Pans of 0.1 to 1 rad/s for 2 s, still and with a loose hold's shake, at 10 and 30 fps: the shift never leaves the
+    // margin, the lag sits at its limit (the picture moving one to one) for at most 0.3 s, and after the pan the
+    // smoothed direction comes back to the real one within 3 s.
+    private static void pansFollowInsideTheMargin() {
+        for (double fps : new double[] {10, 30}) {
+            for (double rate : new double[] {0.1, 0.3, 1.0}) {
+                for (double swayDeg : new double[] {0, 3}) {
+                    Random random = new Random(5);
+                    Hand hand = new Hand(random, 0.7, 1.5, swayDeg, swayDeg == 0 ? 0 : 0.2, 0);
+                    ArSteady steady = new ArSteady();
+                    double t = 0;
+                    double worstShift = 0;
+                    double atLimit = 0;
+                    double back = -1;
+                    while (t < 8) {
+                        double dt = (0.8 + 0.4 * random.nextDouble()) / fps;
+                        t += dt;
+                        double yaw = 0.3 + rate * Math.max(0, Math.min(t, 3) - 1);
+                        double[] real = yawPitch(yaw + hand.at(0, t), -0.1 + hand.at(1, t));
+                        double[] smooth = steady.update(real, (long) (t * 1e9));
+                        double[] shift = ArSteady.shift(real, smooth, MODEL, 90);
+                        worstShift = Math.max(worstShift, Math.max(Math.abs(shift[0]), Math.abs(shift[1])));
+                        double lag = ArSteady.angle(real, smooth);
+                        if (lag >= 0.98 * ArSteady.MAX_LAG_RAD) {
+                            atLimit += dt;
+                        }
+                        double calm = ArSteady.angle(yawPitch(yaw, -0.1), smooth);
+                        if (swayDeg == 0 && t > 3 && back < 0 && calm < 0.25 * ArSteady.MAX_LAG_RAD) {
+                            back = t - 3;
+                        }
+                    }
+                    String name = "pan " + rate + " rad/s at " + fps + " fps" + (swayDeg == 0 ? "" : " with shake");
+                    expect(name + ": the shift stays inside the margin (" + worstShift + ")", true, worstShift <= ArSteady.MARGIN);
+                    expect(name + ": at the lag limit at most 0.3 s (" + atLimit + " s)", true, atLimit <= 0.3);
+                    if (swayDeg == 0) {
+                        expect(name + ": back on the real direction within 3 s (" + back + " s)", true, back >= 0 && back <= 3);
+                    }
+                }
+            }
+        }
     }
 
     private static void shiftFollowsTheRotationForEveryTurn() {
