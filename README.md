@@ -245,8 +245,8 @@ title: The robot, all round
 ```
 ````
 
-- Swipe left or right on the picture (or tap the small arrows under it) for the next or previous view; the set wraps
-  around. Under the picture: the view's label and its place, for example `5 / 12`. Tap the picture for the full-screen
+- Drag left or right on the picture to turn around the figure: it turns view by view while the finger moves, one sweep
+  across the picture is one full turn, and the set wraps around. Under the picture: the view's label and its place, for example `5 / 12`. Tap the picture for the full-screen
   viewer, which swipes through the same set while not zoomed in.
 - Order: views whose label is an angle (`90°`, `90 deg`, `90 degrees`) go round the ring first, by angle, then those
   `from above`, then those `from below`; views with any other label follow in the order listed.

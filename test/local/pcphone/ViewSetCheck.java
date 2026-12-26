@@ -136,6 +136,7 @@ public final class ViewSetCheck {
         expect("step width: one sweep is one turn", 50f, ViewSet.stepWidth(1200, 24, 36));
         expect("step width: never below the minimum", 36f, ViewSet.stepWidth(480, 48, 36));
         expect("step width: empty set", 0f, ViewSet.stepWidth(480, 0, 36));
+        expect("the bubble has no arrows, only dragging", false, source("src/local/pcphone/ViewSetView.java").contains("arrow("));
         expect("the bubble turns while the finger moves", true, source("src/local/pcphone/ViewSetView.java").contains("ViewSet.scrubSteps("));
         expect("swipe left shows the next", 1, ViewSet.swipeStep(-100, 10, 50));
         expect("swipe right shows the previous", -1, ViewSet.swipeStep(100, -10, 50));

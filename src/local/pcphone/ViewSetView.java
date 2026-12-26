@@ -21,13 +21,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-// A set of views of one figure in a chat bubble, one at a time: swipe sideways (or tap an arrow) to walk around it, tap
+// A set of views of one figure in a chat bubble, one at a time: drag sideways to turn around it as the finger moves, tap
 // the picture for the full-screen viewer, which swipes through the same set. Under the picture the view's label and
 // its place in the set. The picture area keeps the first view's shape, so the bubble does not jump while turning.
 final class ViewSetView extends LinearLayout {
 
     private static final int CAPTION = Color.parseColor("#8A8AA8");
-    private static final int ARROW = Color.parseColor("#C8C8DC");
     private static final float MAX_HEIGHT_SHARE = 4f / 3f;
     private static final float MIN_STEP_DP = 12f;
     private static final int REMEMBERED = 32;
@@ -70,15 +69,11 @@ final class ViewSetView extends LinearLayout {
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView back = arrow(context, "\u2039", -1);
         label = small(context);
         label.setGravity(Gravity.CENTER);
         position = small(context);
-        TextView forward = arrow(context, "\u203A", 1);
-        row.addView(back);
         row.addView(label, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
         row.addView(position);
-        row.addView(forward);
         LayoutParams under = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         under.topMargin = Math.round(2 * density);
         addView(row, under);
@@ -137,18 +132,6 @@ final class ViewSetView extends LinearLayout {
             }
         }
         return 1f;
-    }
-
-    private TextView arrow(Context context, String glyph, int by) {
-        TextView view = new TextView(context);
-        view.setText(glyph);
-        view.setTextColor(ARROW);
-        view.setTextSize(22f);
-        float density = context.getResources().getDisplayMetrics().density;
-        view.setPadding(Math.round(12 * density), 0, Math.round(12 * density), Math.round(2 * density));
-        view.setContentDescription(by < 0 ? "previous view" : "next view");
-        view.setOnClickListener(tapped -> turn(by));
-        return view;
     }
 
     private static TextView small(Context context) {
