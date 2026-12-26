@@ -17,14 +17,14 @@ public final class NpcGroundCheck {
         shadowLiesOnTheFloor();
         maskFollowsTheContact();
         switchesParse();
-        allSwitchGoesAndComesBack();
+        storedValuesResetOnce();
         debugSwitch();
         shadowWired();
         feetStandOnTheDot();
         feetTrimWired();
         lightClamped();
         lightWired();
-        chipsFollowTheSettings();
+        testUiGone();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -274,20 +274,14 @@ public final class NpcGroundCheck {
         expect("on", Boolean.TRUE, NpcGround.onOff("on"));
         expect("off", Boolean.FALSE, NpcGround.onOff("Off"));
         expect("other words refused", null, NpcGround.onOff("yes"));
-        expect("cycle off to soft", "soft", NpcGround.nextShadow("off"));
-        expect("cycle soft to core", "core", NpcGround.nextShadow("soft"));
-        expect("cycle core to off", "off", NpcGround.nextShadow("core"));
         expect("defaults: soft shadow", "soft", NpcGround.SHADOW_DEFAULT);
         expect("defaults: feet trim on", true, NpcGround.FEET_TRIM_DEFAULT);
         expect("defaults: light on", true, NpcGround.LIGHT_DEFAULT);
-        expect("choice round trip", "core,off,on", NpcGround.Choice.decode("core,off,on").encode());
-        expect("broken choice refused", null, NpcGround.Choice.decode("core,maybe,on"));
-        expect("missing choice refused", null, NpcGround.Choice.decode(null));
         String settings = read("src/local/pcphone/NpcGroundSettings.java");
         expect("stored keys", true, settings.contains("SHADOW_KEY = \"npc_shadow\"") && settings.contains("FEET_TRIM_KEY = \"npc_feet_trim\"")
-            && settings.contains("LIGHT_KEY = \"npc_light\"") && settings.contains("CHIPS_KEY = \"npc_ground_chips\""));
+            && settings.contains("LIGHT_KEY = \"npc_light\""));
         expect("shadow refused with the choices", true, settings.contains("npc-shadow must be off, soft or core"));
-        expect("shadow logged", true, settings.contains("\"npc ground shadow=\" + wanted.shadow"));
+        expect("shadow logged", true, body(settings, "private static void setShadow(").contains("AppLog.info(\"npc ground shadow=\" + style);"));
         String voice = read("src/local/pcphone/VoiceService.java");
         expect("config command", true, voice.contains("} else if (trimmed.startsWith(\"config npc-\")) {"));
         expect("config goes through the shared setter", true, body(voice, "private void setNpcGround(").contains("NpcGroundSettings.set(this, command, value)"));
@@ -296,8 +290,6 @@ public final class NpcGroundCheck {
         String npc = read("src/local/pcphone/NpcCommand.java");
         expect("npc status fields", true, npc.contains(".put(\"npc_shadow\", NpcGroundSettings.shadow)") && npc.contains(".put(\"npc_light\", NpcGroundSettings.light)"));
         expect("loaded with the stage", true, body(read("src/local/pcphone/NpcStage.java"), "void start(Context appContext)").contains("NpcGroundSettings.load(context);"));
-        String page = read("src/local/pcphone/SettingsActivity.java");
-        expect("Settings shadow row", true, page.contains("choiceRow(NPC_SHADOW_TITLE, stored.getString(NpcGroundSettings.SHADOW_KEY, NpcGround.SHADOW_DEFAULT), NPC_SHADOW_CHOICES, \"config npc-shadow \")"));
         String client = read("client/pcphone.js");
         expect("client help: shadow", true, client.contains("npc-shadow off|soft|core"));
         String readme = read("README.md");
@@ -305,18 +297,28 @@ public final class NpcGroundCheck {
         expect("README: status field", true, readme.contains("`npc_shadow`"));
     }
 
-    private static void allSwitchGoesAndComesBack() {
-        NpcGround.Choice mine = new NpcGround.Choice("core", true, true);
-        NpcGround.Choice[] off = NpcGround.allToggled(mine, null);
-        expect("all off", NpcGround.Choice.ALL_OFF, off[0]);
-        expect("the choice is kept", mine, off[1]);
-        NpcGround.Choice[] back = NpcGround.allToggled(off[0], off[1]);
-        expect("back to the kept choice", mine, back[0]);
-        expect("with nothing kept, back to the defaults", NpcGround.Choice.DEFAULTS, NpcGround.allToggled(NpcGround.Choice.ALL_OFF, null)[0]);
-        expect("a kept all-off choice gives the defaults", NpcGround.Choice.DEFAULTS, NpcGround.allToggled(NpcGround.Choice.ALL_OFF, NpcGround.Choice.ALL_OFF)[0]);
-        NpcGround.Choice onlyLight = new NpcGround.Choice("off", false, true);
-        expect("one effect on counts as on", NpcGround.Choice.ALL_OFF, NpcGround.allToggled(onlyLight, mine)[0]);
-        expect("and replaces the kept choice", onlyLight, NpcGround.allToggled(onlyLight, mine)[1]);
+    private static void storedValuesResetOnce() {
+        expect("no version stored (the chips build): reset", true, NpcGround.resetDue(0));
+        expect("this build's version: kept", false, NpcGround.resetDue(NpcGround.SETTINGS_VERSION));
+        expect("an older version: reset", true, NpcGround.resetDue(NpcGround.SETTINGS_VERSION - 1));
+        expect("settings version at least 1", true, NpcGround.SETTINGS_VERSION >= 1);
+        String settings = read("src/local/pcphone/NpcGroundSettings.java");
+        expect("version key", true, settings.contains("VERSION_KEY = \"npc_ground_version\""));
+        String load = body(settings, "static void load(Context context)");
+        int check = load.indexOf("if (NpcGround.resetDue(version)) {");
+        int loaded = load.indexOf("light = stored.getBoolean(LIGHT_KEY, NpcGround.LIGHT_DEFAULT);");
+        expect("reset decided before the values are read", true, check >= 0 && loaded > check);
+        expect("stored version read with 0 for none", true, load.contains("int version = stored.getInt(VERSION_KEY, 0);"));
+        expect("reset removes the stored effect values", true, load.contains(".remove(SHADOW_KEY).remove(FEET_TRIM_KEY).remove(LIGHT_KEY)"));
+        expect("reset removes the chips' old keys", true, settings.contains("RETIRED_KEYS = {\"npc_ground_chips\", \"npc_ground_kept\"}")
+            && load.contains("edit.remove(retired);"));
+        expect("reset stores the version once, at once", true, load.contains("edit.putInt(VERSION_KEY, NpcGround.SETTINGS_VERSION).commit();"));
+        expect("reset logged", true, load.contains("\"npc ground settings reset to the defaults (version \""));
+        expect("later config changes are stored", true, body(settings, "private static void setShadow(").contains("putString(SHADOW_KEY, style)")
+            && body(settings, "private static void setFeetTrim(").contains("putBoolean(FEET_TRIM_KEY, on)")
+            && body(settings, "private static void setLight(").contains("putBoolean(LIGHT_KEY, on)"));
+        String readme = read("README.md");
+        expect("README: one-time reset", true, readme.contains("`npc_ground_version`") && readme.contains("`npc ground settings reset to the defaults (version A to B)`"));
     }
 
     private static void shadowWired() {
@@ -389,8 +391,6 @@ public final class NpcGroundCheck {
         expect("the shadow follows where the picture stands", true, body(read("src/local/pcphone/NpcGround.java"), "static Shadow shadowOnGround(").contains("- contact.anchorShare(trim)) * pictureWidthM"));
         String settings = read("src/local/pcphone/NpcGroundSettings.java");
         expect("switch logs each placed figure's offset", true, body(settings, "private static void logFeetTrim()").contains("NpcStage.shared.footOffsets()"));
-        String page = read("src/local/pcphone/SettingsActivity.java");
-        expect("Settings feet row", true, page.contains("noteSwitchRow(NPC_FEET_TRIM_TITLE, stored.getBoolean(NpcGroundSettings.FEET_TRIM_KEY, NpcGround.FEET_TRIM_DEFAULT), \"config npc-feet-trim \", NPC_FEET_TRIM_NOTE)"));
         expect("client help: feet trim", true, read("client/pcphone.js").contains("npc-feet-trim on|off"));
         String readme = read("README.md");
         expect("README: feet trim switch", true, readme.contains("`pcphone config npc-feet-trim on|off`") && readme.contains("`npc_feet_trim`"));
@@ -441,68 +441,40 @@ public final class NpcGroundCheck {
         expect("CPU: colour filter on the figure", true, body(layer, "private void drawNpc(").contains("npcPaint.setColorFilter(lightFilter());"));
         expect("CPU: none while off", true, body(layer, "private android.graphics.ColorFilter lightFilter()").contains("if (!NpcGroundSettings.light) {\n            return null;"));
         String settings = read("src/local/pcphone/NpcGroundSettings.java");
-        expect("switch logged with the intensity", true, settings.contains("\"npc ground light=\" + NpcGround.onOff(wanted.light) + \" intensity=\""));
-        expect("factors reset when off", true, body(settings, "private static void apply(").contains("lightFactors = new float[] {1, 1, 1};"));
+        String setLight = body(settings, "private static void setLight(");
+        expect("switch logged with the intensity", true, setLight.contains("\"npc ground light=\" + NpcGround.onOff(on) + \" intensity=\""));
+        expect("factors reset when off", true, setLight.contains("lightFactors = new float[] {1, 1, 1};"));
         expect("npc status intensity", true, read("src/local/pcphone/NpcCommand.java").contains(".put(\"npc_light_intensity\""));
-        String page = read("src/local/pcphone/SettingsActivity.java");
-        expect("Settings light row", true, page.contains("noteSwitchRow(NPC_LIGHT_TITLE, stored.getBoolean(NpcGroundSettings.LIGHT_KEY, NpcGround.LIGHT_DEFAULT), \"config npc-light \", NPC_LIGHT_NOTE)"));
         expect("client help: light", true, read("client/pcphone.js").contains("npc-light on|off"));
         String readme = read("README.md");
         expect("README: light switch", true, readme.contains("`pcphone config npc-light on|off`") && readme.contains("`npc_light`"));
         expect("README: carpet occlusion not built", true, readme.contains("Feet hidden by the carpet"));
     }
 
-    private static void chipsFollowTheSettings() {
-        expect("hidden with no figure placed", false, NpcGround.chipsShown(true, 0));
-        expect("shown with a figure placed", true, NpcGround.chipsShown(true, 1));
-        expect("hidden by their switch", false, NpcGround.chipsShown(false, 3));
-        expect("chips switch on by default on this branch", true, NpcGround.CHIPS_DEFAULT);
-        NpcGround.Choice defaults = NpcGround.Choice.DEFAULTS;
-        String[] labels = NpcGround.chipLabels(defaults);
-        expect("four chips", NpcGround.CHIP_COUNT, labels.length);
-        expect("shadow chip names its style", "Shadow soft", labels[NpcGround.CHIP_SHADOW]);
-        expect("feet chip", "Feet", labels[NpcGround.CHIP_FEET]);
-        expect("light chip", "Light", labels[NpcGround.CHIP_LIGHT]);
-        expect("before/after chip", "All", labels[NpcGround.CHIP_ALL]);
-        boolean[] on = NpcGround.chipsOn(defaults);
-        expect("defaults: shadow on", true, on[NpcGround.CHIP_SHADOW]);
-        expect("defaults: feet on", true, on[NpcGround.CHIP_FEET]);
-        expect("defaults: light on", true, on[NpcGround.CHIP_LIGHT]);
-        expect("defaults: All on", true, on[NpcGround.CHIP_ALL]);
-        boolean[] off = NpcGround.chipsOn(NpcGround.Choice.ALL_OFF);
-        expect("all off: every chip grey", true, !off[0] && !off[1] && !off[2] && !off[3]);
-        expect("shadow off chip says so", "Shadow off", NpcGround.chipLabels(NpcGround.Choice.ALL_OFF)[0]);
-        String chips = read("src/local/pcphone/NpcGroundChips.java");
-        String tapped = body(chips, "private void tapped(int which)");
-        expect("shadow chip cycles through the shared setter", true, tapped.contains("NpcGroundSettings.set(context, NpcGroundSettings.SHADOW_COMMAND, NpcGround.nextShadow(NpcGroundSettings.shadow));"));
-        expect("feet chip through the shared setter", true, tapped.contains("NpcGroundSettings.set(context, NpcGroundSettings.FEET_TRIM_COMMAND, NpcGround.onOff(!NpcGroundSettings.feetTrim));"));
-        expect("light chip through the shared setter", true, tapped.contains("NpcGroundSettings.set(context, NpcGroundSettings.LIGHT_COMMAND, NpcGround.onOff(!NpcGroundSettings.light));"));
-        expect("All chip through the shared before/after", true, tapped.contains("NpcGroundSettings.toggleAll(context);"));
-        expect("chips shown by the pure rule", true, body(chips, "void refresh()").contains("NpcGround.chipsShown(NpcGroundSettings.chips, NpcStage.shared.placedCount())"));
+    private static void testUiGone() {
+        expect("chips class removed", false, Files.exists(Paths.get("src/local/pcphone/NpcGroundChips.java")));
+        String ground = read("src/local/pcphone/NpcGround.java");
+        expect("no chip rules left", true, !ground.contains("CHIP") && !ground.contains("chipsShown") && !ground.contains("allToggled")
+            && !ground.contains("class Choice"));
         String settings = read("src/local/pcphone/NpcGroundSettings.java");
-        String apply = body(settings, "private static void apply(");
-        expect("one setter writes the stored keys Settings reads", true, apply.contains(".putString(SHADOW_KEY, wanted.shadow)")
-            && apply.contains(".putBoolean(FEET_TRIM_KEY, wanted.feetTrim)") && apply.contains(".putBoolean(LIGHT_KEY, wanted.light)"));
-        expect("listeners told after every change", true, apply.contains("changed();"));
-        expect("before/after keeps its choice in the settings", true, body(settings, "static void toggleAll(Context context)").contains("putString(KEPT_KEY, next[1].encode())"));
+        expect("no chips switch", true, !settings.contains("CHIPS_COMMAND") && !settings.contains("toggleAll") && !settings.contains("static volatile boolean chips"));
+        expect("chips setting refused as unknown", true, body(settings, "static String set(").contains("return \"unknown setting \" + command;")
+            && !settings.contains("\"npc-ground-chips\""));
         String page = read("src/local/pcphone/ConversationActivity.java");
-        expect("chips in the camera pane", true, body(page, "private View cameraPane()").contains("cameraPane.addView(groundChips, groundChipsPlace());"));
-        String place = body(page, "private FrameLayout.LayoutParams groundChipsPlace()");
-        expect("never over the figure list", true, place.contains("place.setMarginStart(npcListRight() + dp(6));"));
-        expect("never over the button column", true, place.contains("place.setMarginEnd(dp(12 + PANE_BUTTON_DP + 12));"));
-        expect("top centre", true, place.contains("Gravity.CENTER_HORIZONTAL | Gravity.TOP"));
-        expect("refreshed with the figures", true, body(page, "private void showNpcTray()").contains("groundChips.refresh();"));
-        expect("refreshed when a setting changes", true, page.contains("NpcGroundSettings.listen(npcChanged);") && page.contains("NpcGroundSettings.unlisten(npcChanged);"));
+        expect("no chips in the camera pane", true, !page.contains("NpcGroundChips") && !page.contains("groundChips") && !page.contains("GROUND_CHIPS"));
         String settingsPage = read("src/local/pcphone/SettingsActivity.java");
-        expect("Settings chips row", true, settingsPage.contains("noteSwitchRow(NPC_CHIPS_TITLE, stored.getBoolean(NpcGroundSettings.CHIPS_KEY, NpcGround.CHIPS_DEFAULT), \"config npc-ground-chips \", NPC_CHIPS_NOTE)"));
-        int camera = settingsPage.indexOf("rows.addView(text(\"Camera\", 19, TEXT));");
-        int diagnostics = settingsPage.indexOf("rows.addView(text(\"Diagnostics\", 19, TEXT));");
-        int shadowRow = settingsPage.indexOf("rows.addView(choiceRow(NPC_SHADOW_TITLE");
-        int chipsRow = settingsPage.indexOf("rows.addView(noteSwitchRow(NPC_CHIPS_TITLE");
-        expect("ground rows in the Camera section", true, camera >= 0 && shadowRow > camera && chipsRow > shadowRow && diagnostics > chipsRow);
-        expect("client help: chips", true, read("client/pcphone.js").contains("npc-ground-chips on|off"));
+        expect("no ground rows in Settings", true, !settingsPage.contains("NpcGroundSettings") && !settingsPage.contains("npc-shadow")
+            && !settingsPage.contains("npc-feet-trim") && !settingsPage.contains("npc-light") && !settingsPage.contains("npc-ground"));
+        expect("no chips status field", true, !read("src/local/pcphone/VoiceService.java").contains("npc_ground_chips")
+            && !read("src/local/pcphone/NpcCommand.java").contains("npc_ground_chips"));
+        String client = read("client/pcphone.js");
+        expect("client help: no chips", false, client.contains("npc-ground-chips"));
+        expect("client help: hidden debug switches", true, client.contains("hidden switches for debugging only"));
         String readme = read("README.md");
-        expect("README: chips switch", true, readme.contains("`pcphone config npc-ground-chips on|off`") && readme.contains("`npc_ground_chips`"));
+        expect("README: no chips switch", true, !readme.contains("npc-ground-chips") && !readme.contains("npc_ground_chips") && !readme.contains("NpcGroundChips"));
+        expect("README: always on, hidden switches", true, readme.contains("are always on, in both drawing paths; the app shows no switches for them"));
+        expect("defaults: soft shadow, trim on, light on, debug off", true, "soft".equals(NpcGround.SHADOW_DEFAULT)
+            && NpcGround.FEET_TRIM_DEFAULT && NpcGround.LIGHT_DEFAULT && !NpcGround.DEBUG_DEFAULT);
     }
 
     private static double[] spread(NpcGround.ProjectedShadow shadow) {

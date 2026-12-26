@@ -101,7 +101,6 @@ public class ConversationActivity extends Activity {
     private static final int NPC_THUMB_EDGE = 0x59FFFFFF;
     private static final long LONG_PRESS_MS = 500;
     private static final int PANE_BUTTON_DP = 44;
-    private static final int GROUND_CHIPS_TOP_DP = 42;
     private static final int PANE_BUTTON_SMALLEST_DP = 36;
     private static final int PANE_BUTTON_GAP_DP = 12;
     private static final int PANE_BUTTON_MIN_GAP_DP = 4;
@@ -148,7 +147,6 @@ public class ConversationActivity extends Activity {
     private final FigureDrag figureDrag = new FigureDrag();
     private final android.graphics.Matrix pictureMatrix = new android.graphics.Matrix();
     private android.widget.ScrollView npcTray;
-    private NpcGroundChips groundChips;
     private LinearLayout npcThumbs;
     private TextView npcText;
     private List<android.graphics.Bitmap> shownThumbs = new ArrayList<>();
@@ -253,7 +251,6 @@ public class ConversationActivity extends Activity {
         filter.addAction(CameraFrames.ACTION_FRAME_TAKEN);
         registerReceiver(changes, filter, Context.RECEIVER_NOT_EXPORTED);
         NpcStage.shared.listen(npcChanged);
-        NpcGroundSettings.listen(npcChanged);
         pageResumed = true;
         refresh();
         followPhoneTurn();
@@ -266,7 +263,6 @@ public class ConversationActivity extends Activity {
         DrawingBoard.shared.detach(DrawTarget.CAMERA_CHAT, cameraDrawing);
         unregisterReceiver(changes);
         NpcStage.shared.unlisten(npcChanged);
-        NpcGroundSettings.unlisten(npcChanged);
         pageResumed = false;
         followPhoneTurn();
         super.onPause();
@@ -796,8 +792,6 @@ public class ConversationActivity extends Activity {
         cameraPane.addView(npcTrayText(), npcTextPlace(false, false));
         cameraPane.addView(npcFixButton(), npcFixPlace());
         cameraPane.addView(zoomLabel(), zoomLabelPlace());
-        groundChips = new NpcGroundChips(this);
-        cameraPane.addView(groundChips, groundChipsPlace());
         cameraPane.addView(arBadge(), arBadgePlace());
         return cameraPane;
     }
@@ -1203,17 +1197,6 @@ public class ConversationActivity extends Activity {
         return holder;
     }
 
-    // The ground effects' test chips: centred between the figure list and the button column, one line below the AR chip
-    // (whose text can be long), so they never cover the list, the column, the AR chip or the AR badge.
-    private FrameLayout.LayoutParams groundChipsPlace() {
-        FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        place.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
-        place.setMarginStart(npcListRight() + dp(6));
-        place.setMarginEnd(dp(12 + PANE_BUTTON_DP + 12));
-        place.topMargin = dp(GROUND_CHIPS_TOP_DP);
-        return place;
-    }
-
     // A 3D figure's thumbnail (layout C1): "3D \u00b7 N" at its bottom, N its views; 2D figures keep their look.
     private void addViewsBadge(FrameLayout holder, int viewCount) {
         TextView badge = text(VIEWS_BADGE + viewCount, 9, Color.BLACK);
@@ -1330,7 +1313,6 @@ public class ConversationActivity extends Activity {
             npcText.setLayoutParams(wanted);
         }
         cameraDrawing.keepLeftClear(listed ? npcListRight() : 0);
-        groundChips.refresh();
         showBuildProgress();
         showNpcFix();
         boolean figure = stage.hasFigure();

@@ -2,7 +2,7 @@ package local.pcphone;
 
 // The numbers that make a figure touch the ground, without Android types: the part of a cut-out that touches the floor
 // (its contact band) and where it stands (feet trim), the soft contact shadow shaped like that band and laid flat on the
-// floor, the room's light as a brightness and tint for the figure, and the test switches' choices. Alpha values are
+// floor, the room's light as a brightness and tint for the figure, and the hidden debug switches' words. Alpha values are
 // 0..255; picture points are shares (0..1).
 final class NpcGround {
 
@@ -12,8 +12,8 @@ final class NpcGround {
     static final String SHADOW_DEFAULT = SHADOW_SOFT;
     static final boolean FEET_TRIM_DEFAULT = true;
     static final boolean LIGHT_DEFAULT = true;
-    static final boolean CHIPS_DEFAULT = true;
     static final boolean DEBUG_DEFAULT = false;
+    static final int SETTINGS_VERSION = 1;
 
     static final int OPAQUE_ALPHA = 128;
     static final double MIN_RUN_SHARE = 0.01;
@@ -51,12 +51,6 @@ final class NpcGround {
     static final double MIN_FACTOR = 0.6;
     static final double MAX_FACTOR = 1.25;
     static final float SOFTEN_PX = 0.8f;
-
-    static final int CHIP_SHADOW = 0;
-    static final int CHIP_FEET = 1;
-    static final int CHIP_LIGHT = 2;
-    static final int CHIP_ALL = 3;
-    static final int CHIP_COUNT = 4;
 
     // A cut-out's alpha, one row at a time (y from the top).
     interface AlphaRows {
@@ -234,56 +228,6 @@ final class NpcGround {
                 corners[corner * 2 + 1] = shares[at[corner] * 2 + 1];
             }
             return corners;
-        }
-    }
-
-    // The three effects as chosen together, for the before/after switch.
-    static final class Choice {
-        static final Choice DEFAULTS = new Choice(SHADOW_DEFAULT, FEET_TRIM_DEFAULT, LIGHT_DEFAULT);
-        static final Choice ALL_OFF = new Choice(SHADOW_OFF, false, false);
-
-        final String shadow;
-        final boolean feetTrim;
-        final boolean light;
-
-        Choice(String shadow, boolean feetTrim, boolean light) {
-            this.shadow = shadow;
-            this.feetTrim = feetTrim;
-            this.light = light;
-        }
-
-        boolean anyOn() {
-            return !SHADOW_OFF.equals(shadow) || feetTrim || light;
-        }
-
-        String encode() {
-            return shadow + "," + onOff(feetTrim) + "," + onOff(light);
-        }
-
-        // A choice from encode(); null when the text is not one.
-        static Choice decode(String text) {
-            if (text == null) {
-                return null;
-            }
-            String[] parts = text.split(",");
-            if (parts.length != 3 || shadowStyle(parts[0]) == null || onOff(parts[1]) == null || onOff(parts[2]) == null) {
-                return null;
-            }
-            return new Choice(shadowStyle(parts[0]), onOff(parts[1]), onOff(parts[2]));
-        }
-
-        @Override
-        public boolean equals(Object other) {
-            if (!(other instanceof Choice)) {
-                return false;
-            }
-            Choice that = (Choice) other;
-            return shadow.equals(that.shadow) && feetTrim == that.feetTrim && light == that.light;
-        }
-
-        @Override
-        public int hashCode() {
-            return encode().hashCode();
         }
     }
 
@@ -554,13 +498,6 @@ final class NpcGround {
         return Math.max(low, Math.min(high, value));
     }
 
-    static String nextShadow(String style) {
-        if (SHADOW_OFF.equals(style)) {
-            return SHADOW_SOFT;
-        }
-        return SHADOW_SOFT.equals(style) ? SHADOW_CORE : SHADOW_OFF;
-    }
-
     // "off", "soft" or "core" as given (any case, trimmed); null for any other word.
     static String shadowStyle(String word) {
         if (word == null) {
@@ -583,28 +520,9 @@ final class NpcGround {
         return on ? "on" : "off";
     }
 
-    // The test chips show while their switch is on and at least one figure is placed.
-    static boolean chipsShown(boolean switchOn, int placedFigures) {
-        return switchOn && placedFigures > 0;
-    }
-
-    // The chips' words: Shadow with its style, Feet, Light, All.
-    static String[] chipLabels(Choice choice) {
-        return new String[] {"Shadow " + choice.shadow, "Feet", "Light", "All"};
-    }
-
-    // Which chips are on (yellow): each effect by its switch, All while any effect is on.
-    static boolean[] chipsOn(Choice choice) {
-        return new boolean[] {!SHADOW_OFF.equals(choice.shadow), choice.feetTrim, choice.light, choice.anyOn()};
-    }
-
-    // The before/after switch: with any effect on, all go off and the choice is kept; with all off, the kept choice
-    // comes back (the defaults when none was kept, or the kept one has all off). Returns {new choice, kept choice}.
-    static Choice[] allToggled(Choice current, Choice kept) {
-        if (current.anyOn()) {
-            return new Choice[] {Choice.ALL_OFF, current};
-        }
-        Choice back = kept != null && kept.anyOn() ? kept : Choice.DEFAULTS;
-        return new Choice[] {back, kept};
+    // Stored ground values older than this build's settings version are reset to the defaults once (the earlier test
+    // chips could leave an effect off).
+    static boolean resetDue(int storedVersion) {
+        return storedVersion < SETTINGS_VERSION;
     }
 }
