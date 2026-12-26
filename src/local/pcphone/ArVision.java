@@ -443,7 +443,7 @@ final class ArVision implements Runnable {
             followDisplay(session);
             AppLog.info("ar vision session configured: GLES " + gl.version() + ", depth " + depth + ", planes DISABLED, sensor " + sensorOrientation
                 + ", image " + image + ", texture " + session.getCameraConfig().getTextureSize() + ", preview " + (gpu ? "GL" : "CPU"));
-            AppLog.info("ar camera config " + describe(session.getCameraConfig()));
+            AppLog.debug("ar camera config " + describe(session.getCameraConfig()));
             session.resume();
             showState(ArStatus.Mode.STARTING, "");
             loop(session);
@@ -697,7 +697,7 @@ final class ArVision implements Runnable {
         cameraConfigsLogged = true;
         try {
             for (CameraConfig each : session.getSupportedCameraConfigs(new CameraConfigFilter(session))) {
-                AppLog.info("ar camera supported: camera " + each.getCameraId() + " " + describe(each));
+                AppLog.debug("ar camera supported: camera " + each.getCameraId() + " " + describe(each));
             }
         } catch (RuntimeException problem) {
             AppLog.info("ar camera configs not listed: " + problem.getClass().getSimpleName());
@@ -732,10 +732,10 @@ final class ArVision implements Runnable {
                 }
             }
             if (best == null) {
-                AppLog.info("ar camera: no config fits image " + image + ", keeping " + describe(current));
+                AppLog.debug("ar camera: no config fits image " + image + ", keeping " + describe(current));
             } else if (glPicture ? !describe(best).equals(describe(current)) : betterConfig(best, current, false)) {
                 session.setCameraConfig(best);
-                AppLog.info("ar camera: chose " + describe(best) + " over " + describe(current));
+                AppLog.debug("ar camera: chose " + describe(best) + " over " + describe(current));
             }
         } catch (RuntimeException problem) {
             AppLog.info("ar camera: config left as it is: " + problem.getClass().getSimpleName());
@@ -815,7 +815,7 @@ final class ArVision implements Runnable {
                 Image.Plane plane = image.getPlanes()[0];
                 if (!depthLogged) {
                     depthLogged = true;
-                    AppLog.info("ar occlusion depth " + image.getWidth() + "x" + image.getHeight() + " row " + plane.getRowStride() + " pixel " + plane.getPixelStride());
+                    AppLog.debug("ar occlusion depth " + image.getWidth() + "x" + image.getHeight() + " row " + plane.getRowStride() + " pixel " + plane.getPixelStride());
                 }
                 if (plane.getPixelStride() == 2) {
                     renderer.depth(plane.getBuffer(), image.getWidth(), image.getHeight(), plane.getRowStride());
@@ -854,7 +854,7 @@ final class ArVision implements Runnable {
         float outside = GlGeometry.outsideUnit(uv);
         renderer.cameraUv(uv);
         window = shared;
-        AppLog.info(String.format(java.util.Locale.ROOT, "ar gpu window turn=%d rotation=%d image %dx%d texture %dx%d window %.3f,%.3f-%.3f,%.3f uv_outside=%.3f",
+        AppLog.debug(String.format(java.util.Locale.ROOT, "ar gpu window turn=%d rotation=%d image %dx%d texture %dx%d window %.3f,%.3f-%.3f,%.3f uv_outside=%.3f",
             shownTurn, geometryDegrees, imageWidth, imageHeight, textureWidth, textureHeight, shared[0], shared[1], shared[2], shared[3], outside));
     }
 
@@ -885,7 +885,7 @@ final class ArVision implements Runnable {
         }
         if (outlinedId != outlinedShown) {
             outlinedShown = outlinedId;
-            AppLog.info("ar gpu outline " + (outlinedId < 0 ? "none" : "id=" + outlinedId));
+            AppLog.debug("ar gpu outline " + (outlinedId < 0 ? "none" : "id=" + outlinedId));
         }
         return figures;
     }
@@ -1006,7 +1006,7 @@ final class ArVision implements Runnable {
         session.setDisplayGeometry(degrees / 90, size[0], size[1]);
         geometryDegrees = degrees;
         geometryNew = true;
-        AppLog.info("ar display geometry rotation " + degrees + " size " + size[0] + "x" + size[1]);
+        AppLog.debug("ar display geometry rotation " + degrees + " size " + size[0] + "x" + size[1]);
     }
 
     private int uprightTurn() {
@@ -1047,14 +1047,14 @@ final class ArVision implements Runnable {
     }
 
     private void logHeap() {
-        AppLog.info(String.format(java.util.Locale.ROOT, "ar heap MB native=%.1f java=%.1f anchors=%d state=%s",
+        AppLog.debug(String.format(java.util.Locale.ROOT, "ar heap MB native=%.1f java=%.1f anchors=%d state=%s",
             Debug.getNativeHeapAllocatedSize() / BYTES_PER_MB,
             (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / BYTES_PER_MB,
             anchors.size(), ArStatus.mode().code));
-        AppLog.info(ArMeter.line());
+        AppLog.debug(ArMeter.line());
         String steadyLine = ArMeter.steadyLine();
         if (steadyLine != null) {
-            AppLog.info(steadyLine);
+            AppLog.debug(steadyLine);
         }
     }
 

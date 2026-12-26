@@ -1563,6 +1563,8 @@ public class VoiceService extends Service {
             setCameraSteady(trimmed.substring("config camera-steady ".length()).trim());
         } else if (trimmed.startsWith("config ar-steady ")) {
             setArSteady(trimmed.substring("config ar-steady ".length()).trim());
+        } else if (trimmed.startsWith("config debug-log ")) {
+            setDebugLog(trimmed.substring("config debug-log ".length()).trim());
         } else if (trimmed.startsWith("say ")) {
             mainHandler.post(this::markClaudeSeen);
             speak(trimmed.substring(4));
@@ -1951,6 +1953,17 @@ public class VoiceService extends Service {
         getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putBoolean(ArDrawSettings.GPU_KEY, value.equals("on")).apply();
         AppLog.info("AR drawing switched to " + ArDrawSettings.drawCode(value.equals("on")));
         CameraService.arDrawChanged();
+        broadcast(event("state"));
+    }
+
+    private void setDebugLog(String value) {
+        if (!value.equals("on") && !value.equals("off")) {
+            broadcast(event("error").put("where", "config").put("message", "debug-log must be on or off"));
+            return;
+        }
+        getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putBoolean(AppLog.DEBUG_LINES_KEY, value.equals("on")).apply();
+        AppLog.debugLines(value.equals("on"));
+        AppLog.info("diagnostic log lines switched " + value);
         broadcast(event("state"));
     }
 
@@ -2354,6 +2367,7 @@ public class VoiceService extends Service {
         builder.put("ar_occlusion", ArDrawSettings.occlusionOn(this));
         builder.put("ar_steady", ArDrawSettings.steadyOn(this));
         builder.put("camera_steady", CameraSteady.on(this));
+        builder.put("debug_log", AppLog.debugLinesOn());
         builder.put("camera_stabilization", CameraSteady.applied);
         builder.put("npc_pending", NpcStage.shared.pendingNow());
         builder.put("npc_placed", NpcStage.shared.placedCount());

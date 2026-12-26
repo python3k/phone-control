@@ -209,6 +209,16 @@ sees it in `pcphone sessions`. **Delete** asks once and then removes the convers
 Only offline (grey) conversations can be deleted: close the tab first. A scheduled job still reaches a renamed
 session by its automatic name. Neither has a protocol command; only the user can do it.
 
+### Diagnostic log lines
+
+The app log (`pcphone log`) marks each line `I` (info) or `D` (diagnostic). `D` lines are measurements: `ar perf`,
+`ar heap MB`, `ar steady shake`, `ar camera supported`, `ar camera: chose` / `no config fits`, `ar camera config`,
+`ar gpu window`, `ar gpu outline`, `ar display geometry`, `ar occlusion depth`, the microphone level once a second and
+client connects. `pcphone config debug-log on|off` (also in Settings, Diagnostics, "Diagnostic log lines") keeps or
+drops them; on is the default for now, while these are still being measured. Off drops them before logcat and before the
+kept log. Errors, crashes, fallbacks (such as `ar gpu off`) and state changes (`npc placed`, `ar steady on/off`,
+`ar occlusion on/off`) are always logged. `pcphone status` shows the switch as `debug_log`.
+
 ### Offline input and the queue
 
 You can type, talk and use the camera and sound switches without an AI connected. The input row shows for every

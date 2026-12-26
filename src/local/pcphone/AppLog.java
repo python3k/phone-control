@@ -32,6 +32,10 @@ final class AppLog {
     private static final AppLogLines LIVE = new AppLogLines(LIVE_LINES);
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
     private static volatile File folder;
+    // Diagnostic "D" lines (measurements such as ar perf); off drops them before logcat and the kept lines.
+    static final String DEBUG_LINES_KEY = "debug_log";
+    static final boolean DEBUG_LINES_DEFAULT = true;
+    private static volatile boolean debugLines = DEBUG_LINES_DEFAULT;
 
     private AppLog() {
     }
@@ -41,12 +45,24 @@ final class AppLog {
             return;
         }
         folder = context.getFilesDir();
+        debugLines = context.getSharedPreferences(VoiceService.SETTINGS, Context.MODE_PRIVATE).getBoolean(DEBUG_LINES_KEY, DEBUG_LINES_DEFAULT);
         info("process started pid=" + Process.myPid() + " build=" + BuildVersion.of(context));
         logHowTheLastProcessEnded(context);
         logCrashes();
     }
 
+    static void debugLines(boolean on) {
+        debugLines = on;
+    }
+
+    static boolean debugLinesOn() {
+        return debugLines;
+    }
+
     static void debug(String text) {
+        if (!debugLines) {
+            return;
+        }
         Log.d(TAG, text);
         keep("D", text);
     }

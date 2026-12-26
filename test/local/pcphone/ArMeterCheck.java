@@ -147,8 +147,8 @@ public final class ArMeterCheck {
         expect("config described for the log", "image 640x480 texture 1920x1440 fps 30-30 depth DO_NOT_USE",
             ArCameraChoice.describe(640, 480, 1920, 1440, 30, 30, "DO_NOT_USE"));
         String vision = read("src/local/pcphone/ArVision.java");
-        expect("chosen config logged at start", true, vision.contains("AppLog.info(\"ar camera config \" + describe(session.getCameraConfig()));"));
-        expect("supported configs logged", true, vision.contains("AppLog.info(\"ar camera supported: camera \""));
+        expect("chosen config logged at start", true, vision.contains("AppLog.debug(\"ar camera config \" + describe(session.getCameraConfig()));"));
+        expect("supported configs logged", true, vision.contains("AppLog.debug(\"ar camera supported: camera \""));
         expect("no config above 30 fps", true, vision.contains("each.getFpsRange().getUpper() > ArCameraChoice.MAX_FPS"));
         expect("both picture paths choose a config", true, vision.contains("chooseCameraConfig(session, renderer != null);"));
     }
@@ -177,7 +177,7 @@ public final class ArMeterCheck {
         String vision = read("src/local/pcphone/ArVision.java");
         expect("update timed around session.update", true, vision.contains("Frame frame = session.update();\n            ArMeter.update.add("));
         expect("meter started with the loop", true, vision.contains("ArMeter.start();"));
-        expect("perf line beside the heap line", true, vision.contains("AppLog.info(ArMeter.line());"));
+        expect("perf line beside the heap line", true, vision.contains("AppLog.debug(ArMeter.line());"));
         expect("pane draw timed", true, read("src/local/pcphone/DrawingLayer.java").contains("ArMeter.draw.add("));
         expect("shown frames counted", true, read("src/local/pcphone/ConversationActivity.java").contains("ArMeter.frameShown();"));
         String status = read("src/local/pcphone/NpcCommand.java");
