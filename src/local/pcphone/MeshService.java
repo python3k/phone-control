@@ -95,6 +95,8 @@ public final class MeshService extends Service {
     public void onTrimMemory(int level) {
         if (buildId >= 0 && MeshMemoryGate.mustAbortOnTrim(level)) {
             fail("memory low (trim " + level + ")");
+        } else if (buildId >= 0) {
+            Log.i(TAG, "mesh trim " + level + " ignored, " + availableMb() + " MB free");
         }
     }
 

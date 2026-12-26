@@ -746,7 +746,8 @@ Each figure can get a 3D shape, built on the phone with TripoSR (MIT; see `docs/
   priority.
 - Memory guard: a build starts only when the system has at least `mesh-min-mb` free (2200 MB by default), else it
   waits ("waiting for memory") and is tried again every 3 s. It stops, marked failed, when free memory falls under 600
-  MB, on a critical trim signal and at the short service's time limit (3 minutes).
+  MB (checked every second) and at the short service's time limit (3 minutes). Android's trim warnings are only
+  logged: they come early and often while the camera and AR run.
 - Settings: `pcphone config mesh-grid auto|64..256` (auto: 128 while AR runs, 192 otherwise), `mesh-threads 1..4`
   (2 by default, so AR stays smooth), `mesh-min-mb 800..6000`, `mesh-model FOLDER`.
 - A figure's X removes its build (stopped if running), views and queue place; the eraser and closing the camera wipe

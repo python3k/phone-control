@@ -112,8 +112,8 @@ public final class MeshCheck {
         expect("waits below the minimum", false, MeshMemoryGate.mayStart(1950, 2200));
         expect("aborts under 600 MB", true, MeshMemoryGate.mustAbort(599));
         expect("keeps going at 600 MB", false, MeshMemoryGate.mustAbort(600));
-        expect("aborts on a critical trim", true, MeshMemoryGate.mustAbortOnTrim(15));
-        expect("aborts when about to be killed", true, MeshMemoryGate.mustAbortOnTrim(80));
+        expect("a critical trim warning does not stop a build", false, MeshMemoryGate.mustAbortOnTrim(15));
+        expect("no trim level stops a build", false, MeshMemoryGate.mustAbortOnTrim(80));
         expect("keeps going on a moderate trim", false, MeshMemoryGate.mustAbortOnTrim(5));
         expect("keeps going on a low trim", false, MeshMemoryGate.mustAbortOnTrim(10));
     }
@@ -440,7 +440,7 @@ public final class MeshCheck {
         expect("still no storage permission", false, manifest.contains("READ_EXTERNAL_STORAGE") || manifest.contains("MANAGE_EXTERNAL_STORAGE"));
         String mesh = read("src/local/pcphone/MeshService.java");
         expect("aborts on low memory", true, mesh.contains("MeshMemoryGate.mustAbort(available)"));
-        expect("aborts on a critical trim", true, mesh.contains("MeshMemoryGate.mustAbortOnTrim(level)"));
+        expect("trim warnings are only logged", true, mesh.contains("mesh trim \" + level + \" ignored"));
         expect("ends its process after each build", true, body(mesh, "private void end()").contains("Process.killProcess(Process.myPid())"));
         expect("lower thread priority", true, mesh.contains("Process.THREAD_PRIORITY_BACKGROUND"));
         expect("time limit handled", true, mesh.contains("public void onTimeout(int startId)"));
