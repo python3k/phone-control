@@ -1557,6 +1557,8 @@ public class VoiceService extends Service {
             setArAnchor(trimmed.substring("config ar-anchor ".length()).trim());
         } else if (trimmed.startsWith("config ar-gpu ")) {
             setArGpu(trimmed.substring("config ar-gpu ".length()).trim());
+        } else if (trimmed.startsWith("config ar-occlusion ")) {
+            setArOcclusion(trimmed.substring("config ar-occlusion ".length()).trim());
         } else if (trimmed.startsWith("say ")) {
             mainHandler.post(this::markClaudeSeen);
             speak(trimmed.substring(4));
@@ -1948,6 +1950,17 @@ public class VoiceService extends Service {
         broadcast(event("state"));
     }
 
+    private void setArOcclusion(String value) {
+        if (!value.equals("on") && !value.equals("off")) {
+            broadcast(event("error").put("where", "config").put("message", "ar-occlusion must be on or off"));
+            return;
+        }
+        getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putBoolean(ArDrawSettings.OCCLUSION_KEY, value.equals("on")).apply();
+        AppLog.info("AR occlusion switched " + value);
+        CameraService.arDrawChanged();
+        broadcast(event("state"));
+    }
+
     private void setCameraSource(String code) {
         CameraSource source = CameraSource.fromCode(code);
         if (source == null) {
@@ -2313,6 +2326,7 @@ public class VoiceService extends Service {
         builder.put("ar_anchors", ArStatus.anchors());
         builder.put("ar_draw", ArDrawSettings.drawCode(ArDrawSettings.gpuOn(this)));
         builder.put("ar_preview", CameraService.arPreviewPath());
+        builder.put("ar_occlusion", ArDrawSettings.occlusionOn(this));
         builder.put("npc_pending", NpcStage.shared.pendingNow());
         builder.put("npc_placed", NpcStage.shared.placedCount());
         builder.put("npc_cutout_ms", NpcStage.shared.cutoutMs());

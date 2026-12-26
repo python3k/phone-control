@@ -19,6 +19,7 @@ final class ArMeter {
     static final ArTiming picture = new ArTiming();
     static final ArTiming draw = new ArTiming();
     static final ArTiming gl = new ArTiming();
+    static final ArTiming occl = new ArTiming();
     private static final AtomicInteger shown = new AtomicInteger();
     private static final AtomicInteger frames = new AtomicInteger();
 
@@ -30,6 +31,7 @@ final class ArMeter {
     static volatile double pictureMs;
     static volatile double drawMs;
     static volatile double glMs;
+    static volatile double occlMs;
 
     private static long fromNanos;
     private static long fromTicks = -1;
@@ -51,6 +53,7 @@ final class ArMeter {
         picture.take();
         draw.take();
         gl.take();
+        occl.take();
         shown.set(0);
         frames.set(0);
         fromNanos = System.nanoTime();
@@ -66,6 +69,7 @@ final class ArMeter {
         ArTiming.Reading pictures = picture.take();
         ArTiming.Reading draws = draw.take();
         ArTiming.Reading glDraws = gl.take();
+        ArTiming.Reading occlusions = occl.take();
         shownFps = ProcessCpu.perSecond(shown.getAndSet(0), wall);
         updateFps = ProcessCpu.perSecond(updates.count, wall);
         frameFps = ProcessCpu.perSecond(frames.getAndSet(0), wall);
@@ -74,11 +78,13 @@ final class ArMeter {
         pictureMs = pictures.averageMs;
         drawMs = draws.averageMs;
         glMs = glDraws.averageMs;
+        occlMs = occlusions.averageMs;
         fromNanos = now;
         fromTicks = ticks;
-        return String.format(Locale.ROOT, "ar perf fps shown=%.1f updates=%.1f frames=%.1f ms avg/max update=%.1f/%.1f picture=%.1f/%.1f (n=%d) draw=%.1f/%.1f (n=%d) gl=%.1f/%.1f (n=%d) cpu=%.0f%% of one core (%d cores)",
+        return String.format(Locale.ROOT, "ar perf fps shown=%.1f updates=%.1f frames=%.1f ms avg/max update=%.1f/%.1f picture=%.1f/%.1f (n=%d) draw=%.1f/%.1f (n=%d) gl=%.1f/%.1f (n=%d) occl=%.1f/%.1f (n=%d) cpu=%.0f%% of one core (%d cores)",
             shownFps, updateFps, frameFps, updates.averageMs, updates.maxMs, pictures.averageMs, pictures.maxMs, pictures.count,
-            draws.averageMs, draws.maxMs, draws.count, glDraws.averageMs, glDraws.maxMs, glDraws.count, cpuPercent, Runtime.getRuntime().availableProcessors());
+            draws.averageMs, draws.maxMs, draws.count, glDraws.averageMs, glDraws.maxMs, glDraws.count,
+            occlusions.averageMs, occlusions.maxMs, occlusions.count, cpuPercent, Runtime.getRuntime().availableProcessors());
     }
 
     static double rounded(double value) {

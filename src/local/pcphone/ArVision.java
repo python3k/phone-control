@@ -161,11 +161,16 @@ final class ArVision implements Runnable {
     private int shownTurn = -1;
     private float[] window;
     private long outlinedShown = -1;
+    private volatile boolean occlusionWanted;
+    private volatile boolean occluding;
+    private boolean depthLogged;
+    private boolean depthFailureLogged;
 
     private ArVision(Context context, Listener listener) {
         this.context = context;
         this.listener = listener;
         this.thread = new Thread(this, "ar-vision");
+        this.occlusionWanted = ArDrawSettings.occlusionOn(context);
     }
 
     static ArVision start(Context context, Listener listener) {
@@ -645,6 +650,14 @@ final class ArVision implements Runnable {
         }
     }
 
+    void occlusion(boolean on) {
+        occlusionWanted = on;
+    }
+
+    boolean occluding() {
+        return occluding;
+    }
+
     // Settings switched the graphics chip off while AR runs: the CPU picture path takes over, as after a GL failure.
     void gpuOffBySetting() {
         tasks.add((session, frame) -> {
@@ -703,10 +716,48 @@ final class ArVision implements Runnable {
             float[] pose = new float[16];
             camera.getPose().toMatrix(pose, 0);
             int[] size = GlGeometry.uprightSize(imageWidth, imageHeight, shownTurn);
-            renderer.draw(figures(pose, model(camera)), tracking, size[0], size[1], window);
+            List<ArGlRenderer.Figure> figures = figures(pose, model(camera));
+            occlude(frame, !figures.isEmpty());
+            renderer.draw(figures, tracking, size[0], size[1], window, shownTurn);
             ArMeter.gl.add(System.nanoTime() - from);
         } catch (RuntimeException problem) {
             gpuOff(problem.getClass().getSimpleName() + ": " + problem.getMessage());
+        }
+    }
+
+    // ARCore's depth image of this frame as the renderer's depth texture, while occlusion is on and a figure shows;
+    // without one (switch off, no figure, no depth yet) figures draw whole.
+    private void occlude(Frame frame, boolean anyFigure) {
+        boolean wanted = ArDrawSettings.occludes(gpu, occlusionWanted) && anyFigure;
+        boolean used = false;
+        if (wanted) {
+            long from = System.nanoTime();
+            try (Image image = frame.acquireDepthImage16Bits()) {
+                Image.Plane plane = image.getPlanes()[0];
+                if (!depthLogged) {
+                    depthLogged = true;
+                    AppLog.info("ar occlusion depth " + image.getWidth() + "x" + image.getHeight() + " row " + plane.getRowStride() + " pixel " + plane.getPixelStride());
+                }
+                if (plane.getPixelStride() == 2) {
+                    renderer.depth(plane.getBuffer(), image.getWidth(), image.getHeight(), plane.getRowStride());
+                    used = true;
+                }
+            } catch (NotYetAvailableException e) {
+                used = false;
+            } catch (RuntimeException problem) {
+                if (!depthFailureLogged) {
+                    depthFailureLogged = true;
+                    AppLog.info("ar occlusion depth failed: " + problem.getClass().getSimpleName() + ": " + problem.getMessage());
+                }
+            }
+            ArMeter.occl.add(System.nanoTime() - from);
+        }
+        if (!used) {
+            renderer.noDepth();
+        }
+        if (used != occluding) {
+            occluding = used;
+            AppLog.info("ar occlusion " + (used ? "on" : "off") + (wanted ? "" : " (" + (occlusionWanted ? "no figure" : "switched off") + ")"));
         }
     }
 
@@ -749,7 +800,9 @@ final class ArVision implements Runnable {
             if (outlined) {
                 outlinedId = entry.getKey();
             }
-            figures.add(new ArGlRenderer.Figure(billboard, picture, outlined, NpcStage.shared.leanFor(entry.getKey())));
+            float[] head = {feet[0], (float) (feet[1] + heightM), feet[2]};
+            figures.add(new ArGlRenderer.Figure(billboard, picture, outlined, NpcStage.shared.leanFor(entry.getKey()),
+                ArOcclusion.cameraDepthM(feet, pose), ArOcclusion.cameraDepthM(head, pose)));
         }
         if (outlinedId != outlinedShown) {
             outlinedShown = outlinedId;
@@ -762,6 +815,7 @@ final class ArVision implements Runnable {
     private void gpuOff(String why) {
         AppLog.info("ar gpu off, CPU picture path: " + why);
         gpu = false;
+        occluding = false;
         geometryDegrees = NO_GEOMETRY;
         ArGlRenderer old = renderer;
         renderer = null;

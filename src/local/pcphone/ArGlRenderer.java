@@ -17,8 +17,8 @@ import java.util.Map;
 // Draws AR on the AR thread, in its own GL context: in each shown ArScreen, the window of the picture that ARCore's
 // camera texture shows fills the pane at the picture's fit, and every placed figure is a flat, alpha-blended sprite
 // facing the screen, standing on its anchor's projected feet as tall as its projected height, in the same rectangle
-// the overlay's long press tests. A dashed yellow edge marks the figure taps still move. Depth for occlusion can later
-// be one more texture sampled by the figure program.
+// the overlay's long press tests. A dashed yellow edge marks the figure taps still move. With occlusion on, ARCore's
+// depth image is one more texture: the figure program hides the parts of a figure behind real surfaces.
 final class ArGlRenderer {
 
     // A placed figure for one frame: its feet and head in the picture, the picture it shows from here and whether taps
@@ -28,12 +28,16 @@ final class ArGlRenderer {
         final Bitmap picture;
         final boolean outlined;
         final double leanDegrees;
+        final double feetDepthM;
+        final double headDepthM;
 
-        Figure(NpcMath.Billboard billboard, Bitmap picture, boolean outlined, double leanDegrees) {
+        Figure(NpcMath.Billboard billboard, Bitmap picture, boolean outlined, double leanDegrees, double feetDepthM, double headDepthM) {
             this.billboard = billboard;
             this.picture = picture;
             this.outlined = outlined;
             this.leanDegrees = leanDegrees;
+            this.feetDepthM = feetDepthM;
+            this.headDepthM = headDepthM;
         }
     }
 
@@ -56,9 +60,15 @@ final class ArGlRenderer {
     private static final String FIGURE_VERTEX =
         "attribute vec2 a_position;\n"
         + "attribute vec2 a_uv;\n"
+        + "attribute vec2 a_depthUv;\n"
+        + "attribute float a_depth;\n"
         + "varying vec2 v_uv;\n"
+        + "varying vec2 v_depthUv;\n"
+        + "varying float v_depth;\n"
         + "void main() {\n"
         + "  v_uv = a_uv;\n"
+        + "  v_depthUv = a_depthUv;\n"
+        + "  v_depth = a_depth;\n"
         + "  gl_Position = vec4(a_position, 0.0, 1.0);\n"
         + "}\n";
     private static final String FIGURE_FRAGMENT =
@@ -72,9 +82,14 @@ final class ArGlRenderer {
         + "uniform float u_outlined;\n"
         + "uniform vec2 u_size;\n"
         + "uniform vec3 u_dash;\n"
+        + "uniform sampler2D u_depth;\n"
+        + "uniform float u_occlude;\n"
         + "varying vec2 v_uv;\n"
+        + "varying vec2 v_depthUv;\n"
+        + "varying float v_depth;\n"
         + "void main() {\n"
         + "  vec4 color = texture2D(u_picture, v_uv) * u_alpha;\n"
+        + ArOcclusion.shaderLines()
         + "  if (u_outlined > 0.5) {\n"
         + "    vec2 fromStart = v_uv * u_size;\n"
         + "    vec2 toEnd = u_size - fromStart;\n"
@@ -93,6 +108,7 @@ final class ArGlRenderer {
     private static final float DASH_DP = 6f;
     private static final float GAP_DP = 4f;
     private static final int GIVE_UP_AFTER_FAILURES = 3;
+    private static final int FIGURE_STRIDE = 7;
 
     private final OffscreenGl gl;
     private final int cameraTexture;
@@ -100,12 +116,17 @@ final class ArGlRenderer {
     private final int figureProgram;
     private final float[] dash;
     private final FloatBuffer cameraVertices = floats(16);
-    private final FloatBuffer figureVertices = floats(16);
+    private final FloatBuffer figureVertices = floats(4 * FIGURE_STRIDE);
     private final float[] cameraUv = {0, 1, 1, 1, 0, 0, 1, 0};
     private final Map<ArScreen.Binding, EGLSurface> bound = new HashMap<>();
     private final Map<Bitmap, Integer> textures = new HashMap<>();
     private final Map<Bitmap, Boolean> usedTextures = new HashMap<>();
     private int failures;
+    private int depthTexture;
+    private int depthWidth;
+    private int depthHeight;
+    private boolean depthReady;
+    private ByteBuffer depthRows;
 
     private ArGlRenderer(OffscreenGl gl, int cameraTexture, int cameraProgram, int figureProgram, float density) {
         this.gl = gl;
@@ -125,18 +146,71 @@ final class ArGlRenderer {
         return new ArGlRenderer(gl, cameraTexture, camera, figure, density);
     }
 
+    // ARCore's 16-bit depth image (little-endian millimetres, rowStride bytes per row) as the depth texture for this
+    // frame's figures. Two bytes per pixel go up as luminance (low) and alpha (high).
+    void depth(ByteBuffer millimetres, int width, int height, int rowStride) {
+        ByteBuffer rows = millimetres;
+        if (rowStride != width * 2) {
+            if (depthRows == null || depthRows.capacity() < width * height * 2) {
+                depthRows = ByteBuffer.allocateDirect(width * height * 2).order(ByteOrder.nativeOrder());
+            }
+            depthRows.clear();
+            for (int row = 0; row < height; row++) {
+                ByteBuffer line = millimetres.duplicate();
+                line.position(row * rowStride);
+                line.limit(row * rowStride + width * 2);
+                depthRows.put(line);
+            }
+            depthRows.flip();
+            rows = depthRows;
+        } else {
+            rows = millimetres.duplicate();
+            rows.position(0);
+        }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+        if (depthTexture == 0) {
+            int[] names = new int[1];
+            GLES20.glGenTextures(1, names, 0);
+            depthTexture = names[0];
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        } else {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture);
+        }
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
+        if (width == depthWidth && height == depthHeight) {
+            GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, width, height, GLES20.GL_LUMINANCE_ALPHA, GLES20.GL_UNSIGNED_BYTE, rows);
+        } else {
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE_ALPHA, width, height, 0, GLES20.GL_LUMINANCE_ALPHA, GLES20.GL_UNSIGNED_BYTE, rows);
+            depthWidth = width;
+            depthHeight = height;
+        }
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        depthReady = true;
+    }
+
+    // No depth for this frame (occlusion off, or ARCore has none yet): figures draw whole.
+    void noDepth() {
+        depthReady = false;
+    }
+
     // Texture coordinates of the window's corners (bottom left, bottom right, top left, top right), cut to 0..1.
     void cameraUv(float[] uv) {
         System.arraycopy(GlGeometry.clampToUnit(uv), 0, cameraUv, 0, 8);
     }
 
     // Draws the frame into every shown screen; the number of screens drawn. Throws once screens keep failing.
-    // shown: the window of the picture the texture shows (left, top, right, bottom shares).
-    int draw(List<Figure> figures, boolean tracking, int pictureWidth, int pictureHeight, float[] shown) {
+    // shown: the window of the picture the texture shows (left, top, right, bottom shares); turn: the picture's turn from
+    // the sensor image, which the depth image follows.
+    int draw(List<Figure> figures, boolean tracking, int pictureWidth, int pictureHeight, float[] shown, int turn) {
         sweep();
         int drawn = 0;
         for (ArScreen screen : ArScreen.live) {
-            if (screen.drawable() && drawInto(screen, figures, tracking, pictureWidth, pictureHeight, shown)) {
+            if (screen.drawable() && drawInto(screen, figures, tracking, pictureWidth, pictureHeight, shown, turn)) {
                 drawn++;
             }
         }
@@ -172,11 +246,15 @@ final class ArGlRenderer {
             GLES20.glDeleteTextures(1, new int[] {texture}, 0);
         }
         textures.clear();
+        if (depthTexture != 0) {
+            GLES20.glDeleteTextures(1, new int[] {depthTexture}, 0);
+            depthTexture = 0;
+        }
         GLES20.glDeleteProgram(cameraProgram);
         GLES20.glDeleteProgram(figureProgram);
     }
 
-    private boolean drawInto(ArScreen screen, List<Figure> figures, boolean tracking, int pictureWidth, int pictureHeight, float[] shown) {
+    private boolean drawInto(ArScreen screen, List<Figure> figures, boolean tracking, int pictureWidth, int pictureHeight, float[] shown, int turn) {
         EGLSurface window = windowFor(screen.binding);
         if (window == null) {
             return false;
@@ -195,7 +273,7 @@ final class ArGlRenderer {
         GLES20.glClearColor(0, 0, 0, 1);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         drawCamera(fit, width, height, shown);
-        drawFigures(fit, width, height, figures, tracking);
+        drawFigures(fit, width, height, figures, tracking, turn);
         if (!gl.show(window)) {
             failed("eglSwapBuffers " + OffscreenGl.lastError());
             return false;
@@ -224,7 +302,7 @@ final class ArGlRenderer {
         drawStrip(cameraProgram, cameraVertices, 2, 4);
     }
 
-    private void drawFigures(PictureFit fit, int width, int height, List<Figure> figures, boolean tracking) {
+    private void drawFigures(PictureFit fit, int width, int height, List<Figure> figures, boolean tracking, int turn) {
         if (figures.isEmpty()) {
             return;
         }
@@ -234,6 +312,12 @@ final class ArGlRenderer {
         GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_alpha"), tracking ? 1f : LOST_ALPHA);
         GLES20.glUniform3f(GLES20.glGetUniformLocation(figureProgram, "u_dash"), dash[0], dash[1], dash[2]);
         GLES20.glUniform1i(GLES20.glGetUniformLocation(figureProgram, "u_picture"), 0);
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(figureProgram, "u_depth"), 1);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_occlude"), depthReady ? 1f : 0f);
+        if (depthReady) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture);
+        }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         for (Figure figure : figures) {
             Integer texture = textureOf(figure.picture);
@@ -246,18 +330,22 @@ final class ArGlRenderer {
                 continue;
             }
             float[] at = GlGeometry.pixelsToNdc(sprite, width, height);
+            float[] depthUv = ArOcclusion.depthUv(sprite, fit, turn);
             figureVertices.clear();
             for (int corner = 0; corner < 4; corner++) {
                 figureVertices.put(at[corner * 2]);
                 figureVertices.put(at[corner * 2 + 1]);
                 figureVertices.put(FIGURE_UV[corner * 2]);
                 figureVertices.put(FIGURE_UV[corner * 2 + 1]);
+                figureVertices.put(depthUv[corner * 2]);
+                figureVertices.put(depthUv[corner * 2 + 1]);
+                figureVertices.put((float) (corner < 2 ? figure.feetDepthM : figure.headDepthM));
             }
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
             GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_outlined"), figure.outlined ? 1f : 0f);
             GLES20.glUniform2f(GLES20.glGetUniformLocation(figureProgram, "u_size"),
                 (float) Math.hypot(sprite[2] - sprite[0], sprite[3] - sprite[1]), (float) Math.hypot(sprite[4] - sprite[0], sprite[5] - sprite[1]));
-            drawStrip(figureProgram, figureVertices, 2, 4);
+            drawFigureStrip();
         }
         GLES20.glDisable(GLES20.GL_BLEND);
     }
@@ -287,6 +375,30 @@ final class ArGlRenderer {
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
         GLES20.glDisableVertexAttribArray(position);
         GLES20.glDisableVertexAttribArray(uv);
+    }
+
+    private void drawFigureStrip() {
+        int position = GLES20.glGetAttribLocation(figureProgram, "a_position");
+        int uv = GLES20.glGetAttribLocation(figureProgram, "a_uv");
+        int depthUv = GLES20.glGetAttribLocation(figureProgram, "a_depthUv");
+        int depth = GLES20.glGetAttribLocation(figureProgram, "a_depth");
+        int[] attributes = {position, uv, depthUv, depth};
+        int[] sizes = {2, 2, 2, 1};
+        int offset = 0;
+        for (int at = 0; at < attributes.length; at++) {
+            if (attributes[at] >= 0) {
+                figureVertices.position(offset);
+                GLES20.glVertexAttribPointer(attributes[at], sizes[at], GLES20.GL_FLOAT, false, FIGURE_STRIDE * 4, figureVertices);
+                GLES20.glEnableVertexAttribArray(attributes[at]);
+            }
+            offset += sizes[at];
+        }
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        for (int attribute : attributes) {
+            if (attribute >= 0) {
+                GLES20.glDisableVertexAttribArray(attribute);
+            }
+        }
     }
 
     private Integer textureOf(Bitmap picture) {

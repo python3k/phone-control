@@ -606,8 +606,21 @@ How it works:
   fixed) gets a dashed yellow edge measured in screen pixels; a fixed one has none (`ar gpu outline id=N|none` in the
   log when that changes). The CPU image is taken only for interval pictures and the camera button's AR frame; placing
   still uses ARCore's hit test and depth. A camera config whose texture has the CPU image's shape is chosen when there
-  is one (then the window is the whole picture). Depth stays on; a depth texture for occlusion can later be one more
-  input of the figure program.
+  is one (then the window is the whole picture). Depth stays on and feeds occlusion (below).
+- Occlusion (GPU path only): Settings, Camera, "Hide figures behind real objects"
+  (`pcphone config ar-occlusion on|off`, on by default; small print: only while AR is drawn with the graphics chip). With GL drawing and a figure
+  showing, each fresh frame's 16-bit depth image (`acquireDepthImage16Bits`, millimetres along the optical axis, the
+  same view as the CPU image, about 160x120 on the S21+) goes up as a texture: its two bytes per pixel as
+  `GL_LUMINANCE_ALPHA` unsigned bytes (core OpenGL ES 2, so no format question on Mali), sampled `GL_NEAREST`. The
+  figure program compares, per pixel, the figure's depth (along the optical axis: the feet's at the bottom of the
+  sprite, the head's at the top, in between linearly; the lean is ignored) with the real depth at that screen point,
+  mapped back through the pane's fit (window, pinch zoom, full screen) and the picture's turn to the depth image. A
+  pixel shows fully while the real surface lies at most 5 cm in front of it, fades out over the next 8 cm and is hidden
+  beyond (`ArOcclusion`); a depth of 0 (unknown) hides nothing, so does a frame without a depth image yet. The dashed
+  outline of the movable figure stays drawn. With the switch off, or the processor drawing, figures are drawn whole.
+  The log has `ar occlusion depth WxH row R pixel P` once, then `ar occlusion on|off (...)` on every change.
+  `pcphone status` shows `ar_occlusion` (the switch); `pcphone npc status` also `ar_occluding` (depth is in use now)
+  and `ar_ms_occl` (time per frame to take and upload the depth image).
 - Fallback: when the GL context cannot draw on screen or its programs fail, or screens keep failing while AR runs, the
   log has `ar gpu off, CPU picture path: <why>` and AR feeds the panes as before: each frame's CPU image turned upright
   (with the display rotation) as a bitmap, fitted whole in the pane, and the overlay draws each figure as the same flat sprite on the
@@ -629,11 +642,12 @@ height of the figure being placed, else of the latest placed one, else the start
 size), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fills the screen) in `pcphone npc status`.
 
 Performance: every 10 s while AR runs, beside the `ar heap MB` line, the app log has
-`ar perf fps shown=S updates=U frames=F ms avg/max update=A/M picture=A/M (n=N) draw=A/M (n=N) gl=A/M (n=N) cpu=P% of one core (C cores)`:
+`ar perf fps shown=S updates=U frames=F ms avg/max update=A/M picture=A/M (n=N) draw=A/M (n=N) gl=A/M (n=N) occl=A/M (n=N) cpu=P% of one core (C cores)`:
 AR frames shown in the chat pane per second (GL frames swapped into it, or CPU bitmaps set), `session.update` calls
 per second, camera frames with a new timestamp per second (only these are processed), the time per call of
 `session.update`, of the CPU picture path (camera image to NV21 to the upright bitmap handed to the panes; 0 on the
-GPU path), of the pane's Canvas overlay draw and of the GL draw into all shown panes, and the app's whole process CPU
+GPU path), of the pane's Canvas overlay draw, of the GL draw into all shown panes and of taking and uploading the depth image for
+occlusion (inside the GL draw), and the app's whole process CPU
 time over the interval as a share of one core (100% is one core fully busy; it can go above 100). The AR loop is paced
 to the camera (`ArPace`): an update that returns the same camera timestamp as the last one gets no work (no picture,
 no publish, no GL draw), and the loop sleeps until about 1 ms before the next frame is due (the interval learned from
@@ -643,7 +657,8 @@ interval as `ar_fps`, `ar_update_fps`, `ar_frame_fps`, `ar_cpu_pct`, `ar_ms_upda
 picture reaches the panes now).
 
 Known limits: one figure per upload; only the latest placed figure can be moved, sized or leaned, and only until it is fixed; the cut-out keeps every salient thing in
-busy pictures; feet go where you tap or drag, so aim at the floor; the figure is flat (a billboard), with no shadow or occlusion;
+busy pictures; feet go where you tap or drag, so aim at the floor; the figure is flat (a billboard), with no shadow; occlusion only with GPU drawing, per sprite height (no
+lean, no shape in depth), and only as good as ARCore's depth (soft, noisy edges, unknown on blank or shiny surfaces);
 the APK grows by about 176 MB (model) plus the runtime, and the model takes about as much again in the app's files.
 
 ## Checks

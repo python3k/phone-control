@@ -134,13 +134,25 @@ public class CameraService extends Service {
         visionChanged();
     }
 
-    // The AR drawing switch: off ends GL drawing at once (the CPU picture path takes over); on applies at the next AR start.
+    // The AR drawing switches: the graphics chip off ends GL drawing at once (the CPU picture path takes over), on
+    // applies at the next AR start; occlusion follows its switch at once.
     static void arDrawChanged() {
         CameraService service = current;
         ArVision vision = service == null ? null : service.ar;
-        if (vision != null && !ArDrawSettings.gpuOn(service)) {
+        if (vision == null) {
+            return;
+        }
+        vision.occlusion(ArDrawSettings.occlusionOn(service));
+        if (!ArDrawSettings.gpuOn(service)) {
             vision.gpuOffBySetting();
         }
+    }
+
+    // Whether figures are hidden behind real objects right now: GL drawing with occlusion on and a depth image in use.
+    static boolean arOccluding() {
+        CameraService service = current;
+        ArVision vision = service == null ? null : service.ar;
+        return vision != null && vision.occluding();
     }
 
     static boolean arRunning() {

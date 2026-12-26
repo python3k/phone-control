@@ -33,6 +33,8 @@ public class SettingsActivity extends Activity {
     static final String AR_ANCHOR_NOTE = "Parked, off by default. For Scan frame only; figures use AR without it. Uses about 250 MB memory and more battery";
     static final String AR_GPU_TITLE = "Draw AR with the graphics chip (experimental)";
     static final String AR_GPU_NOTE = "Smoother, still experimental. Off uses the processor.";
+    static final String AR_OCCLUSION_TITLE = "Hide figures behind real objects";
+    static final String AR_OCCLUSION_NOTE = "Only while AR is drawn with the graphics chip. Parts of a figure behind real things are hidden, from ARCore's depth.";
 
     private LinearLayout rows;
     private String languages = LanguageAllowList.AUTO;
@@ -131,6 +133,7 @@ public class SettingsActivity extends Activity {
         rows.addView(text("Camera", 19, TEXT));
         rows.addView(arAnchorRow(stored.getBoolean(VoiceService.AR_ANCHOR_KEY, VoiceService.AR_ANCHOR_DEFAULT)));
         rows.addView(noteSwitchRow(AR_GPU_TITLE, stored.getBoolean(ArDrawSettings.GPU_KEY, ArDrawSettings.GPU_DEFAULT), "config ar-gpu ", AR_GPU_NOTE));
+        rows.addView(noteSwitchRow(AR_OCCLUSION_TITLE, stored.getBoolean(ArDrawSettings.OCCLUSION_KEY, ArDrawSettings.OCCLUSION_DEFAULT), "config ar-occlusion ", AR_OCCLUSION_NOTE));
         rows.addView(clearChatsRow());
         rows.addView(picturesRow());
         rows.addView(licensesRow());

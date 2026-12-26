@@ -68,7 +68,9 @@ final class NpcCommand {
                 .put("ar_cpu_pct", ArMeter.rounded(ArMeter.cpuPercent)).put("ar_ms_update", ArMeter.rounded(ArMeter.updateMs))
                 .put("ar_ms_picture", ArMeter.rounded(ArMeter.pictureMs)).put("ar_ms_draw", ArMeter.rounded(ArMeter.drawMs))
                 .put("ar_ms_gl", ArMeter.rounded(ArMeter.glMs)).put("ar_preview", CameraService.arPreviewPath())
-                .put("ar_draw", ArDrawSettings.drawCode(context != null && ArDrawSettings.gpuOn(context)));
+                .put("ar_draw", ArDrawSettings.drawCode(context != null && ArDrawSettings.gpuOn(context)))
+                .put("ar_occlusion", context != null && ArDrawSettings.occlusionOn(context))
+                .put("ar_occluding", CameraService.arOccluding()).put("ar_ms_occl", ArMeter.rounded(ArMeter.occlMs));
             if (error != null) {
                 status.put("error", error);
             }

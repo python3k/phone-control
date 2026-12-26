@@ -3,12 +3,15 @@ package local.pcphone;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-// How AR is drawn: by the processor (the default, the fallback) or by the graphics chip (experimental). Read at each
-// AR start; switching the chip off also ends GL drawing in a running session.
+// How AR is drawn: by the processor (the default, the fallback) or by the graphics chip (experimental), and what the
+// graphics chip adds: hiding figures behind real objects. Read at each AR start; switching the chip off also ends GL
+// drawing in a running session, and occlusion follows its switch at once.
 final class ArDrawSettings {
 
     static final String GPU_KEY = "ar_gpu";
     static final boolean GPU_DEFAULT = false;
+    static final String OCCLUSION_KEY = "ar_occlusion";
+    static final boolean OCCLUSION_DEFAULT = true;
     static final String CPU = "cpu";
     static final String GPU = "gpu";
 
@@ -17,6 +20,15 @@ final class ArDrawSettings {
 
     static boolean gpuOn(Context context) {
         return stored(context).getBoolean(GPU_KEY, GPU_DEFAULT);
+    }
+
+    static boolean occlusionOn(Context context) {
+        return stored(context).getBoolean(OCCLUSION_KEY, OCCLUSION_DEFAULT);
+    }
+
+    // Occlusion needs the graphics chip: the processor path draws figures whole.
+    static boolean occludes(boolean gpuDrawing, boolean occlusionSwitch) {
+        return gpuDrawing && occlusionSwitch;
     }
 
     static String drawCode(boolean gpu) {
