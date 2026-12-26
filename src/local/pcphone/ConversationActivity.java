@@ -129,6 +129,7 @@ public class ConversationActivity extends Activity {
     private boolean canSend;
     private SessionDirectory.Session shownSession;
     private String viewedOfflineId;
+    private String startingDetachedId;
     private LinearLayout readOnlyBar;
     private TextView readOnlyText;
     private TextView readOnlyBack;
@@ -609,7 +610,8 @@ public class ConversationActivity extends Activity {
 
     // The header shows only the connection; whether the AI is busy is shown as typing dots in the chat.
     private void showPresence(SessionDirectory.Session session) {
-        presence.setText(session == null ? "" : session.green ? "Connected" : "Offline");
+        presence.setText(session == null ? "" : session.green ? "Connected"
+            : SessionDirectory.detached(session.id) ? "No Claude" : "Offline");
         presence.setTextColor(HINT);
     }
 
@@ -1298,6 +1300,7 @@ public class ConversationActivity extends Activity {
         TextView heading = text("Conversations", 14, HINT);
         heading.setPadding(dp(20), dp(8), dp(20), dp(8));
         menu.addView(heading);
+        menu.addView(newConversationButton());
         menuSessions = new LinearLayout(this);
         menuSessions.setOrientation(LinearLayout.VERTICAL);
         ScrollView sessionsScroll = new ScrollView(this);
@@ -1320,6 +1323,42 @@ public class ConversationActivity extends Activity {
         return menu;
     }
 
+    private View newConversationButton() {
+        TextView button = text("+  New conversation", 16, TEXT);
+        button.setGravity(Gravity.CENTER);
+        button.setContentDescription("New conversation");
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(BUTTON_RED);
+        pill.setCornerRadius(dp(24));
+        button.setBackground(pill);
+        button.setOnClickListener(view -> NewConversationSheet.show(this, suggestedConversationName(), this::startDetached));
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        place.setMargins(dp(16), dp(4), dp(16), dp(8));
+        button.setLayoutParams(place);
+        return button;
+    }
+
+    private String suggestedConversationName() {
+        List<String> names = new ArrayList<>();
+        for (SessionDirectory.Session session : VoiceService.sessionsNow) {
+            names.add(session.name);
+        }
+        return SessionDirectory.suggestedName(names);
+    }
+
+    // The page picks the id, so the new conversation shows as soon as the service has it.
+    private void startDetached(String name) {
+        String id = SessionDirectory.DETACHED_PREFIX + java.util.UUID.randomUUID().toString().substring(0, 8);
+        startingDetachedId = id;
+        viewedOfflineId = id;
+        jumpToBottomOnce = true;
+        startForegroundService(new Intent(this, VoiceService.class)
+            .setAction(VoiceService.ACTION_NEW_CONVERSATION)
+            .putExtra(VoiceService.EXTRA_SESSION_ID, id)
+            .putExtra(VoiceService.EXTRA_NAME, name));
+        slideMenu(false);
+    }
+
     // Tapping an offline chat shows it and aims typed and spoken turns at it while nothing is selected (they queue
     // there); selecting an offline tab is dropped at once (SessionDirectory.refreshSelection). With nothing selected
     // the page shows where turns go now: the conversation picked last, else the offline notes.
@@ -1331,11 +1370,15 @@ public class ConversationActivity extends Activity {
         SessionDirectory.Session offlineTarget = null;
         boolean anyOpen = false;
         List<SessionDirectory.Session> offline = new java.util.ArrayList<>();
+        List<SessionDirectory.Session> notLinked = new java.util.ArrayList<>();
         for (SessionDirectory.Session session : sessions) {
+            boolean detached = SessionDirectory.detached(session.id);
             if (session.green) {
                 menuSessions.addView(sessionRow(session));
                 anyOpen = true;
-            } else if (!session.messages.isEmpty()) {
+            } else if (detached && (!session.messages.isEmpty() || !SessionDirectory.OFFLINE_NOTES.equals(session.id))) {
+                notLinked.add(session);
+            } else if (!detached && !session.messages.isEmpty()) {
                 offline.add(session);
             }
             if (session.selected) {
@@ -1356,28 +1399,39 @@ public class ConversationActivity extends Activity {
             none.setPadding(dp(20), dp(8), dp(20), dp(8));
             menuSessions.addView(none);
         }
-        if (!offline.isEmpty()) {
-            TextView heading = text("Offline", 12, HINT);
-            heading.setPadding(dp(20), dp(16), dp(20), dp(4));
-            menuSessions.addView(heading);
-            for (SessionDirectory.Session session : offline) {
-                menuSessions.addView(sessionRow(session));
-            }
+        addMenuSection("Not linked", notLinked);
+        addMenuSection("Offline", offline);
+        if (viewed != null && viewed.id.equals(startingDetachedId)) {
+            startingDetachedId = null;
         }
-        if (viewed == null) {
+        if (viewed == null && (viewedOfflineId == null || !viewedOfflineId.equals(startingDetachedId))) {
             viewedOfflineId = null;
         }
         SessionDirectory.Session shown = viewed != null ? viewed : selected != null ? selected : offlineTarget;
         showConversation(shown);
         String voiceName = selected != null && selected.green ? selected.name : null;
-        boolean notes = SessionDirectory.OFFLINE_NOTES.equals(shown.id);
-        String waits = notes ? "Offline notes. Not tied to a Claude tab: nothing here is sent."
+        String waits = SessionDirectory.OFFLINE_NOTES.equals(shown.id)
+            ? "Offline notes. Not tied to a Claude tab: nothing here is sent."
+            : SessionDirectory.detached(shown.id)
+            ? "Not linked to a Claude tab: nothing here is sent. Link it from the menu (long press) when a tab connects."
             : "This tab is offline. Messages wait until it connects.";
         readOnlyText.setText(voiceName == null ? waits : waits + " The voice stays with " + voiceName + ".");
         readOnlyBack.setText(voiceName == null ? "Close" : "Back to " + voiceName);
         readOnlyBack.setVisibility(viewed != null ? View.VISIBLE : View.GONE);
         readOnlyBar.setVisibility(!shown.green ? View.VISIBLE : View.GONE);
         inputRowView.setVisibility(View.VISIBLE);
+    }
+
+    private void addMenuSection(String title, List<SessionDirectory.Session> rows) {
+        if (rows.isEmpty()) {
+            return;
+        }
+        TextView heading = text(title, 12, HINT);
+        heading.setPadding(dp(20), dp(16), dp(20), dp(4));
+        menuSessions.addView(heading);
+        for (SessionDirectory.Session session : rows) {
+            menuSessions.addView(sessionRow(session));
+        }
     }
 
     private void showConversation(SessionDirectory.Session session) {
@@ -1409,7 +1463,7 @@ public class ConversationActivity extends Activity {
         canSend = session != null;
         input.setEnabled(canSend);
         input.setHint(session == null ? "No conversation selected" : session.green ? "Message"
-            : SessionDirectory.OFFLINE_NOTES.equals(session.id) ? "Note (not sent)" : "Message (queued)");
+            : SessionDirectory.detached(session.id) ? "Note (not sent)" : "Message (queued)");
         sendButton.setAlpha(canSend ? 1f : 0.35f);
         addStateIcons(titleIcons, session != null && session.green);
         showPresence(session);
@@ -1527,7 +1581,7 @@ public class ConversationActivity extends Activity {
         if (fromUser && message.queued && !message.deleted()) {
             note += "  \uD83D\uDD52 queued";
         } else if (fromUser && !message.delivered && !message.deleted()) {
-            note += shownSession != null && SessionDirectory.OFFLINE_NOTES.equals(shownSession.id) ? "  not sent" : "  not delivered yet";
+            note += message.neverSent || shownSession != null && SessionDirectory.detached(shownSession.id) ? "  not sent" : "  not delivered yet";
         }
         if (!fromUser && !message.spoken && !message.deleted()) {
             note += "  not spoken";
@@ -1722,7 +1776,7 @@ public class ConversationActivity extends Activity {
         if (fromUser && message.queued && !message.deleted()) {
             note += "  \uD83D\uDD52 queued";
         } else if (fromUser && !message.delivered && !message.deleted()) {
-            note += shownSession != null && SessionDirectory.OFFLINE_NOTES.equals(shownSession.id) ? "  not sent" : "  not delivered yet";
+            note += message.neverSent || shownSession != null && SessionDirectory.detached(shownSession.id) ? "  not sent" : "  not delivered yet";
         }
         holder.addView(metaRow(note, message));
         return holder;
@@ -1867,7 +1921,8 @@ public class ConversationActivity extends Activity {
         labels.setPadding(dp(14), 0, 0, 0);
         labels.addView(text(session.name, 16, TEXT));
         CharSequence when = DateUtils.getRelativeTimeSpanString(session.lastSeenMs, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS);
-        labels.addView(text(session.green ? "connected" : "offline, " + when, 12, HINT));
+        labels.addView(text(session.green ? "connected" : SessionDirectory.detached(session.id) ? "not linked, no Claude"
+            : "offline, " + when, 12, HINT));
         row.addView(labels);
         row.setOnClickListener(view -> {
             if (session.green) {
@@ -1889,20 +1944,59 @@ public class ConversationActivity extends Activity {
         return row;
     }
 
-    // Rename and Delete are the user's only: the service takes them as intents, never as protocol commands.
+    // Rename, Delete and Link are the user's only: the service takes them as intents, never as protocol commands.
     private void showConversationActions(View anchor, SessionDirectory.Session session) {
         PopupMenu actions = new PopupMenu(this, anchor);
         actions.getMenu().add(0, 1, 0, "Rename");
         actions.getMenu().add(0, 2, 1, session.green ? "Delete (only when offline)" : "Delete").setEnabled(!session.green);
+        List<SessionDirectory.Session> tabs = linkableTabs(session);
+        for (int i = 0; i < tabs.size(); i++) {
+            actions.getMenu().add(0, 3 + i, 2 + i, "Link to " + tabs.get(i).name);
+        }
         actions.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == 1) {
                 askNewName(session);
-            } else {
+            } else if (item.getItemId() == 2) {
                 confirmDeleteConversation(session);
+            } else {
+                linkConversation(session, tabs.get(item.getItemId() - 3));
             }
             return true;
         });
         actions.show();
+    }
+
+    // A detached conversation (not the offline notes) can be linked to a connected tab that has taken no link yet.
+    private List<SessionDirectory.Session> linkableTabs(SessionDirectory.Session session) {
+        List<SessionDirectory.Session> tabs = new ArrayList<>();
+        if (!session.id.startsWith(SessionDirectory.DETACHED_PREFIX)) {
+            return tabs;
+        }
+        for (SessionDirectory.Session tab : VoiceService.sessionsNow) {
+            if (tab.green && !tab.linked && !SessionDirectory.detached(tab.id)) {
+                tabs.add(tab);
+            }
+        }
+        return tabs;
+    }
+
+    private void linkConversation(SessionDirectory.Session session, SessionDirectory.Session tab) {
+        new AlertDialog.Builder(this)
+            .setTitle("Link to " + tab.name)
+            .setMessage("From now on, what you write in " + session.name + " goes to " + tab.name
+                + ". The earlier messages stay in the chat and are not sent.")
+            .setPositiveButton("Link", (shown, button) -> {
+                if (session.id.equals(viewedOfflineId)) {
+                    viewedOfflineId = null;
+                }
+                startForegroundService(new Intent(this, VoiceService.class)
+                    .setAction(VoiceService.ACTION_LINK_CONVERSATION)
+                    .putExtra(VoiceService.EXTRA_SESSION_ID, session.id)
+                    .putExtra(VoiceService.EXTRA_TAB_ID, tab.id));
+                slideMenu(false);
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private void askNewName(SessionDirectory.Session session) {

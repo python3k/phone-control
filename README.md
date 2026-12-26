@@ -228,6 +228,32 @@ conversation, also an offline (grey) one.
 - **No conversation at all**: turns land in **Offline notes**, a conversation tied to no Claude tab. They show in
   the chat marked `not sent` and are never delivered to any session: if no one listens, they are just gone.
 
+### New conversation (detached)
+
+The red **+ New conversation** button at the top of the conversation menu, above the list, starts a conversation tied
+to no Claude tab:
+
+- **Start**: the button opens a sheet with a name field, prefilled with a suggestion (`Conversation 1`, `Conversation
+  2`, ... the lowest number not in use), and the keyboard. **Start** (or the keyboard's Done) creates it, shows it and
+  closes the menu; **Cancel** does nothing. An empty name takes the suggestion; a name already in use (any conversation,
+  case ignored) gets a number, as in `Kitchen 2`.
+- **Writing in it**: you can type and talk there as in Offline notes. Turns show marked `not sent`, the title shows the
+  name with a grey dot and **No Claude**, and nothing is ever queued or delivered later: if no one listens, it is gone.
+  As for an offline tab you open from the menu, typed turns go to the conversation shown, and spoken turns go there
+  while no connected tab is selected (with one selected, the voice stays with that tab).
+- **In the menu**: detached conversations have their own section, **Not linked**, between the connected tabs and the
+  Offline section, also while they are still empty. Offline notes is listed there too once it holds a message; it
+  behaves like any other detached conversation, except that it is created by itself and cannot be linked.
+- **Link to a tab**: long press a detached conversation; the menu offers **Link to NAME** for each connected Claude tab
+  that has not taken a link yet, then asks to confirm. Linking moves the conversation into that tab's conversation: its
+  earlier messages stay in the chat, in time order, still marked `not sent`, and are **never delivered**; only what you
+  write afterwards reaches the tab. The tab keeps the conversation's name (Rename, Automatic name gives the tab title
+  back) and becomes the selected conversation, as a tap on its row would. A tab takes one link.
+- **Rename and Delete**: the usual long press menu. Clear history removes detached conversations like other offline
+  ones.
+- **Kept**: detached conversations are saved with the other conversations (`conversations.txt`) and survive a restart;
+  the automatic limit of 30 conversations never drops them. `pcphone sessions` marks them `detached`.
+
 `pcphone status` shows `queued_messages`, the number of waiting turns per conversation, and `pcphone sessions` adds
 `N queued` to each conversation that has some.
 

@@ -118,6 +118,9 @@ public class VoiceService extends Service {
     static final String ACTION_DELETE_CONVERSATION = "local.pcphone.DELETE_CONVERSATION";
     static final String ACTION_SEND_TYPED = "local.pcphone.SEND_TYPED";
     static final String ACTION_PICK_OFFLINE = "local.pcphone.PICK_OFFLINE";
+    static final String ACTION_NEW_CONVERSATION = "local.pcphone.NEW_CONVERSATION";
+    static final String ACTION_LINK_CONVERSATION = "local.pcphone.LINK_CONVERSATION";
+    static final String EXTRA_TAB_ID = "tab";
     static final String EXTRA_THREAD = "thread";
     static final String EXTRA_NAME = "name";
     static final String ONLY_THE_USER_CLEARS = "only the user can delete chat messages or clear the chat history, in the app";
@@ -307,6 +310,12 @@ public class VoiceService extends Service {
         }
         if (ACTION_DELETE_CONVERSATION.equals(action)) {
             deleteConversationForUser(intent.getStringExtra(EXTRA_SESSION_ID));
+        }
+        if (ACTION_NEW_CONVERSATION.equals(action)) {
+            startDetachedForUser(intent.getStringExtra(EXTRA_SESSION_ID), intent.getStringExtra(EXTRA_NAME));
+        }
+        if (ACTION_LINK_CONVERSATION.equals(action)) {
+            linkForUser(intent.getStringExtra(EXTRA_SESSION_ID), intent.getStringExtra(EXTRA_TAB_ID));
         }
         handleAction(action);
         return START_STICKY;
@@ -1013,9 +1022,14 @@ public class VoiceService extends Service {
 
     private void queueTurn(String target, String text, boolean typed, long threadOf) {
         long now = System.currentTimeMillis();
-        if (SessionDirectory.OFFLINE_NOTES.equals(target)) {
-            sessions.addOfflineNote(text, typed, threadOf, now);
-            AppLog.info((typed ? "typed" : "spoken") + " turn kept in the offline notes, never sent (" + text.length() + " chars)");
+        if (SessionDirectory.detached(target)) {
+            if (SessionDirectory.OFFLINE_NOTES.equals(target)) {
+                sessions.addOfflineNote(text, typed, threadOf, now);
+            } else {
+                sessions.addNote(target, text, typed, threadOf, now);
+            }
+            AppLog.info((typed ? "typed" : "spoken") + " turn kept in detached conversation id=" + target + ", never sent ("
+                + text.length() + " chars)");
             publishSessions();
             saveSessionsNow();
             return;
@@ -1180,6 +1194,38 @@ public class VoiceService extends Service {
         broadcastTo(event("session_renamed").put("name", name).put("by", "user"), sessionId);
     }
 
+    // Reached only by the menu's New conversation, never by a socket command.
+    private void startDetachedForUser(String sessionId, String wanted) {
+        String name = sessions.startDetached(sessionId, wanted, System.currentTimeMillis());
+        AppLog.info("new detached conversation by the user id=" + sessionId + (name == null ? ": refused" : ""));
+        if (name == null) {
+            return;
+        }
+        publishSessions();
+        saveSessionsNow();
+    }
+
+    // Reached only by the menu's Link, never by a socket command. Earlier messages stay history; the tab is selected,
+    // as a tap on its row would.
+    private void linkForUser(String detachedId, String tabId) {
+        long now = System.currentTimeMillis();
+        refreshSessions();
+        SessionDirectory.LinkResult result = sessions.linkByUser(detachedId, tabId, now);
+        AppLog.info("conversation id=" + detachedId + " linked by the user to tab id=" + tabId + ": " + result);
+        if (result != SessionDirectory.LinkResult.LINKED) {
+            broadcast(event("error").put("where", "link").put("message", result.toString().toLowerCase(Locale.ROOT)));
+            return;
+        }
+        publishSessions();
+        saveSessionsNow();
+        for (SessionDirectory.Session session : sessionsNow) {
+            if (session.id.equals(tabId) && session.userNamed) {
+                broadcastTo(event("session_renamed").put("name", session.name).put("by", "user"), tabId);
+            }
+        }
+        handleCommand("select " + tabId);
+    }
+
     // Reached only by the menu's Delete (this service is not exported), never by a socket command.
     private void deleteConversationForUser(String sessionId) {
         boolean wasSelected = sessionId != null && sessionId.equals(sessions.selected());
@@ -1244,7 +1290,7 @@ public class VoiceService extends Service {
             try {
                 item.put("id", session.id).put("name", session.name).put("green", session.green)
                     .put("selected", session.selected).put("messages", session.messages.size())
-                    .put("queued", sessions.queuedCount(session.id));
+                    .put("queued", sessions.queuedCount(session.id)).put("detached", SessionDirectory.detached(session.id));
             } catch (org.json.JSONException e) {
                 continue;
             }
