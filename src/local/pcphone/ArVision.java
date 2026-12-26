@@ -393,6 +393,7 @@ final class ArVision implements Runnable {
     private void loop(Session session) throws Exception {
         long lastTimestamp = 0;
         nextHeapLogAtMs = SystemClock.elapsedRealtime() + HEAP_LOG_EVERY_MS;
+        ArMeter.start();
         while (wanted) {
             long now = SystemClock.elapsedRealtime();
             if (now >= nextHeapLogAtMs) {
@@ -405,7 +406,9 @@ final class ArVision implements Runnable {
                 Thread.sleep(PAUSED_SLEEP_MS);
                 continue;
             }
+            long updateFrom = System.nanoTime();
             Frame frame = session.update();
+            ArMeter.update.add(System.nanoTime() - updateFrom);
             boolean fresh = frame.getTimestamp() != lastTimestamp && frame.getTimestamp() != 0;
             if (fresh) {
                 lastTimestamp = frame.getTimestamp();
@@ -527,6 +530,7 @@ final class ArVision implements Runnable {
 
     // The preview picture and, with it, the view the overlay projects into, so boxes and picture match.
     private void publish(Frame frame, Camera camera, boolean tracking) {
+        long pictureFrom = System.nanoTime();
         byte[] nv21;
         int width;
         int height;
@@ -541,7 +545,9 @@ final class ArVision implements Runnable {
         float[] pose = new float[16];
         camera.getPose().toMatrix(pose, 0);
         ArView view = new ArView(pose, model(camera), uprightTurn(), deviceTurn, tracking, anchorPoints(), npcPoints());
+        long onArThreadNs = System.nanoTime() - pictureFrom;
         pictures.execute(() -> {
+            long convertFrom = System.nanoTime();
             try {
                 Bitmap upright = uprightBitmap(nv21, width, height, view.turn);
                 latestView = view;
@@ -550,6 +556,7 @@ final class ArVision implements Runnable {
             } catch (RuntimeException | OutOfMemoryError problem) {
                 AppLog.info("ar vision preview failed: " + problem.getClass().getSimpleName());
             } finally {
+                ArMeter.picture.add(onArThreadNs + System.nanoTime() - convertFrom);
                 previewBusy.set(false);
             }
         });
@@ -679,6 +686,7 @@ final class ArVision implements Runnable {
             Debug.getNativeHeapAllocatedSize() / BYTES_PER_MB,
             (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / BYTES_PER_MB,
             anchors.size(), ArStatus.mode().code));
+        AppLog.info(ArMeter.line());
     }
 
     private void detachAnchors(String reason) {

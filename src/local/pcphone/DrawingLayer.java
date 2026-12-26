@@ -80,6 +80,15 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
 
     @Override
     protected void onDraw(Canvas canvas) {
+        long from = System.nanoTime();
+        boolean ar = CameraService.arView() != null;
+        drawContent(canvas);
+        if (ar) {
+            ArMeter.draw.add(System.nanoTime() - from);
+        }
+    }
+
+    private void drawContent(Canvas canvas) {
         PictureFit fit = area.of(getWidth(), getHeight());
         List<NpcStage.Sprite> sprites = fit == null ? java.util.Collections.<NpcStage.Sprite>emptyList() : NpcStage.shared.sprites(CameraService.arView());
         if (fit == null || (shapes.isEmpty() && marks.isEmpty() && sprites.isEmpty())) {

@@ -1,0 +1,80 @@
+package local.pcphone;
+
+import android.system.Os;
+import android.system.OsConstants;
+
+import java.io.BufferedReader;
+import java.io.FileReader;
+import java.io.IOException;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
+
+// AR performance over each log interval: frames shown in the chat pane, session updates, the time per frame of the
+// update, the CPU picture path and the pane draw, and the process's CPU share. Counting is lock-light and
+// allocation-free; the reading is made once per interval on the AR thread.
+final class ArMeter {
+
+    static final ArTiming update = new ArTiming();
+    static final ArTiming picture = new ArTiming();
+    static final ArTiming draw = new ArTiming();
+    private static final AtomicInteger shown = new AtomicInteger();
+
+    static volatile double shownFps;
+    static volatile double updateFps;
+    static volatile double cpuPercent;
+    static volatile double updateMs;
+    static volatile double pictureMs;
+    static volatile double drawMs;
+
+    private static long fromNanos;
+    private static long fromTicks = -1;
+
+    private ArMeter() {
+    }
+
+    static void frameShown() {
+        shown.incrementAndGet();
+    }
+
+    static void start() {
+        update.take();
+        picture.take();
+        draw.take();
+        shown.set(0);
+        fromNanos = System.nanoTime();
+        fromTicks = ProcessCpu.ticks(statLine());
+    }
+
+    // One log line for the interval since start() or the previous line.
+    static String line() {
+        long now = System.nanoTime();
+        long ticks = ProcessCpu.ticks(statLine());
+        long wall = now - fromNanos;
+        ArTiming.Reading updates = update.take();
+        ArTiming.Reading pictures = picture.take();
+        ArTiming.Reading draws = draw.take();
+        shownFps = ProcessCpu.perSecond(shown.getAndSet(0), wall);
+        updateFps = ProcessCpu.perSecond(updates.count, wall);
+        cpuPercent = ticks < 0 || fromTicks < 0 ? 0 : ProcessCpu.percentOfOneCore(ticks - fromTicks, Os.sysconf(OsConstants._SC_CLK_TCK), wall);
+        updateMs = updates.averageMs;
+        pictureMs = pictures.averageMs;
+        drawMs = draws.averageMs;
+        fromNanos = now;
+        fromTicks = ticks;
+        return String.format(Locale.ROOT, "ar perf fps shown=%.1f updates=%.1f ms avg/max update=%.1f/%.1f picture=%.1f/%.1f (n=%d) draw=%.1f/%.1f (n=%d) cpu=%.0f%% of one core (%d cores)",
+            shownFps, updateFps, updates.averageMs, updates.maxMs, pictures.averageMs, pictures.maxMs, pictures.count,
+            draws.averageMs, draws.maxMs, draws.count, cpuPercent, Runtime.getRuntime().availableProcessors());
+    }
+
+    static double rounded(double value) {
+        return Math.round(value * 10) / 10.0;
+    }
+
+    private static String statLine() {
+        try (BufferedReader reader = new BufferedReader(new FileReader("/proc/self/stat"))) {
+            return reader.readLine();
+        } catch (IOException e) {
+            return null;
+        }
+    }
+}

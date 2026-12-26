@@ -502,6 +502,14 @@ Commands: `pcphone npc status|clear|height M`. Status fields: `npc_pending`, `np
 or unlock), `npc_locked` (it is fixed), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fills the screen) in
 `pcphone npc status`.
 
+Performance: every 10 s while AR runs, beside the `ar heap MB` line, the app log has
+`ar perf fps shown=S updates=U ms avg/max update=A/M picture=A/M (n=N) draw=A/M (n=N) cpu=P% of one core (C cores)`:
+AR frames shown in the chat pane per second, `session.update` calls per second, the time per call of
+`session.update`, of the CPU picture path (camera image to NV21 to the upright bitmap handed to the panes) and of the
+pane's overlay draw, and the app's whole process CPU time over the interval as a share of one core (100% is one core
+fully busy; it can go above 100). `pcphone npc status` shows the latest interval as `ar_fps`, `ar_update_fps`,
+`ar_cpu_pct`, `ar_ms_update`, `ar_ms_picture` and `ar_ms_draw` (averages; they keep their last values after AR ends).
+
 Known limits: one figure per upload; only the latest placed figure can be moved; the cut-out keeps every salient thing in
 busy pictures; feet go where you tap, so tap the floor; the figure is flat (a billboard), with no shadow or occlusion;
 the APK grows by about 176 MB (model) plus the runtime, and the model takes about as much again in the app's files.

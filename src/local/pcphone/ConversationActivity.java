@@ -1170,6 +1170,9 @@ public class ConversationActivity extends Activity {
             if (cameraPane.getVisibility() == View.VISIBLE) {
                 PreviewFrame before = shownFrame;
                 cameraView.setImageBitmap(frame.picture);
+                if (frame.fromAr) {
+                    ArMeter.frameShown();
+                }
                 shownFrame = frame;
                 if (before == null || before.fromAr != frame.fromAr || before.picture.getWidth() != frame.picture.getWidth() || before.picture.getHeight() != frame.picture.getHeight()) {
                     showZoomed();
