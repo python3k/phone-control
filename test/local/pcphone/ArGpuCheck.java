@@ -30,6 +30,7 @@ public final class ArGpuCheck {
         rendererWiring();
         chatPaneWiring();
         fallbackWiring();
+        gpuFramesHaveNoBitmap();
         readme();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
@@ -384,6 +385,52 @@ public final class ArGpuCheck {
 
     private static String size(int[] size) {
         return size[0] + "x" + size[1];
+    }
+
+    // A frame drawn with the graphics chip carries only its size (PreviewFrame.drawnByGpu passes no bitmap): nothing may
+    // read its bitmap. A finger on the picture while placing once crashed on frame.picture.getWidth() in grabFigure.
+    private static void gpuFramesHaveNoBitmap() {
+        PreviewFrame gpu = PreviewFrame.drawnByGpu(1080, 1440, 90, new float[] {0f, 0.1f, 1f, 0.9f});
+        expect("a GL frame has no bitmap", true, gpu.picture == null);
+        expect("a GL frame keeps its size", "1080x1440", gpu.width + "x" + gpu.height);
+        PictureFit fit = gpu.fitIn(1080, 1200, 0, 1f);
+        double across = fit.across(540);
+        double down = fit.down(600);
+        expect("a finger on a GL frame maps to the picture", true, across >= 0 && across <= 1 && down >= 0 && down <= 1);
+        String page = read("src/local/pcphone/ConversationActivity.java");
+        String grab = body(page, "private void grabFigure(");
+        expect("the grab uses the frame's size", true,
+            grab.contains("movableFeetAt(across, down, frame.width, frame.height)") && !grab.contains(".picture"));
+        expect("the drag never reads the bitmap", false, body(page, "private void dragFigureTo(").contains(".picture"));
+        java.util.regex.Pattern declared = java.util.regex.Pattern.compile("PreviewFrame\\s+(\\w+)\\s*[=;,)]");
+        int uses = 0;
+        try (java.util.stream.Stream<java.nio.file.Path> files = Files.list(Paths.get("src/local/pcphone"))) {
+            for (java.nio.file.Path file : (Iterable<java.nio.file.Path>) files.sorted()::iterator) {
+                if (!file.toString().endsWith(".java") || file.getFileName().toString().equals("PreviewFrame.java")) {
+                    continue;
+                }
+                String source = read(file.toString());
+                java.util.Set<String> names = new java.util.TreeSet<>();
+                java.util.regex.Matcher name = declared.matcher(source);
+                while (name.find()) {
+                    names.add(name.group(1));
+                }
+                for (String var : names) {
+                    java.util.regex.Matcher use = java.util.regex.Pattern.compile("\\b" + var + "\\.picture\\b").matcher(source);
+                    while (use.find()) {
+                        uses++;
+                        String where = file.getFileName() + " at " + use.start();
+                        expect("no method on a frame's bitmap: " + where, false, source.startsWith(".", use.end()));
+                        String before = source.substring(Math.max(0, use.start() - 400), use.start());
+                        expect("a frame's bitmap is read only off the GL path: " + where, true,
+                            before.contains("if (" + var + ".onGpu)") && before.lastIndexOf("} else {") > before.lastIndexOf("if (" + var + ".onGpu)"));
+                    }
+                }
+            }
+        } catch (IOException e) {
+            expect("the sources can be listed", "", e.toString());
+        }
+        expect("the scan sees the two pane bitmaps", 2, uses);
     }
 
     private static int count(String text, String part) {

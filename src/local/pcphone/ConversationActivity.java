@@ -944,8 +944,8 @@ public class ConversationActivity extends Activity {
         }
         double across = fit.across(x);
         double down = fit.down(y);
-        figureDrag.down(x, y, across, down,
-            NpcStage.shared.movableFeetAt(across, down, frame.picture.getWidth(), frame.picture.getHeight()));
+        // The frame's size, not its bitmap: a frame drawn with the graphics chip has no bitmap.
+        figureDrag.down(x, y, across, down, NpcStage.shared.movableFeetAt(across, down, frame.width, frame.height));
     }
 
     // The finger point goes back through the zoom to the picture, as for a tap; the figure keeps its offset to it.
