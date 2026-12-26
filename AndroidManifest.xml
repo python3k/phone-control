@@ -107,6 +107,13 @@
             android:exported="false"
             android:foregroundServiceType="camera" />
 
+        <!-- The 3D figure build, in its own process so the low-memory killer takes it before the camera and AR. -->
+        <service
+            android:name=".MeshService"
+            android:exported="false"
+            android:process=":mesh"
+            android:foregroundServiceType="shortService" />
+
         <service
             android:name=".KeyService"
             android:exported="true"
