@@ -870,7 +870,7 @@ final class ArVision implements Runnable {
         nextProbeAtMs = nowMs + OCCLUSION_PROBE_EVERY_MS;
         PictureFit picture = PictureFit.whole(pictureSize[0], pictureSize[1]);
         float[] sprite = ArGlRenderer.spriteOnSurface(figure.billboard, (double) figure.picture.getWidth() / figure.picture.getHeight(),
-            figure.leanDegrees, picture);
+            figure.leanDegrees, figure.footShift, picture);
         if (sprite == null) {
             return;
         }
@@ -932,7 +932,7 @@ final class ArVision implements Runnable {
             float[] head = {feet[0], (float) (feet[1] + heightM), feet[2]};
             figures.add(new ArGlRenderer.Figure(billboard, picture, outlined, NpcStage.shared.leanFor(id),
                 ArOcclusion.cameraDepthM(feet, pose), ArOcclusion.cameraDepthM(head, pose),
-                NpcShadow.under(id, picture, feet, heightM, pose, model, shownTurn)));
+                NpcShadow.under(id, picture, feet, heightM, pose, model, shownTurn), NpcFeet.shift(id, picture)));
         }
         if (outlinedId != outlinedShown) {
             outlinedShown = outlinedId;

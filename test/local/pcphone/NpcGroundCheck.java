@@ -18,6 +18,8 @@ public final class NpcGroundCheck {
         switchesParse();
         allSwitchGoesAndComesBack();
         shadowWired();
+        feetStandOnTheDot();
+        feetTrimWired();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -205,6 +207,58 @@ public final class NpcGroundCheck {
             body(read("src/local/pcphone/NpcStage.java"), "List<Sprite> sprites(ArView view)").contains("NpcShadow.under(id, picture, feet, one.heightM, view.pose, view.model, view.turn)"));
         String helper = read("src/local/pcphone/NpcShadow.java");
         expect("shadow as wide as the real feet", true, helper.contains("foot.widthShare * widthM"));
+    }
+
+    private static void feetStandOnTheDot() {
+        double feetX = 200;
+        double feetY = 400;
+        for (double lean : new double[] {0, 30, -45}) {
+            float[] c = NpcMath.spriteCorners(feetX, feetY, feetX, feetY - 300, 0, -1, 0.5, lean, 0.225, 0.1);
+            double bottomX = (c[0] + c[2]) / 2;
+            double bottomY = (c[1] + c[3]) / 2;
+            double upX = (c[4] - c[0]) / 300;
+            double upY = (c[5] - c[1]) / 300;
+            double rightX = (c[2] - c[0]) / 150;
+            double rightY = (c[3] - c[1]) / 150;
+            String name = "lean " + lean;
+            near("the real feet (22.5% up, 10% right of the bottom centre) on the dot (x), " + name, feetX, bottomX + upX * 300 * 0.225 + rightX * 150 * 0.1);
+            near("the real feet on the dot (y), " + name, feetY, bottomY + upY * 300 * 0.225 + rightY * 150 * 0.1);
+            near("still as tall, " + name, 300, Math.hypot(c[4] - c[0], c[5] - c[1]));
+            near("still as wide (nothing cropped), " + name, 150, Math.hypot(c[2] - c[0], c[3] - c[1]));
+        }
+        float[] plain = NpcMath.spriteCorners(feetX, feetY, feetX, feetY - 300, 0, -1, 0.5, 0);
+        float[] none = NpcMath.spriteCorners(feetX, feetY, feetX, feetY - 300, 0, -1, 0.5, 0, 0, 0);
+        boolean same = true;
+        for (int i = 0; i < 8; i++) {
+            same &= plain[i] == none[i];
+        }
+        expect("no shift draws as before", true, same);
+        float[] moved = NpcMath.spriteCorners(feetX, feetY, feetX, feetY - 300, 0, -1, 0.5, 0, 45 / 200.0, 0);
+        near("a 45 px margin of 200 moves the picture down by 22.5% of its height", feetY + 300 * 45 / 200.0, moved[1]);
+    }
+
+    private static void feetTrimWired() {
+        String feet = read("src/local/pcphone/NpcFeet.java");
+        expect("no shift while the trim is off", true, body(feet, "static double[] shift(").contains("if (!NpcGroundSettings.feetTrim) {\n            return NO_SHIFT;"));
+        expect("offset logged once per picture", true, feet.contains("\"npc ground feet-trim=\" + NpcGround.onOff(NpcGroundSettings.feetTrim) + \" (\" + offsetText(id, found) + \")\""));
+        expect("log format", "offset 45 px for id=3", NpcFeet.offsetText(3, new NpcGround.Foot(45, 200, 0.5, 0.4)));
+        String renderer = read("src/local/pcphone/ArGlRenderer.java");
+        expect("GL: figure drawn with its feet shift", true, body(renderer, "private void drawFigures(").contains("figure.leanDegrees, figure.footShift, fit);"));
+        expect("GL: shift from the figure's picture", true,
+            body(read("src/local/pcphone/ArVision.java"), "private List<ArGlRenderer.Figure> figures(").contains("NpcFeet.shift(id, picture)"));
+        expect("CPU: figure drawn with its feet shift", true,
+            body(read("src/local/pcphone/DrawingLayer.java"), "private void drawNpc(").contains("sprite.leanDegrees, sprite.footShift, fit)"));
+        expect("CPU: shift with the sprite", true, body(read("src/local/pcphone/NpcStage.java"), "List<Sprite> sprites(ArView view)").contains("NpcFeet.shift(id, picture)"));
+        expect("the placing dot stays on the anchor", true,
+            body(read("src/local/pcphone/DrawingLayer.java"), "private void drawContent(").contains("placingDot.draw(canvas, fit.x((float) movable.billboard.feetX), fit.y((float) movable.billboard.feetY), movable.guessed);"));
+        expect("the shadow sits under the untrimmed feet when the trim is off", true, read("src/local/pcphone/NpcShadow.java").contains("foot.acrossShare(!NpcGroundSettings.feetTrim) * widthM"));
+        String settings = read("src/local/pcphone/NpcGroundSettings.java");
+        expect("switch logs each placed figure's offset", true, body(settings, "private static void logFeetTrim()").contains("NpcStage.shared.footOffsets()"));
+        String page = read("src/local/pcphone/SettingsActivity.java");
+        expect("Settings feet row", true, page.contains("noteSwitchRow(NPC_FEET_TRIM_TITLE, stored.getBoolean(NpcGroundSettings.FEET_TRIM_KEY, NpcGround.FEET_TRIM_DEFAULT), \"config npc-feet-trim \", NPC_FEET_TRIM_NOTE)"));
+        expect("client help: feet trim", true, read("client/pcphone.js").contains("npc-feet-trim on|off"));
+        String readme = read("README.md");
+        expect("README: feet trim switch", true, readme.contains("`pcphone config npc-feet-trim on|off`") && readme.contains("`npc_feet_trim`"));
     }
 
     private static double[] spread(NpcGround.ProjectedShadow shadow) {

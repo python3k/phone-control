@@ -31,9 +31,10 @@ final class ArGlRenderer {
         final double feetDepthM;
         final double headDepthM;
         final NpcGround.ProjectedShadow shadow;
+        final double[] footShift;
 
         Figure(NpcMath.Billboard billboard, Bitmap picture, boolean outlined, double leanDegrees, double feetDepthM, double headDepthM,
-               NpcGround.ProjectedShadow shadow) {
+               NpcGround.ProjectedShadow shadow, double[] footShift) {
             this.billboard = billboard;
             this.picture = picture;
             this.outlined = outlined;
@@ -41,6 +42,7 @@ final class ArGlRenderer {
             this.feetDepthM = feetDepthM;
             this.headDepthM = headDepthM;
             this.shadow = shadow;
+            this.footShift = footShift;
         }
     }
 
@@ -374,7 +376,7 @@ final class ArGlRenderer {
                 continue;
             }
             float[] sprite = spriteOnSurface(figure.billboard, (double) figure.picture.getWidth() / figure.picture.getHeight(),
-                figure.leanDegrees, fit);
+                figure.leanDegrees, figure.footShift, fit);
             if (sprite == null) {
                 continue;
             }
@@ -464,6 +466,11 @@ final class ArGlRenderer {
     // The figure's sprite corners in surface pixels (bottom left, bottom right, top left, top right), leaned around the
     // feet; null when it is under a pixel tall.
     static float[] spriteOnSurface(NpcMath.Billboard b, double widthPerHeight, double leanDegrees, PictureFit fit) {
+        return spriteOnSurface(b, widthPerHeight, leanDegrees, NpcFeet.NO_SHIFT, fit);
+    }
+
+    // As above, with the picture moved so its real feet (footShift: NpcFeet.shift) stand on the anchor.
+    static float[] spriteOnSurface(NpcMath.Billboard b, double widthPerHeight, double leanDegrees, double[] footShift, PictureFit fit) {
         float feetX = fit.x((float) b.feetX);
         float feetY = fit.y((float) b.feetY);
         float headX = fit.x((float) b.headX);
@@ -471,7 +478,7 @@ final class ArGlRenderer {
         if (Math.hypot(headX - feetX, headY - feetY) < 1) {
             return null;
         }
-        return NpcMath.spriteCorners(feetX, feetY, headX, headY, b.upX, b.upY, widthPerHeight, leanDegrees);
+        return NpcMath.spriteCorners(feetX, feetY, headX, headY, b.upX, b.upY, widthPerHeight, leanDegrees, footShift[0], footShift[1]);
     }
 
     private static void drawStrip(int program, FloatBuffer vertices, int positionSize, int stride) {

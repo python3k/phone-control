@@ -48,9 +48,10 @@ final class NpcStage {
         final double leanDegrees;
         final boolean guessed;
         final NpcGround.ProjectedShadow shadow;
+        final double[] footShift;
 
         Sprite(long id, NpcMath.Billboard billboard, Bitmap picture, boolean tracking, boolean movable, double leanDegrees, boolean guessed,
-               NpcGround.ProjectedShadow shadow) {
+               NpcGround.ProjectedShadow shadow, double[] footShift) {
             this.id = id;
             this.billboard = billboard;
             this.picture = picture;
@@ -59,6 +60,7 @@ final class NpcStage {
             this.leanDegrees = leanDegrees;
             this.guessed = guessed;
             this.shadow = shadow;
+            this.footShift = footShift;
         }
 
         double widthPerHeight() {
@@ -669,7 +671,7 @@ final class NpcStage {
             double angle = NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth;
             Bitmap picture = one.figure.facing(angle).picture;
             sprites.add(new Sprite(id, billboard, picture, view.tracking, id == outlinedNow, one.leanDegrees, one.guessed,
-                NpcShadow.under(id, picture, feet, one.heightM, view.pose, view.model, view.turn)));
+                NpcShadow.under(id, picture, feet, one.heightM, view.pose, view.model, view.turn), NpcFeet.shift(id, picture)));
         }
         return sprites;
     }

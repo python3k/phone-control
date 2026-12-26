@@ -117,12 +117,12 @@ public final class NpcLeanCheck {
         String layer = read("src/local/pcphone/DrawingLayer.java");
         String draw = body(layer, "private void drawNpc(");
         expect("the Canvas draws GL's corners with the lean", true,
-            draw.contains("ArGlRenderer.spriteOnSurface(sprite.billboard, sprite.widthPerHeight(), sprite.leanDegrees, fit)"));
+            draw.contains("ArGlRenderer.spriteOnSurface(sprite.billboard, sprite.widthPerHeight(), sprite.leanDegrees, sprite.footShift, fit)"));
         expect("the outline follows the same corners", true, draw.contains("path.moveTo(corners[0], corners[1]);"));
         String gl = read("src/local/pcphone/ArGlRenderer.java");
         expect("GL turns the quad around the feet by the lean", true,
-            body(gl, "static float[] spriteOnSurface(").contains("NpcMath.spriteCorners(feetX, feetY, headX, headY, b.upX, b.upY, widthPerHeight, leanDegrees)")
-                && body(gl, "private void drawFigures(").contains("figure.leanDegrees, fit);"));
+            body(gl, "double leanDegrees, double[] footShift, PictureFit fit)").contains("NpcMath.spriteCorners(feetX, feetY, headX, headY, b.upX, b.upY, widthPerHeight, leanDegrees, footShift[0], footShift[1])")
+                && body(gl, "private void drawFigures(").contains("figure.leanDegrees, figure.footShift, fit);"));
         String vision = read("src/local/pcphone/ArVision.java");
         expect("each GL figure carries its own lean from the stage", true,
             body(vision, "private List<ArGlRenderer.Figure> figures(").contains("NpcStage.shared.leanFor(id)"));

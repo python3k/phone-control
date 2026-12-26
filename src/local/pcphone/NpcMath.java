@@ -184,18 +184,29 @@ final class NpcMath {
     // down): the figure's lean. GL, the Canvas and the grab area all draw and test these corners.
     static float[] spriteCorners(double feetX, double feetY, double headX, double headY, double upX, double upY, double widthPerHeight,
                                  double leanDegrees) {
+        return spriteCorners(feetX, feetY, headX, headY, upX, upY, widthPerHeight, leanDegrees, 0, 0);
+    }
+
+    // As above, with the picture moved so a point above its bottom centre stands on the feet: footDown of its height up
+    // and footAcross of its width to the right (NpcGround.Foot, the real feet in a cut-out with a margin under them).
+    // The lean turns around that point.
+    static float[] spriteCorners(double feetX, double feetY, double headX, double headY, double upX, double upY, double widthPerHeight,
+                                 double leanDegrees, double footDown, double footAcross) {
         double[] leanedUp = leaned(upX, upY, leanDegrees);
         upX = leanedUp[0];
         upY = leanedUp[1];
         double length = Math.hypot(headX - feetX, headY - feetY);
         double rightX = -upY;
         double rightY = upX;
-        double half = length * widthPerHeight / 2;
-        double topX = feetX + upX * length;
-        double topY = feetY + upY * length;
+        double width = length * widthPerHeight;
+        double half = width / 2;
+        double bottomX = feetX - upX * length * footDown - rightX * width * footAcross;
+        double bottomY = feetY - upY * length * footDown - rightY * width * footAcross;
+        double topX = bottomX + upX * length;
+        double topY = bottomY + upY * length;
         return new float[] {
-            (float) (feetX - rightX * half), (float) (feetY - rightY * half),
-            (float) (feetX + rightX * half), (float) (feetY + rightY * half),
+            (float) (bottomX - rightX * half), (float) (bottomY - rightY * half),
+            (float) (bottomX + rightX * half), (float) (bottomY + rightY * half),
             (float) (topX - rightX * half), (float) (topY - rightY * half),
             (float) (topX + rightX * half), (float) (topY + rightY * half)
         };

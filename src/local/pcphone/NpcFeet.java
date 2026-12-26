@@ -9,6 +9,8 @@ import java.util.WeakHashMap;
 // picture lives. Any thread.
 final class NpcFeet {
 
+    static final double[] NO_SHIFT = {0, 0};
+
     private static final Map<Bitmap, NpcGround.Foot> known = new WeakHashMap<>();
 
     private NpcFeet() {
@@ -30,6 +32,16 @@ final class NpcFeet {
         }
         AppLog.info("npc ground feet-trim=" + NpcGround.onOff(NpcGroundSettings.feetTrim) + " (" + offsetText(id, found) + ")");
         return found;
+    }
+
+    // How far the picture moves so its real feet stand on the anchor: {down share of its height, across share of its
+    // width}; none while the feet trim is off.
+    static double[] shift(long id, Bitmap picture) {
+        if (!NpcGroundSettings.feetTrim) {
+            return NO_SHIFT;
+        }
+        NpcGround.Foot foot = of(id, picture);
+        return new double[] {foot.downShare(true), foot.acrossShare(true)};
     }
 
     static String offsetText(long id, NpcGround.Foot foot) {

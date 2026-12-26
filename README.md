@@ -706,6 +706,18 @@ How it works:
     64 px soft oval onto the ellipse's four projected corners with a perspective matrix (`DrawingLayer.drawShadows`).
     A figure's lean turns it around its feet, so the shadow stays where it is. Faded while tracking is lost. The log has
     `npc ground shadow=off|soft|core` on every change; `pcphone status` and `pcphone npc status` show `npc_shadow`.
+  - Feet on the real feet: Settings, Camera, "Figures stand on their real feet" (`pcphone config npc-feet-trim on|off`,
+    on by default). The cut-out is trimmed to pixels at least slightly opaque, so a soft haze under the feet can leave
+    transparent rows below them (about 45 px in one test) and the feet then stood above the dot. Once per picture
+    (`NpcFeet`, kept while the picture lives) the bottom rows are read upwards until a row and the row above it each
+    have a run of opaque pixels (alpha over half) at least 1 percent of the width (at least 3 px) long, so stray specks
+    and a one-pixel line are skipped; the rows under it are the margin, and the opaque runs in a band 4 percent of the
+    height above it give the feet's horizontal centre and width (also the shadow's width). The anchor stays where the
+    dot is; the picture is drawn moved down by the margin and across by the centre's offset, so the real feet stand on
+    the dot (nothing is cropped, the lean turns around the real feet). A margin over 40 percent of the height is not
+    trusted and moves nothing. With the trim off, the shadow moves across under the untrimmed feet. The log has
+    `npc ground feet-trim=on|off (offset N px for id=I)` when a picture is first measured and, for every placed figure,
+    on every change; status `npc_feet_trim`.
 - Fallback: when the GL context cannot draw on screen or its programs fail, or screens keep failing while AR runs, the
   log has `ar gpu off, CPU picture path: <why>` and AR feeds the panes as before: each frame's CPU image turned upright
   (with the display rotation) as a bitmap, fitted whole in the pane, and the overlay draws each figure as the same flat sprite on the

@@ -40,6 +40,8 @@ public class SettingsActivity extends Activity {
     static final String DEBUG_LOG_NOTE = "Measurement lines in the app log (pcphone log), such as AR speed and memory. Errors and state changes are always logged.";
     static final String NPC_SHADOW_TITLE = "Figure shadow on the floor";
     static final String[] NPC_SHADOW_CHOICES = {NpcGround.SHADOW_OFF, NpcGround.SHADOW_SOFT, NpcGround.SHADOW_CORE};
+    static final String NPC_FEET_TRIM_TITLE = "Figures stand on their real feet";
+    static final String NPC_FEET_TRIM_NOTE = "Moves each figure down by the empty rows under its feet in the cut-out, so its feet stand on the placing dot. Nothing is cropped.";
     static final String AR_OCCLUSION_NOTE = "Only while AR is drawn with the graphics chip. Parts of a figure behind real things are hidden, from ARCore's depth.";
 
     private LinearLayout rows;
@@ -142,6 +144,7 @@ public class SettingsActivity extends Activity {
         rows.addView(noteSwitchRow(AR_STEADY_TITLE, stored.getBoolean(ArDrawSettings.STEADY_KEY, ArDrawSettings.STEADY_DEFAULT), "config ar-steady ", AR_STEADY_NOTE));
         rows.addView(noteSwitchRow(AR_OCCLUSION_TITLE, stored.getBoolean(ArDrawSettings.OCCLUSION_KEY, ArDrawSettings.OCCLUSION_DEFAULT), "config ar-occlusion ", AR_OCCLUSION_NOTE));
         rows.addView(choiceRow(NPC_SHADOW_TITLE, stored.getString(NpcGroundSettings.SHADOW_KEY, NpcGround.SHADOW_DEFAULT), NPC_SHADOW_CHOICES, "config npc-shadow "));
+        rows.addView(noteSwitchRow(NPC_FEET_TRIM_TITLE, stored.getBoolean(NpcGroundSettings.FEET_TRIM_KEY, NpcGround.FEET_TRIM_DEFAULT), "config npc-feet-trim ", NPC_FEET_TRIM_NOTE));
         rows.addView(text("Diagnostics", 19, TEXT));
         rows.addView(noteSwitchRow(DEBUG_LOG_TITLE, stored.getBoolean(AppLog.DEBUG_LINES_KEY, AppLog.DEBUG_LINES_DEFAULT), "config debug-log ", DEBUG_LOG_NOTE));
         rows.addView(clearChatsRow());
