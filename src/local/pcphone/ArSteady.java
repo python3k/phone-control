@@ -1,24 +1,35 @@
 package local.pcphone;
 
-// The virtual stabilizer of the GL picture in AR: a smoothed camera orientation follows ARCore's real one (a one-euro
-// filter on the rotation: strong smoothing while the phone is held still, little while it pans), and the picture is
-// shifted by where the real camera's optical axis lies in the smoothed camera's view. The picture is zoomed in by
-// CROP_ZOOM so a shift of up to MARGIN of the shown window on each side never shows an edge. Only the shift is
+// The virtual stabilizer of the GL picture in AR: a smoothed camera orientation follows ARCore's real one, and the
+// picture is shifted by where the real camera's optical axis lies in the smoothed camera's view. The picture is zoomed
+// in by CROP_ZOOM so a shift of up to MARGIN of the shown window on each side never shows an edge. Only the shift is
 // corrected (pitch and yaw), not the roll; translation is not smoothed. The overlay, taps, figures and depth all go
 // through the same shifted fit, so they stay on the shifted picture.
+//
+// The smoothing is two equal low passes in a row on the rotation (critically damped, so hand sway of about 1 Hz is cut
+// far more than by one). Their cutoff is MIN_CUTOFF_HZ while the phone is held, and rises with the pan speed (the
+// averaged signed turn rate above PAN_DEADBAND_RAD_S: sway averages out, a pan does not) and as the lag nears
+// MAX_LAG_RAD, so pans follow before the shift runs out of margin. Each frame is cut into steps of at most STEP_S with
+// the real orientation interpolated between frames, so 10 and 30 frames a second smooth alike.
 final class ArSteady {
 
-    static final double MARGIN = 0.06;
+    static final double MARGIN = 0.08;
     static final double CROP_ZOOM = 1 / (1 - 2 * MARGIN);
-    static final double MIN_CUTOFF_HZ = 0.5;
-    static final double BETA_HZ_PER_RAD_S = 3.0;
-    static final double SPEED_CUTOFF_HZ = 1.0;
-    static final double MAX_LAG_RAD = 0.06;
+    // The shift is about the focal length (up to about 1.06 shares of the picture) times the lag: kept inside MARGIN.
+    static final double MAX_LAG_RAD = 0.075;
+    static final double MIN_CUTOFF_HZ = 0.2;
+    static final double PAN_SPEED_CUTOFF_HZ = 0.5;
+    static final double PAN_DEADBAND_RAD_S = 0.1;
+    static final double PAN_HZ_PER_RAD_S = 3.0;
+    static final double EDGE_START = 0.7;
+    static final double EDGE_HZ = 3.0;
+    static final double STEP_S = 1 / 60.0;
     static final double RESET_AFTER_S = 0.5;
 
+    private double[] first;
     private double[] smooth;
     private double[] lastReal;
-    private double speed;
+    private final double[] turnRate = new double[3];
     private long lastNanos;
 
     // The smoothed orientation (x, y, z, w) after the real one at this time; the first, or one after a gap, is taken
@@ -26,29 +37,47 @@ final class ArSteady {
     double[] update(double[] real, long nanos) {
         double[] unit = normalized(real);
         double dt = (nanos - lastNanos) / 1e9;
+        lastNanos = nanos;
         if (smooth == null || dt <= 0 || dt > RESET_AFTER_S) {
+            first = unit;
             smooth = unit;
             lastReal = unit;
-            speed = 0;
-            lastNanos = nanos;
+            turnRate[0] = 0;
+            turnRate[1] = 0;
+            turnRate[2] = 0;
             return smooth.clone();
         }
-        double rawSpeed = angle(lastReal, unit) / dt;
-        speed += alpha(SPEED_CUTOFF_HZ, dt) * (rawSpeed - speed);
-        smooth = slerp(smooth, unit, alpha(MIN_CUTOFF_HZ + BETA_HZ_PER_RAD_S * speed, dt));
-        double lag = angle(smooth, unit);
-        if (lag > MAX_LAG_RAD) {
-            smooth = slerp(smooth, unit, 1 - MAX_LAG_RAD / lag);
+        double[] turn = multiply(unit, conjugate(lastReal));
+        double perSecond = (turn[3] < 0 ? -2 : 2) / dt;
+        double rateAlpha = alpha(PAN_SPEED_CUTOFF_HZ, dt);
+        for (int k = 0; k < 3; k++) {
+            turnRate[k] += rateAlpha * (turn[k] * perSecond - turnRate[k]);
         }
+        double pan = Math.max(0, Math.sqrt(turnRate[0] * turnRate[0] + turnRate[1] * turnRate[1] + turnRate[2] * turnRate[2]) - PAN_DEADBAND_RAD_S);
+        int steps = (int) Math.ceil(dt / STEP_S);
+        double step = dt / steps;
+        for (int at = 1; at <= steps; at++) {
+            double[] target = at == steps ? unit : slerp(lastReal, unit, at / (double) steps);
+            double edge = Math.max(0, Math.min(1, (angle(smooth, target) / MAX_LAG_RAD - EDGE_START) / (1 - EDGE_START)));
+            double a = alpha(MIN_CUTOFF_HZ + PAN_HZ_PER_RAD_S * pan + EDGE_HZ * edge * edge * edge, step);
+            first = slerp(first, target, a);
+            smooth = slerp(smooth, first, a);
+        }
+        first = capped(first, unit);
+        smooth = capped(smooth, unit);
         lastReal = unit;
-        lastNanos = nanos;
         return smooth.clone();
     }
 
+    private static double[] capped(double[] smoothed, double[] real) {
+        double lag = angle(smoothed, real);
+        return lag > MAX_LAG_RAD ? slerp(smoothed, real, 1 - MAX_LAG_RAD / lag) : smoothed;
+    }
+
     void reset() {
+        first = null;
         smooth = null;
         lastReal = null;
-        speed = 0;
     }
 
     // Where the real camera's optical axis lies in the smoothed camera's picture, as a shift of the upright picture in
@@ -81,9 +110,9 @@ final class ArSteady {
         };
     }
 
+    // The share a low pass at this cutoff moves toward a held input in dt: exact, so it does not depend on the step.
     static double alpha(double cutoffHz, double dt) {
-        double tau = 1 / (2 * Math.PI * cutoffHz);
-        return 1 / (1 + tau / dt);
+        return 1 - Math.exp(-2 * Math.PI * cutoffHz * dt);
     }
 
     static double angle(double[] a, double[] b) {
