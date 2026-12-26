@@ -52,6 +52,8 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     private final Matrix shadowMatrix = new Matrix();
     private android.graphics.Bitmap shadowPicture;
     private String shadowPictureStyle = "";
+    private float[] shownLight;
+    private android.graphics.ColorFilter lightFilter;
     private final PlacingDot placingDot;
 
     DrawingLayer(Context context, Area area) {
@@ -227,6 +229,7 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         float[] from = {0, h, w, h, 0, 0, w, 0};
         npcMatrix.setPolyToPoly(from, 0, corners, 0, 4);
         npcPaint.setAlpha(sprite.tracking ? 255 : 128);
+        npcPaint.setColorFilter(lightFilter());
         canvas.drawBitmap(sprite.picture, npcMatrix, npcPaint);
         if (sprite.movable) {
             path.reset();
@@ -237,6 +240,25 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
             path.close();
             canvas.drawPath(path, npcOutline);
         }
+    }
+
+    // The room's light on the figure while the light switch is on: its red, green and blue scaled (no softening here,
+    // only in GL); null otherwise.
+    private android.graphics.ColorFilter lightFilter() {
+        if (!NpcGroundSettings.light) {
+            return null;
+        }
+        float[] light = NpcGroundSettings.lightFactors;
+        if (light != shownLight) {
+            shownLight = light;
+            lightFilter = new android.graphics.ColorMatrixColorFilter(new float[] {
+                light[0], 0, 0, 0, 0,
+                0, light[1], 0, 0, 0,
+                0, 0, light[2], 0, 0,
+                0, 0, 0, 1, 0
+            });
+        }
+        return lightFilter;
     }
 
     // The vision overlay: text overlaid with its yellow translation, outlined in dark on a transparent background,

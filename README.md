@@ -718,6 +718,17 @@ How it works:
     trusted and moves nothing. With the trim off, the shadow moves across under the untrimmed feet. The log has
     `npc ground feet-trim=on|off (offset N px for id=I)` when a picture is first measured and, for every placed figure,
     on every change; status `npc_feet_trim`.
+  - Match light: Settings, Camera, "Match figures to the room's light (test)" (`pcphone config npc-light on|off`, off
+    by default until judged). ARCore's ambient light estimate is always configured (`AMBIENT_INTENSITY`, the cheap mode,
+    so the switch acts at once); while the switch is on, each fresh frame's valid estimate gives a brightness (pixel
+    intensity against middle grey 0.466, kept within 0.6 to 1.15) and a tint (the colour correction, green 1, half way),
+    each colour's factor kept within 0.6 to 1.2 (`NpcGround.lightFactors`), so a figure never goes very dark. The GPU
+    path scales the figure's colours in its shader and softens it slightly (a fixed 0.8 screen pixel blur); the CPU
+    path applies the same scale with a colour filter but does not soften. The log has `npc ground light=on|off
+    intensity=X` on every change and `npc ground light=on intensity=X (first estimate)`; status `npc_light`, and
+    `pcphone npc status` also `npc_light_intensity` (the last estimate, null before the first).
+  - Feet hidden by the carpet (the real floor covering the soles) would need depth occlusion at the feet. Not possible
+    on this phone: its depth from motion is far too coarse at floor level (measured earlier), so it is not built.
 - Fallback: when the GL context cannot draw on screen or its programs fail, or screens keep failing while AR runs, the
   log has `ar gpu off, CPU picture path: <why>` and AR feeds the panes as before: each frame's CPU image turned upright
   (with the display rotation) as a bitmap, fitted whole in the pane, and the overlay draws each figure as the same flat sprite on the

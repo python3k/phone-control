@@ -20,6 +20,8 @@ public final class NpcGroundCheck {
         shadowWired();
         feetStandOnTheDot();
         feetTrimWired();
+        lightClamped();
+        lightWired();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -259,6 +261,55 @@ public final class NpcGroundCheck {
         expect("client help: feet trim", true, read("client/pcphone.js").contains("npc-feet-trim on|off"));
         String readme = read("README.md");
         expect("README: feet trim switch", true, readme.contains("`pcphone config npc-feet-trim on|off`") && readme.contains("`npc_feet_trim`"));
+    }
+
+    private static void lightClamped() {
+        float[] grey = NpcGround.lightFactors(0.466, new float[] {1, 1, 1, 0.466f});
+        near("middle grey, neutral: unchanged (red)", 1, grey[0]);
+        near("middle grey, neutral: unchanged (blue)", 1, grey[2]);
+        float[] dark = NpcGround.lightFactors(0.02, new float[] {1, 1, 1, 0.02f});
+        near("a dark room never makes the figure very dark", NpcGround.MIN_FACTOR, dark[1]);
+        float[] bright = NpcGround.lightFactors(3, new float[] {1, 1, 1, 3});
+        near("a bright room never glares", NpcGround.MAX_BRIGHTNESS, bright[1]);
+        float[] warm = NpcGround.lightFactors(0.466, new float[] {1.4f, 1, 0.6f, 0.466f});
+        near("warm light: red up half way", 1.2, warm[0]);
+        near("warm light: blue down half way", 0.8, warm[2]);
+        near("warm light: green as it is", 1, warm[1]);
+        float[] extreme = NpcGround.lightFactors(1.0, new float[] {3, 1, 0.01f, 1});
+        expect("every factor within the limits", true, extreme[0] <= NpcGround.MAX_FACTOR + 1e-6 && extreme[2] >= NpcGround.MIN_FACTOR - 1e-6);
+        float[] none = NpcGround.lightFactors(Double.NaN, new float[] {2, 1, 2, 0});
+        expect("no estimate: unchanged", true, none[0] == 1 && none[1] == 1 && none[2] == 1);
+        float[] zero = NpcGround.lightFactors(0, null);
+        expect("no correction: unchanged", true, zero[0] == 1 && zero[2] == 1);
+    }
+
+    private static void lightWired() {
+        String vision = read("src/local/pcphone/ArVision.java");
+        expect("ambient estimate configured", true, vision.contains("config.setLightEstimationMode(Config.LightEstimationMode.AMBIENT_INTENSITY);"));
+        String light = body(vision, "private void readLight(Frame frame)");
+        expect("read only while the switch is on", true, light.contains("if (!NpcGroundSettings.light) {"));
+        expect("only valid estimates", true, light.contains("estimate.getState() != LightEstimate.State.VALID"));
+        expect("factors through the clamps", true, light.contains("NpcGround.lightFactors(intensity, correction)"));
+        expect("read every fresh frame", true, body(vision, "private void loop(Session session)").contains("readLight(frame);"));
+        String renderer = read("src/local/pcphone/ArGlRenderer.java");
+        expect("GL: colours scaled, never past the alpha", true, renderer.contains("picture.rgb = min(picture.rgb * u_light, vec3(picture.a));"));
+        String figures = body(renderer, "private void drawFigures(");
+        expect("GL: no change while off", true, figures.contains("float[] light = matchLight ? NpcGroundSettings.lightFactors : NO_LIGHT_CHANGE;"));
+        expect("GL: softened only while on", true, figures.contains("\"u_soften\"), matchLight ? 1f : 0f)"));
+        expect("GL: softening in screen pixels", true, figures.contains("NpcGround.SOFTEN_PX / Math.max(1f, across)"));
+        String layer = read("src/local/pcphone/DrawingLayer.java");
+        expect("CPU: colour filter on the figure", true, body(layer, "private void drawNpc(").contains("npcPaint.setColorFilter(lightFilter());"));
+        expect("CPU: none while off", true, body(layer, "private android.graphics.ColorFilter lightFilter()").contains("if (!NpcGroundSettings.light) {\n            return null;"));
+        String settings = read("src/local/pcphone/NpcGroundSettings.java");
+        expect("switch logged with the intensity", true, settings.contains("\"npc ground light=\" + NpcGround.onOff(wanted.light) + \" intensity=\""));
+        expect("factors reset when off", true, body(settings, "private static void apply(").contains("lightFactors = new float[] {1, 1, 1};"));
+        expect("npc status intensity", true, read("src/local/pcphone/NpcCommand.java").contains(".put(\"npc_light_intensity\""));
+        String page = read("src/local/pcphone/SettingsActivity.java");
+        expect("Settings light row", true, page.contains("noteSwitchRow(NPC_LIGHT_TITLE, stored.getBoolean(NpcGroundSettings.LIGHT_KEY, NpcGround.LIGHT_DEFAULT), \"config npc-light \", NPC_LIGHT_NOTE)"));
+        expect("client help: light", true, read("client/pcphone.js").contains("npc-light on|off"));
+        String readme = read("README.md");
+        expect("README: light switch", true, readme.contains("`pcphone config npc-light on|off`") && readme.contains("`npc_light`"));
+        expect("README: carpet occlusion not built", true, readme.contains("Feet hidden by the carpet"));
     }
 
     private static double[] spread(NpcGround.ProjectedShadow shadow) {

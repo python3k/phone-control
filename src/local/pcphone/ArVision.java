@@ -23,6 +23,7 @@ import com.google.ar.core.CameraConfig;
 import com.google.ar.core.CameraConfigFilter;
 import com.google.ar.core.CameraIntrinsics;
 import com.google.ar.core.Config;
+import com.google.ar.core.LightEstimate;
 import com.google.ar.core.Coordinates2d;
 import com.google.ar.core.DepthPoint;
 import com.google.ar.core.Frame;
@@ -434,6 +435,7 @@ final class ArVision implements Runnable {
                 config.setDepthMode(Config.DepthMode.AUTOMATIC);
                 depth = "AUTOMATIC";
             }
+            config.setLightEstimationMode(Config.LightEstimationMode.AMBIENT_INTENSITY);
             session.configure(config);
             session.setCameraTextureName(texture);
             sensorOrientation = sensorOrientationOf(session);
@@ -488,6 +490,7 @@ final class ArVision implements Runnable {
                     measureSpeed(camera, now);
                 }
                 serveFrame(frame, camera, tracking);
+                readLight(frame);
                 if (gpu) {
                     drawGpu(frame, camera, tracking);
                 }
@@ -506,6 +509,26 @@ final class ArVision implements Runnable {
             giveUpFrameIfLate(now);
             Thread.sleep(pace.sleepMs(System.nanoTime()));
         }
+    }
+
+    // The room's light for the figures, while the light switch is on: ARCore's ambient estimate as a brightness and
+    // tint (NpcGround.lightFactors); the last valid one stays while ARCore has none.
+    private void readLight(Frame frame) {
+        if (!NpcGroundSettings.light) {
+            return;
+        }
+        LightEstimate estimate = frame.getLightEstimate();
+        if (estimate.getState() != LightEstimate.State.VALID) {
+            return;
+        }
+        float[] correction = new float[4];
+        estimate.getColorCorrection(correction, 0);
+        float intensity = estimate.getPixelIntensity();
+        if (Float.isNaN(NpcGroundSettings.lightIntensity)) {
+            AppLog.info(String.format(java.util.Locale.ROOT, "npc ground light=on intensity=%.2f (first estimate)", intensity));
+        }
+        NpcGroundSettings.lightIntensity = intensity;
+        NpcGroundSettings.lightFactors = NpcGround.lightFactors(intensity, correction);
     }
 
     private void runTasks(Session session, Frame frame) {

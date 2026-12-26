@@ -90,11 +90,22 @@ final class ArGlRenderer {
         + "uniform sampler2D u_depth;\n"
         + "uniform float u_occlude;\n"
         + "uniform vec2 u_depthTexel;\n"
+        + "uniform vec3 u_light;\n"
+        + "uniform float u_soften;\n"
+        + "uniform vec2 u_softStep;\n"
         + "varying vec2 v_uv;\n"
         + "varying vec2 v_depthUv;\n"
         + "varying float v_depth;\n"
         + "void main() {\n"
-        + "  vec4 color = texture2D(u_picture, v_uv) * u_alpha;\n"
+        + "  vec4 picture = texture2D(u_picture, v_uv);\n"
+        + "  if (u_soften > 0.5) {\n"
+        + "    vec2 across = vec2(u_softStep.x, 0.0);\n"
+        + "    vec2 down = vec2(0.0, u_softStep.y);\n"
+        + "    picture = picture * 0.5 + (texture2D(u_picture, v_uv + across) + texture2D(u_picture, v_uv - across)\n"
+        + "      + texture2D(u_picture, v_uv + down) + texture2D(u_picture, v_uv - down)) * 0.125;\n"
+        + "  }\n"
+        + "  picture.rgb = min(picture.rgb * u_light, vec3(picture.a));\n"
+        + "  vec4 color = picture * u_alpha;\n"
         + ArOcclusion.shaderLines()
         + "  if (u_outlined > 0.5) {\n"
         + "    vec2 fromStart = v_uv * u_size;\n"
@@ -140,6 +151,7 @@ final class ArGlRenderer {
         ArOcclusion.shaderLines());
     private static final float[] FIGURE_UV = {0, 1, 1, 1, 0, 0, 1, 0};
     private static final float LOST_ALPHA = 0.5f;
+    private static final float[] NO_LIGHT_CHANGE = {1, 1, 1};
     private static final float OUTLINE_DP = 1.5f;
     private static final float DASH_DP = 6f;
     private static final float GAP_DP = 4f;
@@ -369,6 +381,10 @@ final class ArGlRenderer {
         GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_alpha"), tracking ? 1f : LOST_ALPHA);
         GLES20.glUniform3f(GLES20.glGetUniformLocation(figureProgram, "u_dash"), dash[0], dash[1], dash[2]);
         GLES20.glUniform1i(GLES20.glGetUniformLocation(figureProgram, "u_picture"), 0);
+        boolean matchLight = NpcGroundSettings.light;
+        float[] light = matchLight ? NpcGroundSettings.lightFactors : NO_LIGHT_CHANGE;
+        GLES20.glUniform3f(GLES20.glGetUniformLocation(figureProgram, "u_light"), light[0], light[1], light[2]);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_soften"), matchLight ? 1f : 0f);
         useDepth(figureProgram);
         for (Figure figure : figures) {
             Integer texture = textureOf(figure.picture);
@@ -394,8 +410,11 @@ final class ArGlRenderer {
             }
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
             GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_outlined"), figure.outlined ? 1f : 0f);
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(figureProgram, "u_size"),
-                (float) Math.hypot(sprite[2] - sprite[0], sprite[3] - sprite[1]), (float) Math.hypot(sprite[4] - sprite[0], sprite[5] - sprite[1]));
+            float across = (float) Math.hypot(sprite[2] - sprite[0], sprite[3] - sprite[1]);
+            float tall = (float) Math.hypot(sprite[4] - sprite[0], sprite[5] - sprite[1]);
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(figureProgram, "u_size"), across, tall);
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(figureProgram, "u_softStep"),
+                NpcGround.SOFTEN_PX / Math.max(1f, across), NpcGround.SOFTEN_PX / Math.max(1f, tall));
             drawFigureStrip();
         }
         GLES20.glDisable(GLES20.GL_BLEND);
