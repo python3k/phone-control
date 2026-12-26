@@ -38,14 +38,6 @@ public class SettingsActivity extends Activity {
     static final String AR_STEADY_NOTE = "Only while AR is drawn with the graphics chip. Evens out shaking; the picture is cropped a little at the edges.";
     static final String DEBUG_LOG_TITLE = "Diagnostic log lines";
     static final String DEBUG_LOG_NOTE = "Measurement lines in the app log (pcphone log), such as AR speed and memory. Errors and state changes are always logged.";
-    static final String NPC_SHADOW_TITLE = "Figure shadow on the floor";
-    static final String[] NPC_SHADOW_CHOICES = {NpcGround.SHADOW_OFF, NpcGround.SHADOW_SOFT, NpcGround.SHADOW_CORE};
-    static final String NPC_FEET_TRIM_TITLE = "Figures stand on their real feet";
-    static final String NPC_FEET_TRIM_NOTE = "Stands each figure on the placing dot by the bottom centre of its cut-out, sunk a touch into the floor. Nothing is cropped.";
-    static final String NPC_LIGHT_TITLE = "Match figures to the room's light";
-    static final String NPC_LIGHT_NOTE = "Brightness and tint from ARCore's light estimate, never very dark. With the graphics chip the figure is also softened a little.";
-    static final String NPC_CHIPS_TITLE = "Test buttons for the figure effects";
-    static final String NPC_CHIPS_NOTE = "A row of chips at the top of the camera pane while a figure stands: Shadow, Feet, Light and All (before and after).";
     static final String AR_OCCLUSION_NOTE = "Only while AR is drawn with the graphics chip. Parts of a figure behind real things are hidden, from ARCore's depth.";
 
     private LinearLayout rows;
@@ -147,10 +139,6 @@ public class SettingsActivity extends Activity {
         rows.addView(noteSwitchRow(AR_GPU_TITLE, stored.getBoolean(ArDrawSettings.GPU_KEY, ArDrawSettings.GPU_DEFAULT), "config ar-gpu ", AR_GPU_NOTE));
         rows.addView(noteSwitchRow(AR_STEADY_TITLE, stored.getBoolean(ArDrawSettings.STEADY_KEY, ArDrawSettings.STEADY_DEFAULT), "config ar-steady ", AR_STEADY_NOTE));
         rows.addView(noteSwitchRow(AR_OCCLUSION_TITLE, stored.getBoolean(ArDrawSettings.OCCLUSION_KEY, ArDrawSettings.OCCLUSION_DEFAULT), "config ar-occlusion ", AR_OCCLUSION_NOTE));
-        rows.addView(choiceRow(NPC_SHADOW_TITLE, stored.getString(NpcGroundSettings.SHADOW_KEY, NpcGround.SHADOW_DEFAULT), NPC_SHADOW_CHOICES, "config npc-shadow "));
-        rows.addView(noteSwitchRow(NPC_FEET_TRIM_TITLE, stored.getBoolean(NpcGroundSettings.FEET_TRIM_KEY, NpcGround.FEET_TRIM_DEFAULT), "config npc-feet-trim ", NPC_FEET_TRIM_NOTE));
-        rows.addView(noteSwitchRow(NPC_LIGHT_TITLE, stored.getBoolean(NpcGroundSettings.LIGHT_KEY, NpcGround.LIGHT_DEFAULT), "config npc-light ", NPC_LIGHT_NOTE));
-        rows.addView(noteSwitchRow(NPC_CHIPS_TITLE, stored.getBoolean(NpcGroundSettings.CHIPS_KEY, NpcGround.CHIPS_DEFAULT), "config npc-ground-chips ", NPC_CHIPS_NOTE));
         rows.addView(text("Diagnostics", 19, TEXT));
         rows.addView(noteSwitchRow(DEBUG_LOG_TITLE, stored.getBoolean(AppLog.DEBUG_LINES_KEY, AppLog.DEBUG_LINES_DEFAULT), "config debug-log ", DEBUG_LOG_NOTE));
         rows.addView(clearChatsRow());

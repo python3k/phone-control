@@ -2031,7 +2031,7 @@ public class VoiceService extends Service {
         broadcast(event("state"));
     }
 
-    // config npc-shadow off|soft|core, npc-feet-trim on|off, npc-light on|off, npc-ground-chips on|off, npc-ground-debug on|off.
+    // Hidden debug switches: config npc-shadow off|soft|core, npc-feet-trim on|off, npc-light on|off, npc-ground-debug on|off.
     private void setNpcGround(String line) {
         int space = line.indexOf(' ');
         String command = space < 0 ? line : line.substring(0, space);
@@ -2435,7 +2435,6 @@ public class VoiceService extends Service {
         builder.put("npc_shadow", NpcGroundSettings.shadow);
         builder.put("npc_feet_trim", NpcGroundSettings.feetTrim);
         builder.put("npc_light", NpcGroundSettings.light);
-        builder.put("npc_ground_chips", NpcGroundSettings.chips);
         builder.put("camera_steady", CameraSteady.on(this));
         builder.put("debug_log", AppLog.debugLinesOn());
         builder.put("camera_stabilization", CameraSteady.applied);

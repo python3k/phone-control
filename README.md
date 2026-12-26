@@ -756,8 +756,13 @@ How it works:
   picture and a tap places where the finger is. The pane's overlay and taps get the shift with each pane frame (about
   15 a second), GL with every camera frame. While tracking is lost the crop stays and the shift is 0. The log has
   `ar steady on|off`; `pcphone status` shows `ar_steady` (the switch), `pcphone npc status` also `ar_steadying`.
-- Touching the ground: figures are flat pictures, so without help they seem to float above the floor. Each effect has
-  its own switch, so they can be compared in the app. They act at once, in both drawing paths.
+- Touching the ground: figures are flat pictures, so without help they seem to float above the floor. The effects below
+  are always on, in both drawing paths; the app shows no switches for them (no Settings rows, no chips). Each has a
+  hidden `pcphone config` switch for debugging only, which acts at once and is kept (except the debug view). A build
+  whose grounding settings version (`npc_ground_version`, now 1) is newer than the stored one resets the stored shadow,
+  feet trim and light values to the defaults once at start (so a value left off by the earlier test chips does not stay
+  off) and removes the chips' old keys; the log has `npc ground settings reset to the defaults (version A to B)`. Later
+  config changes are honoured.
   - Contact band: once per picture (`NpcGround.contactOf`, kept by `NpcFeet` while the picture lives) the cut-out is
     read row by row. A row counts when it has a run of opaque pixels (alpha over half) at least 1 percent of the width
     (at least 3 px) long and its neighbour towards the figure has one too, so stray specks, a one-pixel line and a faint
@@ -767,52 +772,42 @@ How it works:
     band reaches. The log has `npc ground contact=B px band, width=W, anchor=X across N px up (id=I)` once per picture
     (B the band's rows, W its extent as a share of the width, X the figure's centre as a share of the width, N the
     anchor's height above the picture's bottom).
-  - Contact shadow: Settings, Camera, "Figure shadow on the floor" (`pcphone config npc-shadow off|soft|core`, soft by
-    default). A soft dark shadow shaped like the contact band lies flat on the floor plane through each figure's anchor,
-    drawn before every figure (so it never covers one). Its footprint is the band's extent plus a margin each side (a
-    quarter of the extent, at least 6 percent of the figure's height), centred under the band as the figure stands, and
-    about a third as deep (10 to 30 percent of the height), along the view, so the camera model gives it its perspective. A
-    128 x 32 alpha mask (`NpcGround.shadowMask`, made once per picture and style) holds its shape: for each footprint
-    column the band's closeness to the floor, blurred sideways, and a falloff away from the contact line (through the
-    anchor), shorter in front than behind, fading to nothing at every edge. Soft is at most 0.55 dark; core adds a
-    narrower darker core up to 0.75. So a seated figure gets a long shadow along its dress, a standing one a short one
-    under its feet, and feet at one side darken that side. The GPU path draws the mask as a texture on an 8 x 8 grid of
-    the footprint, each point through the camera model, with the figures' occlusion (`ArGlRenderer.drawShadows`); the
-    CPU path maps the mask picture onto the footprint's four projected corners with a perspective matrix
-    (`DrawingLayer.drawShadows`). A figure's lean turns it around its anchor, so the shadow stays where it is. Faded
-    while tracking is lost. The log has `npc ground shadow=off|soft|core` on every change; `pcphone status` and
-    `pcphone npc status` show `npc_shadow`.
-  - Where a figure stands: Settings, Camera, "Figures stand on their real feet" (`pcphone config npc-feet-trim on|off`,
-    on by default). The cut-out is trimmed to pixels at least slightly opaque, so a soft haze under the feet can leave
-    transparent rows below them and the figure then stood above the dot. The anchor (the placing dot) takes the
-    horizontal centre of the figure's whole opaque width, not of the feet (feet at one side would put the figure off),
-    and the lowest robust opaque row raised by 1.5 percent of the figure's height, so the figure sinks a touch into the
-    floor instead of hovering. The picture is drawn moved so that point stands on the dot (nothing is cropped, the lean
-    turns around it). A margin over 40 percent of the height is not trusted and moves nothing down. With the trim off,
-    the picture's bottom centre stands on the dot and the shadow still lies under the band. The log has
-    `npc ground feet-trim=on|off (offset N px for id=I)`, for every placed figure, on every change; status
-    `npc_feet_trim`.
+  - Contact shadow: hidden switch `pcphone config npc-shadow off|soft|core` (soft by default). A soft dark shadow shaped
+    like the contact band lies flat on the floor plane through each figure's anchor, drawn before every figure (so it
+    never covers one). Its footprint is the band's extent plus a margin each side (a quarter of the extent, at least 6
+    percent of the figure's height), centred under the band as the figure stands, and about a third as deep (10 to 30
+    percent of the height), along the view, so the camera model gives it its perspective. A 128 x 32 alpha mask
+    (`NpcGround.shadowMask`, made once per picture and style) holds its shape: for each footprint column the band's
+    closeness to the floor, blurred sideways, and a falloff away from the contact line (through the anchor), shorter in
+    front than behind, fading to nothing at every edge. Soft is at most 0.55 dark; core adds a narrower darker core up
+    to 0.75. So a seated figure gets a long shadow along its dress, a standing one a short one under its feet, and feet
+    at one side darken that side. The GPU path draws the mask as a texture on an 8 x 8 grid of the footprint, each point
+    through the camera model, with the figures' occlusion (`ArGlRenderer.drawShadows`); the CPU path maps the mask
+    picture onto the footprint's four projected corners with a perspective matrix (`DrawingLayer.drawShadows`). A
+    figure's lean turns it around its anchor, so the shadow stays where it is. Faded while tracking is lost. The log has
+    `npc ground shadow=off|soft|core` on every change; `pcphone status` and `pcphone npc status` show `npc_shadow`.
+  - Where a figure stands: hidden switch `pcphone config npc-feet-trim on|off` (on by default). The cut-out is trimmed
+    to pixels at least slightly opaque, so a soft haze under the feet can leave transparent rows below them and the
+    figure then stood above the dot. The anchor (the placing dot) takes the horizontal centre of the figure's whole
+    opaque width, not of the feet (feet at one side would put the figure off), and the lowest robust opaque row raised
+    by 1.5 percent of the figure's height, so the figure sinks a touch into the floor instead of hovering. The picture
+    is drawn moved so that point stands on the dot (nothing is cropped, the lean turns around it). A margin over 40
+    percent of the height is not trusted and moves nothing down. With the trim off, the picture's bottom centre stands
+    on the dot and the shadow still lies under the band. The log has `npc ground feet-trim=on|off (offset N px for
+    id=I)`, for every placed figure, on every change; status `npc_feet_trim`.
   - Debug: `pcphone config npc-ground-debug on|off` (off by default, temporary, not kept after a restart) draws each
     shadow fully black over its whole footprint and the contact band's outline in cyan over each figure, in both
     drawing paths, to prove on the phone that the shadow renders. The log has `npc ground debug=on|off`; `pcphone npc
     status` shows `npc_ground_debug`.
-  - Match light: Settings, Camera, "Match figures to the room's light" (`pcphone config npc-light on|off`, on by
-    default). ARCore's ambient light estimate is always configured (`AMBIENT_INTENSITY`, the cheap mode, so the switch
-    acts at once); while the switch is on, each fresh frame's valid estimate gives a brightness (pixel intensity against
-    middle grey 0.466, kept within 0.5 to 1.2) and a tint (the colour correction, green 1, at full strength), each
-    colour's factor kept within 0.6 to 1.25 (`NpcGround.lightFactors`), so a figure never goes very dark. The GPU
-    path scales the figure's colours in its shader and softens it slightly (a fixed 0.8 screen pixel blur); the CPU
-    path applies the same scale with a colour filter but does not soften. The log has `npc ground light=on|off
-    intensity=X` on every change and `npc ground light=on intensity=X (first estimate)`; status `npc_light`, and
-    `pcphone npc status` also `npc_light_intensity` (the last estimate, null before the first).
-  - Test chips: while at least one figure is placed, a row of four chips sits at the top of the camera pane (also in
-    full screen), centred between the figure list and the button column, one line below the AR chip: "Shadow soft"
-    (each tap cycles off, soft, core), "Feet", "Light" and "All". Yellow is on, grey off. "All" switches every effect
-    off and keeps the choice, and a second tap brings that choice back (the defaults when none was kept), for a quick
-    before and after. The chips write the same settings as `pcphone config` and Settings, so all three stay in step
-    (`NpcGroundChips`, `NpcGroundSettings`). The row scrolls sideways when the pane is too narrow. Settings, Camera,
-    "Test buttons for the figure effects" (`pcphone config npc-ground-chips on|off`, on by default on this branch)
-    hides the row; status `npc_ground_chips`. The log has `npc ground all off` or `npc ground all back to S,F,L`.
+  - Match light: hidden switch `pcphone config npc-light on|off` (on by default). ARCore's ambient light estimate is
+    always configured (`AMBIENT_INTENSITY`, the cheap mode, so the switch acts at once); while the switch is on, each
+    fresh frame's valid estimate gives a brightness (pixel intensity against middle grey 0.466, kept within 0.5 to 1.2)
+    and a tint (the colour correction, green 1, at full strength), each colour's factor kept within 0.6 to 1.25
+    (`NpcGround.lightFactors`), so a figure never goes very dark. The GPU path scales the figure's colours in its shader
+    and softens it slightly (a fixed 0.8 screen pixel blur); the CPU path applies the same scale with a colour filter
+    but does not soften. The log has `npc ground light=on|off intensity=X` on every change and `npc ground light=on
+    intensity=X (first estimate)`; status `npc_light`, and `pcphone npc status` also `npc_light_intensity` (the last
+    estimate, null before the first).
   - Feet hidden by the carpet (the real floor covering the soles) would need depth occlusion at the feet. Not possible
     on this phone: its depth from motion is far too coarse at floor level (measured earlier), so it is not built.
 - Fallback: when the GL context cannot draw on screen or its programs fail, or screens keep failing while AR runs, the
