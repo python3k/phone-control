@@ -99,7 +99,6 @@ public class ConversationActivity extends Activity {
     private static final int PANE_RING_DP = 3;
     private static final int PANE_RING = 0xFFFFD400;
     private static final float DISABLED_ALPHA = 0.35f;
-    private static final long UNDO_BAR_MS = 5000;
     private static final int HEADER_TOP_DP = 8;
     // The header's top padding before; the camera pane's bottom stays where this left it.
     private static final int OLD_HEADER_TOP_DP = 28;
@@ -120,8 +119,6 @@ public class ConversationActivity extends Activity {
     private View rotateButton;
     private View fullscreenButton;
     private View eraserButton;
-    private LinearLayout undoBar;
-    private final Runnable hideUndoBar = this::hideUndoBar;
     private GlyphView fullscreenIcon;
     private final PaneFullscreen fullscreen = new PaneFullscreen();
     private TextView npcFix;
@@ -767,7 +764,6 @@ public class ConversationActivity extends Activity {
         cameraPane.addView(buttons, right);
         cameraPane.addView(npcTray(), npcTrayPlace());
         cameraPane.addView(npcFixButton(), npcFixPlace(false));
-        cameraPane.addView(undoBar(), npcFixPlace(false));
         cameraPane.addView(zoomLabel(), zoomLabelPlace());
         cameraPane.addView(arBadge(), arBadgePlace());
         showRotateButton();
@@ -789,20 +785,11 @@ public class ConversationActivity extends Activity {
         return eraserButton;
     }
 
-    // Behaviour C1: all figures go at once and "All figures removed · Undo" shows for UNDO_BAR_MS; the tray's undo
-    // arrow brings them back later too.
+    // A full cleanse: all figures and the whole undo/redo history go, and the tray chip says so for TRAY_NOTE_MS.
     private void removeFigure() {
-        if (!NpcStage.shared.removeAll()) {
-            return;
+        if (NpcStage.shared.removeAll()) {
+            flashTrayNote(NpcStage.REMOVED_TEXT);
         }
-        undoBar.setVisibility(View.VISIBLE);
-        undoBar.removeCallbacks(hideUndoBar);
-        undoBar.postDelayed(hideUndoBar, UNDO_BAR_MS);
-    }
-
-    private void hideUndoBar() {
-        undoBar.removeCallbacks(hideUndoBar);
-        undoBar.setVisibility(View.GONE);
     }
 
     private void undoFigures() {
@@ -823,31 +810,6 @@ public class ConversationActivity extends Activity {
         npcTray.removeCallbacks(endTrayNote);
         npcTray.postDelayed(endTrayNote, TRAY_NOTE_MS);
         showNpcTray();
-    }
-
-    private View undoBar() {
-        undoBar = new LinearLayout(this);
-        undoBar.setOrientation(LinearLayout.HORIZONTAL);
-        undoBar.setGravity(Gravity.CENTER_VERTICAL);
-        undoBar.setPadding(dp(16), 0, dp(4), 0);
-        GradientDrawable look = new GradientDrawable();
-        look.setColor(0xE0202030);
-        look.setCornerRadius(dp(TOUCH_TARGET_DP / 2));
-        undoBar.setBackground(look);
-        undoBar.addView(text(NpcStage.REMOVED_TEXT + " \u00B7", 14, Color.WHITE));
-        TextView undo = text("Undo", 15, Color.parseColor("#FFB4A9"));
-        undo.setGravity(Gravity.CENTER);
-        undo.setMinHeight(dp(TOUCH_TARGET_DP));
-        undo.setMinWidth(dp(TOUCH_TARGET_DP));
-        undo.setPadding(dp(12), 0, dp(12), 0);
-        undo.setContentDescription("Undo remove all figures");
-        undo.setOnClickListener(view -> {
-            hideUndoBar();
-            undoFigures();
-        });
-        undoBar.addView(undo);
-        undoBar.setVisibility(View.GONE);
-        return undoBar;
     }
 
     // While a placed figure follows drags: a red "Fix here" pill; once fixed nothing shows.
@@ -1248,9 +1210,6 @@ public class ConversationActivity extends Activity {
         if ((eraserButton.getVisibility() == View.VISIBLE) != figure) {
             eraserButton.setVisibility(figure ? View.VISIBLE : View.GONE);
             paneButtons.requestLayout();
-        }
-        if (figure && undoBar.getVisibility() == View.VISIBLE) {
-            hideUndoBar();
         }
         cameraDrawing.invalidate();
     }

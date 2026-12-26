@@ -30,7 +30,7 @@ import java.util.concurrent.Executors;
 // stands first. The latest placed figure stays movable: a tap or a one-finger drag anywhere on the picture re-anchors
 // its feet on the surface under the finger, where the yellow placing dot shows (no new cut-out), a pinch sets its
 // height and a twist leans it, until Fix here. Undo and redo step through one linear history of whole scenes (attach,
-// place, move, pinch, Fix, eraser, tray X); a new action drops the redo steps. The eraser wipes all figures as one step.
+// place, move, pinch, Fix, tray X); a new action drops the redo steps. The eraser wipes all figures and the history.
 // A long press does nothing. A figure waiting or placed, or a step to undo or redo, asks the camera for AR by itself.
 // Nothing here reaches the AI or the disk: it goes when the conversation or session ends, the camera turns off or the
 // pane closes, and (for placed ones and the history) when AR ends. Main thread only, except the status getters,
@@ -245,14 +245,13 @@ final class NpcStage {
         return figuresNow;
     }
 
-    // The eraser: every figure goes at once (their anchors too, and a running cut-out), as one step undo brings back.
-    // False when there was nothing to remove.
+    // The eraser, a full cleanse: every figure goes at once (their anchors too, and a running cut-out) and the whole
+    // undo/redo history with them, so nothing can be undone or redone. False when there was nothing to remove.
     boolean removeAll() {
         if (!hasFigure()) {
             return false;
         }
-        List<Shot> before = snapshot();
-        int count = before.size();
+        int count = placed.size() + (pending != null ? 1 : 0);
         endGestures();
         generation++;
         pending = null;
@@ -265,8 +264,8 @@ final class NpcStage {
         unanchored.clear();
         publishPlaced();
         forgetMovable();
-        history.record(before);
-        AppLog.info("npc removed all: " + count + " (eraser)");
+        history.clear();
+        AppLog.info("npc removed all: " + count + " and the history (eraser)");
         show(State.IDLE, "");
         return true;
     }

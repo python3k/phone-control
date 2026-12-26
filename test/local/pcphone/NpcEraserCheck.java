@@ -5,8 +5,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 
-// The eraser (T1, C1): the last pane button, only while a figure exists, removes all figures at once as one undoable
-// step; "All figures removed · Undo" shows for 5 s and Undo (or the tray's undo arrow later) brings them all back.
+// The eraser (T1): the last pane button, only while a figure exists, is a full cleanse: all figures and the whole
+// undo/redo history go at once, nothing can be undone or redone, and the tray chip reads "All figures removed".
 public final class NpcEraserCheck {
 
     private static int checks;
@@ -15,8 +15,7 @@ public final class NpcEraserCheck {
     public static void main(String[] args) {
         buttonOnlyWithAFigure();
         removesAllAtOnce();
-        undoRestores();
-        barGoesAfterFiveSeconds();
+        historyGoesToo();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -50,36 +49,25 @@ public final class NpcEraserCheck {
         expect("every anchor detached", true, remove.contains("for (Long id : new ArrayList<>(placed.keySet())) {\n            CameraService.npcRemove(id);") && remove.contains("placed.clear();"));
         expect("a waiting figure goes too", true, remove.contains("pending = null;"));
         expect("pending placements and a running cut-out are dropped", true, remove.contains("generation++;"));
-        expect("one step in the history, recorded before", true, remove.contains("List<Shot> before = snapshot();") && remove.contains("history.record(before);"));
-        expect("nothing to remove: no step", true, remove.indexOf("if (!hasFigure()) {\n            return false;") < remove.indexOf("history.record(before);"));
         expect("the stage reports the change", true, remove.contains("show(State.IDLE, \"\");"));
+        expect("nothing to remove: nothing happens", true, remove.contains("if (!hasFigure()) {\n            return false;"));
         String page = read("src/local/pcphone/ConversationActivity.java");
-        expect("tap removes all and shows the bar", true, body(page, "private void removeFigure()").contains("NpcStage.shared.removeAll()")
-            && body(page, "private void removeFigure()").contains("undoBar.setVisibility(View.VISIBLE);"));
-        expect("bar text", true, stage.contains("REMOVED_TEXT = \"All figures removed\"") && body(page, "private View undoBar()").contains("\"Undo\""));
+        expect("tap removes all and says so in the tray chip", true, body(page, "private void removeFigure()").contains("if (NpcStage.shared.removeAll()) {\n            flashTrayNote(NpcStage.REMOVED_TEXT);"));
+        expect("text", true, stage.contains("REMOVED_TEXT = \"All figures removed\""));
     }
 
-    private static void undoRestores() {
-        String page = read("src/local/pcphone/ConversationActivity.java");
-        expect("Undo on the bar is the history's undo", true, body(page, "private View undoBar()").contains("hideUndoBar();\n            undoFigures();"));
+    // A full cleanse: the history goes too, so neither arrow can bring anything back, and AR stops as nothing wants it.
+    private static void historyGoesToo() {
         String stage = read("src/local/pcphone/NpcStage.java");
-        String apply = body(stage, "private void apply(");
-        expect("each placed figure comes back with its height, lean and state", true,
-            apply.contains("new Placed(shot.figure, shot.feet, shot.frontAzimuth, shot.guessed, shot.heightM, shot.leanDegrees)")
-                && apply.contains("if (shot.movable) {\n                movableId = shot.figure.id;"));
-        expect("anchored again at its world point", true, apply.contains("anchor(id, placed.get(id).feet);"));
-        String ar = read("src/local/pcphone/ArVision.java");
-        expect("a new anchor at the same point", true, body(ar, "void restoreNpc(").contains("session.createAnchor(Pose.makeTranslation(feet[0], feet[1], feet[2]))"));
-        expect("AR stays on while a step can be undone, so the world points stay valid", true,
-            body(stage, "private void changed()").contains("|| history.canUndo() || history.canRedo();"));
-    }
-
-    private static void barGoesAfterFiveSeconds() {
+        String remove = body(stage, "boolean removeAll()");
+        expect("the whole history is cleared", true, remove.contains("history.clear();"));
+        expect("the eraser is not a step", false, remove.contains("history.record("));
+        expect("the history is cleared before the stage reports, so the arrows grey out", true,
+            remove.indexOf("history.clear();") < remove.indexOf("show(State.IDLE, \"\");"));
+        expect("AR is wanted only by figures, a cut-out, a placement or a step", true,
+            body(stage, "private void changed()").contains("boolean wanted = pending != null || state == State.CUTTING || state == State.PLACING || !placed.isEmpty()\n            || history.canUndo() || history.canRedo();"));
         String page = read("src/local/pcphone/ConversationActivity.java");
-        expect("hidden after 5 s", true, body(page, "private void removeFigure()").contains("undoBar.postDelayed(hideUndoBar, UNDO_BAR_MS);")
-            && page.contains("UNDO_BAR_MS = 5000;"));
-        expect("hiding keeps the history (the arrow still undoes)", false, body(page, "private void hideUndoBar()").contains("NpcStage"));
-        expect("Undo touch target 48dp", true, body(page, "private View undoBar()").contains("undo.setMinHeight(dp(TOUCH_TARGET_DP));"));
+        expect("no Undo bar any more", false, page.contains("undoBar") || page.contains("Undo remove"));
     }
 
     private static String body(String source, String signature) {

@@ -536,7 +536,7 @@ How to use it:
    gives way to the new photo. There is no limit on the number of figures.
 9. Undo and redo: the two arrow buttons (↶ and ↷, 48 dp) at the start of the figure tray step back and forward
    through what you did: attach, place, move (a whole drag is one step, a tap move one step), pinch and twist (one
-   step per two-finger gesture), Fix here, the tray's X and the eraser. Each step brings back the whole scene: every
+   step per two-finger gesture), Fix here and the tray's X. Each step brings back the whole scene: every
    figure with its spot, height, lean and placing or fixed state; figures placed again get a new ARCore anchor at the
    same world point (while AR does not track, the anchor waits and is made once it does). The tray chip reads
    "Undone" or "Redone" for 2 s. An arrow is greyed and does nothing when there is nothing to undo or redo. There is
@@ -544,9 +544,9 @@ How to use it:
    The history keeps the latest 100 steps. Undo while a photo is being cut out cancels that attach.
 10. The eraser (an eraser block over a short line, on a red tinted circle, "Remove all figures") is the last button of
    the pane's column, after full screen, and shows only while a figure exists (waiting, being placed or fixed). A tap
-   removes all figures at once (their anchors go, and a running cut-out) as one step, and a bar "All figures removed ·
-   Undo" shows at the bottom centre for 5 s; its Undo, or the tray's undo arrow later, brings them all back. A long
-   press on the picture does nothing.
+   is a full cleanse: all figures go at once (their anchors too, and a running cut-out) together with the whole
+   undo/redo history, so both arrows grey out and nothing can be brought back; the tray chip reads "All figures
+   removed" for 2 s. AR then stops unless something else wants it. A long press on the picture does nothing.
 11. When no figure is being placed, pinch with two fingers on the picture to zoom (1x to 4x); a small "2.0x" label shows
    while pinching and fades. A pinch never counts as a tap, so it never places or moves a figure. There are no zoom
    buttons.
@@ -564,15 +564,15 @@ How to use it:
     camera turns off, the conversation changes or the keyboard shows. It is only a layout change: the camera, AR and
     the figures carry on, and the rotate button works in both views.
 
-Ways to remove figures: the eraser (all), the tray's X (the one cut out, waiting or being placed), `pcphone npc
+Ways to remove figures: the eraser (all, and the history), the tray's X (the one cut out, waiting or being placed), `pcphone npc
 clear` (all, and the history), and closing the camera: the camera turning off, the conversation pane's camera closing
 (also while the floating camera stays), the conversation or session changing and the app quitting wipe all figures
 and the undo/redo history. Everything lives in memory only: no figure, cut-out or history is written to a file or to
 the preferences (only `pcphone npc height` keeps the starting height).
 
 AR runs while a figure is being cut out, waits to be placed or stands placed, and while a step can be undone or
-redone (the history keeps world points, which are only valid in the same AR session; so after the eraser AR keeps
-running until the camera closes or `pcphone npc clear`). It stops when nothing of that is left, when the camera turns
+redone (the history keeps world points, which are only valid in the same AR session). It stops when nothing of that
+is left (for example after the eraser, which clears the history too), when the camera turns
 off and when the conversation or session ends, unless Scan frame with the AR switch on (AR vision, parked) still
 wants it. If ARCore
 cannot run, the tray reads "AR not available: ..." and the figure cannot be placed. Above walking speed AR pauses
@@ -598,7 +598,7 @@ How it works:
   the 2 m guess): one placement is in flight at a time and the newest finger point waits for it, so moves follow the AR frames; each new
   anchor replaces the old one, which is detached. The app log has `npc placed`, `npc dragged id=N moves=M` and one
   `npc moved` for the final spot, `npc height id=N m=H (pinch)`, `npc lean id=N deg=D (twist)`, `npc fixed`,
-  `npc fixed id=N (new picture)`, `npc removed all: N (eraser)`, `npc undo: figures=F undo=U redo=R` and
+  `npc fixed id=N (new picture)`, `npc removed all: N and the history (eraser)`, `npc undo: figures=F undo=U redo=R` and
   `npc redo: ...`.
 - Several figures and undo/redo: `NpcStage` keeps the placed figures (each with the world point its anchor was made
   at), at most one waiting and at most one movable. `FigureHistory` holds one linear list of whole scenes (lists of

@@ -13,7 +13,7 @@ import java.util.Map;
 
 // Several figures with undo and redo (mockup U3_IN_TRAY): attaching adds a figure and fixes the one being placed;
 // undo and redo step through one linear history of whole scenes (attach, place, move, drag, pinch and twist, Fix,
-// eraser, tray X); a new action drops the redo steps; the arrows sit first in the tray and grey out when there is
+// tray X); a new action drops the redo steps; the eraser clears all figures and the history; the arrows sit first in the tray and grey out when there is
 // nothing to step to; closing the camera or the pane wipes all and the history; nothing goes to disk.
 public final class NpcMultiCheck {
 
@@ -112,7 +112,7 @@ public final class NpcMultiCheck {
         expect("another placement at an equal point is anchored again", Collections.singletonList(1L), AnchorDiff.between(before, equalCopy).anchored);
         Map<Long, float[]> empty = new LinkedHashMap<>();
         expect("eraser: every anchor goes", Arrays.asList(1L, 2L), AnchorDiff.between(before, empty).removed);
-        expect("undo of the eraser: every anchor comes back", Arrays.asList(1L, 2L), AnchorDiff.between(empty, before).anchored);
+        expect("a scene placed again: every anchor comes back", Arrays.asList(1L, 2L), AnchorDiff.between(empty, before).anchored);
     }
 
     private static void attachAdds() {
@@ -143,7 +143,8 @@ public final class NpcMultiCheck {
         expect("the page starts the gesture's step", true, body(page, "private void pinchStart(").contains("NpcStage.shared.shapeStart();"));
         expect("both ends close it", true, body(stage, "void movableHeightDone()").contains("shapeDone();") && body(stage, "void movableLeanDone()").contains("shapeDone();"));
         expect("Fix here: a step", true, body(stage, "void fix()").contains("history.record(snapshot());"));
-        expect("eraser: a step", true, body(stage, "boolean removeAll()").contains("history.record(before);"));
+        expect("eraser: no step, it clears the history", true, body(stage, "boolean removeAll()").contains("history.clear();")
+            && !body(stage, "boolean removeAll()").contains("history.record("));
         expect("tray X: a step when it takes a figure", true, body(stage, "void discardCurrent()").contains("if (takes) {\n            history.record(before);"));
         expect("the scene keeps waiting, movable and fixed figures", true, body(stage, "private List<Shot> snapshot()").contains("one.figure.id == movableId")
             && body(stage, "private List<Shot> snapshot()").contains("new Shot(pending, null, false, pendingHeightM, pendingLeanDegrees, 0, false)"));
