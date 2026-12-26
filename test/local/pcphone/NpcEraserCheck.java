@@ -69,7 +69,7 @@ public final class NpcEraserCheck {
         expect("a waiting figure goes too", true, remove.contains("pending = null;"));
         expect("pending placements are dropped", true, remove.contains("generation++;"));
         expect("offered for undo with height and state", true, remove.contains("undo.offer(taken, nowMs);")
-            && remove.contains("new Removed(one.figure, true, last.getKey() == movableId, one.heightM, one.frontAzimuth, feet)"));
+            && remove.contains("new Removed(one.figure, true, last.getKey() == movableId, one.heightM, one.leanDegrees, one.frontAzimuth, feet)"));
         expect("the stage reports the change (AR stops when nothing wants it)", true, remove.contains("show(State.IDLE, \"\");")
             && body(stage, "private void changed()").contains("boolean wanted = pending != null || state == State.CUTTING || state == State.PLACING || !placed.isEmpty();"));
         String page = read("src/local/pcphone/ConversationActivity.java");
@@ -85,7 +85,7 @@ public final class NpcEraserCheck {
         expect("same spot while AR tracks", true, undo.contains("taken.wasPlaced && taken.feet != null && tracking && CameraService.npcRestore(taken.figure.id, taken.feet,"));
         expect("else waits to be placed again", true, undo.contains("restoreAsPending(ticket, taken);"));
         String restored = body(stage, "private void restored(");
-        expect("height kept", true, restored.contains("new Placed(taken.figure, taken.frontAzimuth, taken.heightM)"));
+        expect("height and lean kept", true, restored.contains("new Placed(taken.figure, taken.frontAzimuth, taken.heightM, taken.leanDegrees)"));
         expect("placing or fixed kept", true, restored.contains("movableId = taken.wasMovable ? taken.figure.id : NONE;"));
         String pending = body(stage, "private void restoreAsPending(");
         expect("as pending, with its height, and says so", true, pending.contains("pending = taken.figure;") && pending.contains("pendingHeightM = taken.heightM;")

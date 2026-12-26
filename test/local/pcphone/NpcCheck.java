@@ -251,8 +251,9 @@ public final class NpcCheck {
         String layer = read("src/local/pcphone/DrawingLayer.java");
         expect("sprites from the current AR view", true, layer.contains("NpcStage.shared.sprites(CameraService.arView())"));
         String draw = body(layer, "private void drawNpc(");
-        expect("feet at the bottom centre", true, draw.contains("postTranslate(-sprite.picture.getWidth() / 2f, -sprite.picture.getHeight())"));
-        expect("scaled to the projected height", true, draw.contains("tall / sprite.picture.getHeight()"));
+        expect("drawn on the shared sprite corners (feet at the bottom centre, projected height, lean)", true,
+            draw.contains("NpcMath.spriteCorners(feetX, feetY, headX, headY, sprite.widthPerHeight(), sprite.leanDegrees)"));
+        expect("the cut-out's corners map onto them", true, draw.contains("npcMatrix.setPolyToPoly(npcSource, 0, npcCorners, 0, 3)"));
         expect("faded while tracking is lost", true, draw.contains("sprite.tracking ? 255 : 128"));
     }
 

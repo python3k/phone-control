@@ -142,24 +142,59 @@ final class NpcMath {
         return new Billboard(feetUp[0], feetUp[1], headUp[0], headUp[1], Math.sqrt(dx * dx + dy * dy + dz * dz));
     }
 
+    // The head turned around the feet by leanDegrees in the screen plane (positive turns clockwise on screen, y down).
+    static double[] leanedHead(double feetX, double feetY, double headX, double headY, double leanDegrees) {
+        double turn = Math.toRadians(leanDegrees);
+        double cos = Math.cos(turn);
+        double sin = Math.sin(turn);
+        double ax = headX - feetX;
+        double ay = headY - feetY;
+        return new double[] {feetX + ax * cos - ay * sin, feetY + ax * sin + ay * cos};
+    }
+
+    // The sprite's rectangle on screen, widthPerHeight as wide as it is tall, leaned around its feet: head left, head
+    // right, feet right, feet left as x, y pairs (the cut-out's top left, top right, bottom right, bottom left). The
+    // canvas, the GL quad and the grab area all use these corners.
+    static double[] spriteCorners(double feetX, double feetY, double headX, double headY, double widthPerHeight,
+                                  double leanDegrees) {
+        double[] head = leanedHead(feetX, feetY, headX, headY, leanDegrees);
+        double ax = head[0] - feetX;
+        double ay = head[1] - feetY;
+        double rightX = -ay * widthPerHeight / 2;
+        double rightY = ax * widthPerHeight / 2;
+        return new double[] {
+            head[0] - rightX, head[1] - rightY,
+            head[0] + rightX, head[1] + rightY,
+            feetX + rightX, feetY + rightY,
+            feetX - rightX, feetY - rightY,
+        };
+    }
+
     // Whether a picture point (in pixels) falls on the billboard drawn widthPerHeight as wide as it is tall; all in
     // pixels of the same picture.
     static boolean covers(double feetX, double feetY, double headX, double headY, double widthPerHeight, double x, double y) {
         return coversNear(feetX, feetY, headX, headY, widthPerHeight, x, y, 0);
     }
 
-    // As covers, with a margin (picture pixels) around the figure's rectangle.
     static boolean coversNear(double feetX, double feetY, double headX, double headY, double widthPerHeight, double x, double y,
                               double margin) {
-        double ax = headX - feetX;
-        double ay = headY - feetY;
+        return coversNear(spriteCorners(feetX, feetY, headX, headY, widthPerHeight, 0), x, y, margin);
+    }
+
+    // Whether a point lies on the rectangle of spriteCorners, or within margin (picture pixels) of it.
+    static boolean coversNear(double[] corners, double x, double y, double margin) {
+        double feetX = (corners[4] + corners[6]) / 2;
+        double feetY = (corners[5] + corners[7]) / 2;
+        double ax = (corners[0] + corners[2]) / 2 - feetX;
+        double ay = (corners[1] + corners[3]) / 2 - feetY;
         double length = Math.sqrt(ax * ax + ay * ay);
         if (length <= 0) {
             return false;
         }
+        double halfWidth = Math.hypot(corners[2] - corners[0], corners[3] - corners[1]) / 2;
         double along = ((x - feetX) * ax + (y - feetY) * ay) / length;
         double across = Math.abs((x - feetX) * ay - (y - feetY) * ax) / length;
-        return along >= -margin && along <= length + margin && across <= length * widthPerHeight / 2 + margin;
+        return along >= -margin && along <= length + margin && across <= halfWidth + margin;
     }
 
     // Compass-like angle (0..360) of the camera around the figure on the ground plane.

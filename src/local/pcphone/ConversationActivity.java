@@ -121,6 +121,7 @@ public class ConversationActivity extends Activity {
     private TextView zoomLabel;
     private final PaneZoom paneZoom = new PaneZoom();
     private final FigurePinch figurePinch = new FigurePinch();
+    private final FigureTwist figureTwist = new FigureTwist();
     private final FigureDrag figureDrag = new FigureDrag();
     private final android.graphics.Matrix pictureMatrix = new android.graphics.Matrix();
     private LinearLayout npcTray;
@@ -849,7 +850,7 @@ public class ConversationActivity extends Activity {
         }
     }
 
-    // A small transient label at the pane's top centre while pinching: the zoom, or the figure's height.
+    // A small transient label at the pane's top centre while pinching: the zoom, or the figure's height and lean.
     private View zoomLabel() {
         zoomLabel = text("", 12, Color.WHITE);
         GradientDrawable chip = new GradientDrawable();
@@ -876,8 +877,8 @@ public class ConversationActivity extends Activity {
         zoomLabel.animate().alpha(0f).setStartDelay(ZOOM_LABEL_MS).setDuration(300).start();
     }
 
-    // Two fingers zoom, or while a figure is being placed set its height; a touch that had two fingers is never a tap,
-    // or a drag. While placing, one finger that starts on or near the figure drags it; a drag is never a tap. A long
+    // Two fingers zoom, or while a figure is being placed pinch its height and twist its lean together; a touch that had
+    // two fingers is never a tap, or a drag. While placing, one finger that starts on or near the figure drags it; a drag is never a tap. A long
     // press does nothing.
     private void touchOnPicture(MotionEvent motion) {
         switch (motion.getActionMasked()) {
@@ -890,7 +891,7 @@ public class ConversationActivity extends Activity {
                     NpcStage.shared.dragEnd();
                 }
                 if (motion.getPointerCount() == 2) {
-                    pinchStart(span(motion));
+                    pinchStart(span(motion), fingerAngle(motion));
                 }
                 break;
             case MotionEvent.ACTION_MOVE:
@@ -898,7 +899,7 @@ public class ConversationActivity extends Activity {
                     && figureDrag.move(motion.getX(), motion.getY(), android.view.ViewConfiguration.get(this).getScaledTouchSlop())) {
                     dragFigureTo(motion.getX(), motion.getY());
                 } else if (motion.getPointerCount() >= 2 && figurePinch.active()) {
-                    figureHeightChanged(figurePinch.heightFor(span(motion)));
+                    figureShapeChanged(figurePinch.heightFor(span(motion)), figureTwist.leanFor(fingerAngle(motion)));
                 } else if (motion.getPointerCount() >= 2 && paneZoom.pinchMove(span(motion))) {
                     zoomChanged();
                 }
@@ -955,10 +956,11 @@ public class ConversationActivity extends Activity {
         NpcStage.shared.dragTo(feet[0], feet[1], frame.rotation);
     }
 
-    private void pinchStart(float span) {
+    private void pinchStart(float span, double fingerAngle) {
         if (NpcStage.shared.placing()) {
             paneZoom.pinchElsewhere();
             figurePinch.start(NpcStage.shared.movableHeightM(), span);
+            figureTwist.start(NpcStage.shared.movableLeanDegrees(), fingerAngle);
         } else {
             paneZoom.pinchStart(span);
         }
@@ -969,16 +971,24 @@ public class ConversationActivity extends Activity {
         if (figurePinch.end()) {
             NpcStage.shared.movableHeightDone();
         }
+        if (figureTwist.end()) {
+            NpcStage.shared.movableLeanDone();
+        }
     }
 
-    private void figureHeightChanged(double metres) {
+    private void figureShapeChanged(double metres, double leanDegrees) {
         NpcStage.shared.setMovableHeight(metres);
+        NpcStage.shared.setMovableLean(leanDegrees);
         cameraDrawing.invalidate();
-        flashZoomLabel(FigurePinch.label(NpcStage.shared.movableHeightM()));
+        flashZoomLabel(FigureTwist.label(NpcStage.shared.movableHeightM(), NpcStage.shared.movableLeanDegrees()));
     }
 
     private static float span(MotionEvent motion) {
         return (float) Math.hypot(motion.getX(0) - motion.getX(1), motion.getY(0) - motion.getY(1));
+    }
+
+    private static double fingerAngle(MotionEvent motion) {
+        return FigureTwist.fingerAngle(motion.getX(0), motion.getY(0), motion.getX(1), motion.getY(1));
     }
 
     private void zoomChanged() {

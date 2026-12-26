@@ -485,20 +485,25 @@ How to use it:
    1.7 m tall by default, and stays put while you walk around; it leaves the picture when you turn away and comes back
    when you turn back. A tap made while AR is still starting is kept (the latest one counts) and placed as soon as AR
    tracks.
-6. Placing: the new figure has a thin dashed yellow outline, the tray reads "Drag to move, pinch to resize, then Fix
-   here" and a red "✓ Fix here" button shows at the bottom centre of the pane. Put one finger on or near the figure
+6. Placing: the new figure has a thin dashed yellow outline, the tray reads "Drag to move, pinch to resize, twist to lean,
+   then Fix here" and a red "✓ Fix here" button shows at the bottom centre of the pane. Put one finger on or near the figure
    and drag: it slides along the floor under the finger, keeping its offset to the finger, re-anchored with ARCore
    about once per AR frame (no new cut-out, nothing uploaded). A plain tap no longer moves it (a tap focuses the
    camera). Pinch with two fingers to make the figure taller or shorter (0.2 m to 5 m, in step with the fingers'
    distance; its feet stay put, it grows upward); a small "1.7 m" label shows while pinching and fades. The height
    belongs to that figure; `pcphone npc height M` only sets the height new figures start with.
+   Twist the two fingers to lean the figure in the picture: it turns around its feet (the feet stay put) by as much as
+   the line between the fingers turns, any angle from -180 to 180 degrees, so it can lean or lie down; it settles on
+   upright and on lying sideways (0 and plus or minus 90 degrees) within 5 degrees. Pinch and twist work in the same
+   gesture, and the label then reads both, e.g. "1.7 m · 35°". The lean belongs to that figure: a drag keeps it and
+   Undo brings it back. The outline and the area a drag can start from turn with it.
    A second finger ends a drag, and a pinch never turns into a drag.
-7. Tap "✓ Fix here" to fix it, for good: it can no longer be dragged or sized, a pinch zooms the camera again, the
+7. Tap "✓ Fix here" to fix it, for good: it can no longer be dragged, sized or leaned, a pinch zooms the camera again, the
    outline goes and nothing shows at the bottom of the pane.
 8. The eraser (an eraser block over a short line, on a red tinted circle, "Remove figure") is the last button of the
    pane's column, after full screen, and shows only while a figure exists (waiting, being placed or fixed). A tap
    removes the figure at once (its anchor goes; AR stops when nothing else wants it) and a bar "Figure removed ·
-   Undo" shows at the bottom centre for 5 s. Undo brings the figure back with its height and its placing or fixed
+   Undo" shows at the bottom centre for 5 s. Undo brings the figure back with its height, its lean and its placing or fixed
    state, anchored at the same spot while AR still tracks; if AR stopped meanwhile it comes back waiting to be placed
    and the tray says "AR stopped: tap a spot to place the figure again". A long press on the picture does nothing.
 9. When no figure is being placed, pinch with two fingers on the picture to zoom (1x to 4x); a small "2.0x" label shows
@@ -545,7 +550,7 @@ How it works:
   anchor is made at that point (the feet). A drag does the same for the same figure at the finger's point (`FigureDrag`):
   one placement is in flight at a time and the newest finger point waits for it, so moves follow the AR frames; each new
   anchor replaces the old one, which is detached. The app log has `npc placed`, `npc dragged id=N moves=M` and one
-  `npc moved` for the final spot, `npc height id=N m=H (pinch)`, `npc fixed`, `npc removed id=N (eraser)` and
+  `npc moved` for the final spot, `npc height id=N m=H (pinch)`, `npc lean id=N deg=D (twist)`, `npc fixed`, `npc removed id=N (eraser)` and
   `npc undo id=N: ...`.
 - Zoom: while no figure is being placed (then the pinch sizes the figure, `FigurePinch`), outside AR the pinch goes to the camera (Camera2 `CONTROL_ZOOM_RATIO` from API 30, else a centred
   `SCALER_CROP_REGION`), times the tele lens's own zoom and within the camera's range; pictures for the AI are zoomed
@@ -566,7 +571,9 @@ How it works:
   A change of the picture's turn clears the draw API's camera shapes, as before.
 - Drawing: each AR frame publishes the anchors' points; the overlay projects the feet and a point the figure's height
   straight above them (world up) through the frame's pose and camera model, and draws the cut-out between them, so it
-  shrinks with distance and turns with the phone's roll. Faded while tracking is lost.
+  shrinks with distance and turns with the phone's roll. The figure's lean then turns that rectangle in the picture
+  around the feet (`NpcMath.spriteCorners`); the outline and the drag's grab area use the same corners. Faded while
+  tracking is lost.
 - Views: each figure keeps a list of pictures by angle around it (0 degrees: the side seen when it was placed); the
   overlay picks the one nearest the camera's current angle. There is one view for now; more can be made ahead of time.
 - AR without vision: a figure cutting, waiting or placed asks the camera service for AR (`NpcStage.wantsAr`,
@@ -580,7 +587,7 @@ How it works:
 Commands: `pcphone npc status|clear|height M` (`height` sets the height new figures start with, 0.1 to 10 m).
 Status fields: `npc_pending`, `npc_placed`, `npc_cutout_ms` (also in `pcphone status`), plus `npc_height_m` (the
 height of the figure being placed, else of the latest placed one, else the starting height), `npc_default_height_m`
-(the starting height), `npc_state`, `npc_message`, `npc_movable` (a placed figure that drags and pinches still move and
+(the starting height), `npc_lean_deg` (the lean of the same figure, degrees, clockwise positive), `npc_state`, `npc_message`, `npc_movable` (a placed figure that drags and pinches still move and
 size), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fills the screen) in `pcphone npc status`.
 
 Performance: every 10 s while AR runs, beside the `ar heap MB` line, the app log has
@@ -595,7 +602,7 @@ before the next frame is due (the interval learned from the timestamps, at least
 to `frames`. `pcphone npc status` shows the latest interval as `ar_fps`, `ar_update_fps`, `ar_frame_fps`,
 `ar_cpu_pct`, `ar_ms_update`, `ar_ms_picture` and `ar_ms_draw` (averages; they keep their last values after AR ends).
 
-Known limits: one figure per upload; only the latest placed figure can be moved or sized, and only until it is fixed; the cut-out keeps every salient thing in
+Known limits: one figure per upload; only the latest placed figure can be moved, sized or leaned, and only until it is fixed; the cut-out keeps every salient thing in
 busy pictures; feet go where you tap or drag, so aim at the floor; the figure is flat (a billboard), with no shadow or occlusion;
 the APK grows by about 176 MB (model) plus the runtime, and the model takes about as much again in the app's files.
 
