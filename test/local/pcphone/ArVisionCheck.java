@@ -279,7 +279,7 @@ public final class ArVisionCheck {
     }
 
     private static ArCapture capture(float[] pose, int turn, short[] depth) {
-        return new ArCapture(pose, MODEL, turn, depth, depth == null ? 0 : 160, depth == null ? 0 : 120);
+        return new ArCapture(pose, MODEL, turn, depth, depth == null ? 0 : 160, depth == null ? 0 : 120, ArDepthCrop.WHOLE);
     }
 
     // A camera at (x, y, z), turned yaw degrees to the left about world up (column-major, as Pose.toMatrix).

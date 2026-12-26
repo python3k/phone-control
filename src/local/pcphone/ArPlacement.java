@@ -69,13 +69,13 @@ final class ArPlacement {
         if (capture.depth == null) {
             return 0;
         }
-        double near = ArMath.medianDepthM(capture.depth, capture.depthWidth, capture.depthHeight, centre[0], centre[1], DEPTH_WINDOW);
+        double near = capture.depthCrop.medianM(capture.depth, capture.depthWidth, capture.depthHeight, centre[0], centre[1], DEPTH_WINDOW);
         if (near > 0) {
             return near;
         }
         double[] a = ArMath.uprightToSensor(box.x, box.y, capture.turn);
         double[] b = ArMath.uprightToSensor(box.x + box.w, box.y + box.h, capture.turn);
-        return ArMath.medianDepthInBoxM(capture.depth, capture.depthWidth, capture.depthHeight,
+        return capture.depthCrop.medianInBoxM(capture.depth, capture.depthWidth, capture.depthHeight,
             Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]));
     }
 

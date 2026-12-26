@@ -14,6 +14,7 @@ public final class ArSteadyCheck {
     private static final int[] TURNS = {0, 90, 180, 270};
     private static final ArCameraModel MODEL = ArCameraModel.fromPixels(500, 500, 320, 240, 640, 480);
     private static final long FRAME_NS = 33_333_333L;
+    private static final ArDepthCrop WIDE_TEXTURE = ArDepthCrop.fromImageCornersInTexture(new float[] {0, -1f / 6, 1, -1f / 6, 0, 7f / 6, 1, 7f / 6});
 
     public static void main(String[] args) {
         quaternionBasics();
@@ -552,7 +553,7 @@ public final class ArSteadyCheck {
     }
 
     // A tap at a screen point, through the steadied fit, places a world point that is drawn at the same screen point;
-    // its depth image share is the tapped sensor point.
+    // its depth image share is the tapped sensor point inside the 16:9 texture's crop.
     private static void tapPlaceDrawRoundTrip() {
         float[] window = {0f, 0.125f, 1f, 0.875f};
         double[] real = yawPitch(0.25, -0.15);
@@ -572,9 +573,9 @@ public final class ArSteadyCheck {
                 String name = "turn " + turn + " zoom " + zoom;
                 near(name + " drawn at the tap x", tapX, fit.x((float) upright[0]));
                 near(name + " drawn at the tap y", tapY, fit.y((float) upright[1]));
-                float[] depthUv = ArOcclusion.depthUv(new float[] {tapX, tapY}, fit, turn);
+                float[] depthUv = ArOcclusion.depthUv(new float[] {tapX, tapY}, fit, turn, WIDE_TEXTURE);
                 near(name + " depth share x", sensor[0], depthUv[0]);
-                near(name + " depth share y", sensor[1], depthUv[1]);
+                near(name + " depth share y", (sensor[1] - 0.125) / 0.75, depthUv[1]);
             }
         }
         PreviewFrame frame = PreviewFrame.drawnByGpu(480, 640, 90, window, new float[] {0.01f, -0.02f, (float) ArSteady.CROP_ZOOM});

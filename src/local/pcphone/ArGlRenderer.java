@@ -84,6 +84,7 @@ final class ArGlRenderer {
         + "uniform vec3 u_dash;\n"
         + "uniform sampler2D u_depth;\n"
         + "uniform float u_occlude;\n"
+        + "uniform vec2 u_depthTexel;\n"
         + "varying vec2 v_uv;\n"
         + "varying vec2 v_depthUv;\n"
         + "varying float v_depth;\n"
@@ -127,6 +128,7 @@ final class ArGlRenderer {
     private int depthHeight;
     private boolean depthReady;
     private ByteBuffer depthRows;
+    private ArDepthCrop depthCrop = ArDepthCrop.WHOLE;
     private float lastFitWidth;
     private float lastFitHeight;
 
@@ -205,9 +207,14 @@ final class ArGlRenderer {
         System.arraycopy(GlGeometry.clampToUnit(uv), 0, cameraUv, 0, 8);
     }
 
+    // Where CPU image points lie in the depth image (ARCore's mapping of this camera config).
+    void depthCrop(ArDepthCrop crop) {
+        depthCrop = crop;
+    }
+
     // Draws the frame into every shown screen; the number of screens drawn. Throws once screens keep failing.
     // shown: the window of the picture the texture shows (left, top, right, bottom shares); turn: the picture's turn from
-    // the sensor image, which the depth image follows; steady: the steady picture's shift and crop (ArSteady), or null.
+    // the sensor image, which depth sampling turns back before its crop; steady: the steady picture's shift and crop (ArSteady), or null.
     int draw(List<Figure> figures, boolean tracking, int pictureWidth, int pictureHeight, float[] shown, int turn, float[] steady) {
         sweep();
         int drawn = 0;
@@ -324,6 +331,7 @@ final class ArGlRenderer {
         GLES20.glUniform1i(GLES20.glGetUniformLocation(figureProgram, "u_depth"), 1);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_occlude"), depthReady ? 1f : 0f);
         if (depthReady) {
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(figureProgram, "u_depthTexel"), 1f / depthWidth, 1f / depthHeight);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture);
         }
@@ -339,7 +347,7 @@ final class ArGlRenderer {
                 continue;
             }
             float[] at = GlGeometry.pixelsToNdc(sprite, width, height);
-            float[] depthUv = ArOcclusion.depthUv(sprite, fit, turn);
+            float[] depthUv = ArOcclusion.depthUv(sprite, fit, turn, depthCrop);
             figureVertices.clear();
             for (int corner = 0; corner < 4; corner++) {
                 figureVertices.put(at[corner * 2]);
