@@ -47,6 +47,13 @@ public final class ChatImagesCheck {
         expect("two images on one line, second", "two", blocks.get(7).text);
         expect("plain text keeps the caption, not the source", "Intro line\nFirst chart\nBefore\nafter\n![not an image](code.png)\na\nb",
             Markdown.plainText("Intro line\n![First chart](chat-image:" + H1 + ")\nBefore ![](x.png) after\n```\n![not an image](code.png)\n```\n![a](one) ![b](two)"));
+        List<Markdown.Block> example = Markdown.blocks("Write `![caption](file)` to send one. Here: ![real](chat-image:" + H1 + ")");
+        expect("inline code example: blocks", 2, example.size());
+        expect("inline code example stays text", "Write `![caption](file)` to send one. Here:", example.get(0).text);
+        expect("the real image after it", Markdown.Kind.IMAGE, example.get(1).kind);
+        expect("inside inline code", true, Markdown.insideInlineCode("a `![x](y)` b", 3));
+        expect("after inline code", false, Markdown.insideInlineCode("a `c` ![x](y)", 6));
+        expect("a lone backtick opens nothing", false, Markdown.insideInlineCode("a ` ![x](y)", 4));
         expect("an image in a heading shows its caption", "Look: a chart", Markdown.plain("Look: ![a chart](chat-image:" + H1 + ")"));
         expect("spoken never reads a source", "Here. Details are in the chat.", SpokenText.of("Here\n\n![chart](chat-image:" + H1 + ")"));
         expect("a link is still a link", "https://x.org", Markdown.runs("[x](https://x.org)").get(0).link);

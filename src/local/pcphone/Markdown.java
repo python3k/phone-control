@@ -223,12 +223,27 @@ final class Markdown {
         Matcher image = IMAGE.matcher(line);
         int from = 0;
         while (image.find()) {
+            if (insideInlineCode(line, image.start())) {
+                continue;
+            }
             appendText(line.substring(from, image.start()).trim(), paragraph);
             flush(paragraph, blocks);
             blocks.add(new Block(Kind.IMAGE, 0, image.group(2), null, image.group(1).trim()));
             from = image.end();
         }
         appendText(line.substring(from).trim(), paragraph);
+    }
+
+    // True when the position lies inside an inline code span (`...`) of the line: an image there is an example, not
+    // a picture, and stays text.
+    static boolean insideInlineCode(String line, int position) {
+        boolean inside = false;
+        for (int i = 0; i < position; i++) {
+            if (line.charAt(i) == '`' && (inside || line.indexOf('`', i + 1) >= 0)) {
+                inside = !inside;
+            }
+        }
+        return inside;
     }
 
     private static void appendText(String text, StringBuilder paragraph) {

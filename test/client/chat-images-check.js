@@ -115,6 +115,12 @@ server.listen(0, '127.0.0.1', async () => {
   check('text without images sends no image lines', noImages.status === 0 && !connections[0].lines.some((line) => line.startsWith('image-')));
 
   connections = [];
+  const example = await run(['say', 'Write `![caption](file)` to send one, or `--image`. Here: ![x](small.jpg)'], port);
+  const exampleSent = example.status === 0 ? decode(connections[0]) : null;
+  check('an image in inline code stays text, the real one is sent', exampleSent && exampleSent.images.length === 1
+    && exampleSent.payload.text === 'Write `![caption](file)` to send one, or `--image`. Here: ![x](attachment:0)');
+
+  connections = [];
   const edited = await run(['edit', '5', 'New ![x](small.jpg)'], port);
   check('edit succeeds', edited.status === 0 && edited.stdout.trim() === 'edited');
   const editSent = decode(connections[0]);

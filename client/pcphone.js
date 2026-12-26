@@ -809,7 +809,12 @@ function withImages(text, extraPaths) {
       fenced = !fenced;
       return line;
     }
-    return fenced ? line : line.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)\s*\)/g, (all, alt, source) => '![' + alt + '](' + attach(source) + ')');
+    if (fenced) {
+      return line;
+    }
+    // Inline code (`...`) is left as text: an image written there is an example, not a picture to send.
+    return line.split(/(`[^`]*`)/).map((part, i) => i % 2 === 1 ? part
+      : part.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)\s*\)/g, (all, alt, source) => '![' + alt + '](' + attach(source) + ')')).join('');
   });
   const added = extraPaths.map((source) => '![](' + attach(source) + ')');
   const joined = [lines.join('\n')].concat(added.length ? [added.join('\n')] : []).filter((part) => part !== '').join('\n\n');
