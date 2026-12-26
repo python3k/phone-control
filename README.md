@@ -547,6 +547,8 @@ How to use it:
    is a full cleanse: all figures go at once (their anchors too, and a running cut-out) together with the whole
    undo/redo history, so both arrows grey out and nothing can be brought back; the tray chip reads "All figures
    removed" for 2 s. AR then stops unless something else wants it. A long press on the picture does nothing.
+   It stays in the one column: when the column does not fit the pane, the gaps shrink, then the buttons (from 44 dp
+   down to 36 dp), before any button wraps into a second column.
 11. When no figure is being placed, pinch with two fingers on the picture to zoom (1x to 4x); a small "2.0x" label shows
    while pinching and fades. A pinch never counts as a tap, so it never places or moves a figure. There are no zoom
    buttons.
@@ -554,7 +556,7 @@ How to use it:
     Within the chosen one the page follows the phone to either side (turn it over and the page flips 180 degrees),
     even with auto-rotate off. The camera picture, the figures, the vision boxes, the draw API shapes and taps follow
     the screen's actual rotation, so the picture is never upside down. The camera, AR and the figure stay through the
-    turn. In a low landscape pane the buttons wrap into two or three columns.
+    turn. In a low landscape pane, too low even for 36 dp buttons, they wrap into two or three columns at 44 dp.
 13. The full screen button (four corners pointing out, last in the pane's column but for the eraser) makes the camera pane fill the whole screen,
     edge to edge: the title bar, the chat list, the input row and Android's status and navigation bars go (a swipe
     from an edge shows the bars briefly). The pane's buttons, the AR chip and corner symbol, the tray, "Fix here", the

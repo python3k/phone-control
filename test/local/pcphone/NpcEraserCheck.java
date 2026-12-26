@@ -14,6 +14,7 @@ public final class NpcEraserCheck {
 
     public static void main(String[] args) {
         buttonOnlyWithAFigure();
+        staysInTheOneColumn();
         removesAllAtOnce();
         historyGoesToo();
         System.out.println("checks " + checks + ", failures " + failures);
@@ -41,6 +42,33 @@ public final class NpcEraserCheck {
         expect("tilted two-tone block over a line", true, body(glyphs, "private void drawEraser(").contains("canvas.rotate(-45f, 12.5f, 10.5f);")
             && body(glyphs, "private void drawEraser(").contains("canvas.drawPath(rubber, fill);")
             && body(glyphs, "private void drawEraser(").contains("canvas.drawLine(12.5f, 20.5f, 21f, 20.5f, stroke);"));
+    }
+
+    // Nine buttons (eraser included) at 44 dp with 4 dp gaps need 436 dp; a lower pane used to wrap the eraser alone into
+    // a second column at the top right. Now the buttons shrink, down to 36 dp, before anything wraps.
+    private static void staysInTheOneColumn() {
+        expect("room for all at full size: 44", 44, PaneFoldRule.buttonSize(500, 9, 44, 36, 4));
+        expect("a lower half-page pane: they shrink to fit one column", 42, PaneFoldRule.buttonSize(420, 9, 44, 36, 4));
+        expect("shrunk, all nine fit one above the other", 9, PaneFoldRule.rows(420, 9, 42, 4));
+        expect("one column", 1, PaneFoldRule.columns(9, PaneFoldRule.rows(420, 9, PaneFoldRule.buttonSize(420, 9, 44, 36, 4), 4)));
+        expect("without the eraser: full size", 44, PaneFoldRule.buttonSize(420, 8, 44, 36, 4));
+        expect("full screen: full size, one column", 9, PaneFoldRule.rows(850, 9, PaneFoldRule.buttonSize(850, 9, 44, 36, 4), 4));
+        expect("landscape, too low even at 36: full size, wrapped as before", 44, PaneFoldRule.buttonSize(300, 9, 44, 36, 4));
+        String column = read("src/local/pcphone/PaneButtonColumn.java");
+        expect("the column sizes its buttons by the rule", true, column.contains("size = PaneFoldRule.buttonSize(room, shown, buttonSize, smallestSize, narrowestGap);")
+            && column.contains("rows = PaneFoldRule.rows(room, shown, size, narrowestGap);") && column.contains("child.layout(x, y, x + size, y + size);"));
+        String page = read("src/local/pcphone/ConversationActivity.java");
+        expect("smallest pane button 36 dp", true, page.contains("PANE_BUTTON_SMALLEST_DP = 36;")
+            && page.contains("new PaneButtonColumn(this, dp(PANE_BUTTON_DP), dp(PANE_BUTTON_SMALLEST_DP), dp(PANE_BUTTON_GAP_DP), dp(PANE_BUTTON_MIN_GAP_DP));"));
+        expect("no separate spot: defined once, added once (to the column)", 2, count(page, "eraserButton()"));
+    }
+
+    private static int count(String text, String part) {
+        int n = 0;
+        for (int at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1)) {
+            n++;
+        }
+        return n;
     }
 
     private static void removesAllAtOnce() {

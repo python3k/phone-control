@@ -91,6 +91,7 @@ public class ConversationActivity extends Activity {
     private static final int NPC_THUMB_DP = 64;
     private static final long LONG_PRESS_MS = 500;
     private static final int PANE_BUTTON_DP = 44;
+    private static final int PANE_BUTTON_SMALLEST_DP = 36;
     private static final int PANE_BUTTON_GAP_DP = 12;
     private static final int PANE_BUTTON_MIN_GAP_DP = 4;
     private static final int TOUCH_TARGET_DP = 48;
@@ -711,7 +712,7 @@ public class ConversationActivity extends Activity {
         cameraPane.addView(cameraView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         cameraDrawing = new DrawingLayer(this, (width, height) -> shownFit(width, height));
         cameraPane.addView(cameraDrawing, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        PaneButtonColumn buttons = new PaneButtonColumn(this, dp(PANE_BUTTON_DP), dp(PANE_BUTTON_GAP_DP), dp(PANE_BUTTON_MIN_GAP_DP));
+        PaneButtonColumn buttons = new PaneButtonColumn(this, dp(PANE_BUTTON_DP), dp(PANE_BUTTON_SMALLEST_DP), dp(PANE_BUTTON_GAP_DP), dp(PANE_BUTTON_MIN_GAP_DP));
         paneButtons = buttons;
         lensButton = CameraSwitchButton.create(this, 44, true);
         buttons.addButton(lensButton);
@@ -770,7 +771,7 @@ public class ConversationActivity extends Activity {
         return cameraPane;
     }
 
-    // Placement T1: the last button of the column, only while a figure exists, tinted red as a destructive action.
+    // Placement T1: the last button of the one column, only while a figure exists, tinted red as a destructive action.
     private View eraserButton() {
         GlyphView icon = new GlyphView(this);
         icon.setGlyph(GlyphView.Glyph.ERASER);

@@ -31,6 +31,16 @@ final class PaneFoldRule {
         return Math.max(0, Math.min(widestGap, room / (buttons + 1)));
     }
 
+    // One column whenever it can: when the full-size buttons do not fit one above the other, they shrink, down to the
+    // smallest size, before any button wraps into a second column; when even that does not fit, they stay full size.
+    static int buttonSize(int paneHeight, int buttons, int largest, int smallest, int narrowestGap) {
+        if (buttons <= 0 || rows(paneHeight, buttons, largest, narrowestGap) >= buttons) {
+            return largest;
+        }
+        int shrunk = (paneHeight - (buttons + 1) * narrowestGap) / buttons;
+        return shrunk >= smallest ? Math.min(largest, shrunk) : largest;
+    }
+
     // How many buttons fit one above the other with at least the narrowest gap; at least one.
     static int rows(int paneHeight, int buttons, int buttonSize, int narrowestGap) {
         int fit = (paneHeight - narrowestGap) / (buttonSize + narrowestGap);
