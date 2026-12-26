@@ -33,6 +33,7 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
 
     private final Area area;
     private final float density;
+    private int leftClear;
     private final float scaledDensity;
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint words = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -234,6 +235,14 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         canvas.drawText(text, x, baseline, visionWords);
     }
 
+    // The pane's figure list covers the left edge: the vision chip starts right of it (view pixels, 0 when no list).
+    void keepLeftClear(int pixels) {
+        if (pixels != leftClear) {
+            leftClear = pixels;
+            invalidate();
+        }
+    }
+
     private void drawChip(Canvas canvas, String text, int dot, PictureFit fit) {
         visionWords.setTextSize(12 * scaledDensity);
         visionWords.setColor(0xFFFFFFFF);
@@ -241,8 +250,9 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         float pad = 10 * density;
         float inset = 8 * density;
         float dotRoom = dot == 0 ? 0 : 14 * density;
-        String shown = fitted(text, visionWords, fit.width - 2 * inset - 2 * pad - dotRoom);
-        RectF chip = new RectF(fit.left + inset, fit.top + inset, fit.left + inset + visionWords.measureText(shown) + 2 * pad + dotRoom,
+        String shown = fitted(text, visionWords, fit.width - 2 * inset - 2 * pad - dotRoom - Math.max(0, leftClear - fit.left - inset));
+        float left = Math.max(fit.left + inset, leftClear);
+        RectF chip = new RectF(left, fit.top + inset, left + visionWords.measureText(shown) + 2 * pad + dotRoom,
             fit.top + inset + metrics.descent - metrics.ascent + 10 * density);
         visionFill.setColor(VISION_CHIP);
         canvas.drawRoundRect(chip, chip.height() / 2, chip.height() / 2, visionFill);

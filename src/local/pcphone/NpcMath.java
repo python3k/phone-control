@@ -230,6 +230,14 @@ final class NpcMath {
         return across >= -margin && across <= width + margin && along >= -margin && along <= height + margin;
     }
 
+    // The list's order: ids are handed out one up at each attach, so sorting by id is the attach order, whatever a
+    // move, a pick or a removal does to the order a map keeps them in.
+    static java.util.List<Long> attachOrder(java.util.Collection<Long> ids) {
+        java.util.List<Long> sorted = new java.util.ArrayList<>(ids);
+        java.util.Collections.sort(sorted);
+        return sorted;
+    }
+
     // Painter's order: figures are flat pictures, so the farthest from the camera is drawn first and nearer ones cover
     // it; equal distances keep a fixed order by id, so two figures never swap from frame to frame.
     static java.util.List<Long> farthestFirst(java.util.Map<Long, float[]> feet, float[] camera) {

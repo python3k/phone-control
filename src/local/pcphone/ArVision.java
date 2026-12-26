@@ -352,7 +352,7 @@ final class ArVision implements Runnable {
         });
     }
 
-    // Undo of a removal: a new anchor at the same world point; fails when AR no longer tracks.
+    // A figure's anchor made again at the same world point (a dropped move); fails when AR no longer tracks.
     void restoreNpc(long npcId, float[] feet, Runnable onRestored, Consumer<String> onFailure) {
         tasks.add((session, frame) -> {
             if (frame == null || frame.getCamera().getTrackingState() != TrackingState.TRACKING) {

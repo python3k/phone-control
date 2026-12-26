@@ -15,7 +15,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,11 +28,11 @@ import java.util.concurrent.Executors;
 // Several figures stand at once: attaching another one adds it, and a figure still being placed is fixed where it
 // stands first. The latest placed figure stays movable: a tap or a one-finger drag anywhere on the picture re-anchors
 // its feet on the surface under the finger, where the yellow placing dot shows (no new cut-out), a pinch sets its
-// height and a twist leans it, until Fix here. Undo and redo step through one linear history of whole scenes (attach,
-// place, move, pinch, Fix, tray X); a new action drops the redo steps. The eraser wipes all figures and the history.
-// A long press does nothing. A figure waiting or placed, or a step to undo or redo, asks the camera for AR by itself.
+// height and a twist leans it, until Fix here. Editing is per figure (mockup L1_TAP_TO_ADJUST): tapping a figure's
+// thumbnail makes it movable again (the one movable before is fixed where it stands), its X removes only that figure,
+// and the eraser wipes all. A long press does nothing. A figure waiting or placed asks the camera for AR by itself.
 // Nothing here reaches the AI or the disk: it goes when the conversation or session ends, the camera turns off or the
-// pane closes, and (for placed ones and the history) when AR ends. Main thread only, except the status getters,
+// pane closes, and (for placed ones) when AR ends. Main thread only, except the status getters,
 // sprites(), pictureFor(), heightFor(), leanFor() and outlined().
 final class NpcStage {
 
@@ -64,30 +63,9 @@ final class NpcStage {
         }
     }
 
-    // One figure of a scene in the history: waiting (no feet), movable or fixed, as it stood.
-    static final class Shot {
-        final NpcFigure figure;
-        final float[] feet;
-        final boolean movable;
-        final double heightM;
-        final double leanDegrees;
-        final double frontAzimuth;
-        final boolean guessed;
-
-        Shot(NpcFigure figure, float[] feet, boolean movable, double heightM, double leanDegrees, double frontAzimuth, boolean guessed) {
-            this.figure = figure;
-            this.feet = feet;
-            this.movable = movable;
-            this.heightM = heightM;
-            this.leanDegrees = leanDegrees;
-            this.frontAzimuth = frontAzimuth;
-            this.guessed = guessed;
-        }
-    }
-
     private static final class Placed {
         final NpcFigure figure;
-        // The world point the anchor was made at; undo and redo anchor here again.
+        // The world point the anchor was made at; a dropped move anchors the figure here again.
         final float[] feet;
         final double frontAzimuth;
         // No surface was found under the finger: the feet stand at ArPlacement.FALLBACK_DISTANCE_M along the ray.
@@ -121,8 +99,7 @@ final class NpcStage {
     // ArVision.placeNpc's source when neither the hit test nor the depth image found a surface.
     static final String GUESSED_SOURCE = "approx";
     static final String REMOVED_TEXT = "All figures removed";
-    static final String UNDONE_TEXT = "Undone";
-    static final String REDONE_TEXT = "Redone";
+    static final String WAITING_FIRST_TEXT = "Place or remove the waiting figure first";
     private static final long NONE = 0;
     // Older builds kept each cut-out here; nothing reads it, so it is only removed.
     private static final String OLD_CACHE_FOLDER = "npc";
@@ -142,14 +119,8 @@ final class NpcStage {
     private volatile boolean pendingNow;
     private volatile boolean wantsArNow;
     private double[] tapWaiting;
-    private final FigureHistory<List<Shot>> history = new FigureHistory<>();
     private final Set<Long> unanchored = new HashSet<>();
-    private List<Shot> shapeBefore;
-    private boolean dragGesture;
-    private boolean dragRecorded;
     private volatile int figuresNow;
-    private volatile boolean canUndoNow;
-    private volatile boolean canRedoNow;
     private double pendingHeightM = Double.NaN;
     private double pendingLeanDegrees;
     private double[] dragTarget;
@@ -204,18 +175,17 @@ final class NpcStage {
         return message;
     }
 
-    // True while a figure is being cut out, waits to be placed or stands placed, or a step can be undone or redone (its
-    // world points need the same AR session): the camera then runs AR for it.
+    // True while a figure is being cut out, waits to be placed or stands placed: the camera then runs AR for it.
     boolean wantsAr() {
         return wantsArNow;
     }
 
-    // The tray's thumbnails, one per figure in the order they were attached (the waiting one last); while a picture is
-    // cut out, an empty one (null) stands for it last.
+    // The tray's thumbnails, one per figure in the order they were attached (the waiting one last), never in the map's
+    // order; while a picture is cut out, an empty one (null) stands for it last.
     List<Bitmap> trayPictures() {
         List<Bitmap> pictures = new ArrayList<>();
-        for (Placed one : placed.values()) {
-            pictures.add(one.figure.front().picture);
+        for (Long id : NpcMath.attachOrder(placed.keySet())) {
+            pictures.add(placed.get(id).figure.front().picture);
         }
         if (pending != null) {
             pictures.add(pending.front().picture);
@@ -225,7 +195,18 @@ final class NpcStage {
         return pictures;
     }
 
-    // Which thumbnail has the yellow border and the X: the figure cut out, waiting or being placed; -1 when all are fixed.
+    // The figure ids behind trayPictures(), in the same order; NONE for the picture still being cut out.
+    List<Long> trayIds() {
+        List<Long> ids = NpcMath.attachOrder(placed.keySet());
+        if (pending != null) {
+            ids.add(pending.id);
+        } else if (state == State.CUTTING) {
+            ids.add(NONE);
+        }
+        return ids;
+    }
+
+    // Which thumbnail has the yellow border: the figure cut out, waiting or being placed; -1 when all are fixed.
     int trayCurrent() {
         if (pending != null || state == State.CUTTING) {
             return placed.size();
@@ -233,7 +214,7 @@ final class NpcStage {
         if (!placing()) {
             return -1;
         }
-        return new ArrayList<>(placed.keySet()).indexOf(movableId);
+        return NpcMath.attachOrder(placed.keySet()).indexOf(movableId);
     }
 
     // True while a figure exists: waiting to be placed, being placed or fixed. The eraser shows only then.
@@ -245,8 +226,7 @@ final class NpcStage {
         return figuresNow;
     }
 
-    // The eraser, a full cleanse: every figure goes at once (their anchors too, and a running cut-out) and the whole
-    // undo/redo history with them, so nothing can be undone or redone. False when there was nothing to remove.
+    // The eraser: every figure goes at once (their anchors too, and a running cut-out). False when there was nothing.
     boolean removeAll() {
         if (!hasFigure()) {
             return false;
@@ -264,104 +244,58 @@ final class NpcStage {
         unanchored.clear();
         publishPlaced();
         forgetMovable();
-        history.clear();
-        AppLog.info("npc removed all: " + count + " and the history (eraser)");
+        AppLog.info("npc removed all: " + count + " (eraser)");
         show(State.IDLE, "");
         return true;
     }
 
-    boolean canUndo() {
-        return history.canUndo();
-    }
-
-    boolean canRedo() {
-        return history.canRedo();
-    }
-
-    boolean canUndoNow() {
-        return canUndoNow;
-    }
-
-    boolean canRedoNow() {
-        return canRedoNow;
-    }
-
-    // One step back in the history: the whole scene as it was, anchors made again at the same world points.
-    boolean undo() {
-        List<Shot> target = history.undo(snapshot());
-        if (target == null) {
+    // A tap on a placed figure's thumbnail: it becomes the movable one again (dot, drag, pinch, twist, Fix here); the one
+    // movable before is fixed where it stands and a move still in flight for it is dropped. False when the id is not a
+    // placed figure, or while a figure waits or is cut out (the tray then shows WAITING_FIRST_TEXT).
+    boolean select(long id) {
+        if (!placed.containsKey(id)) {
             return false;
         }
-        apply(target);
-        AppLog.info("npc undo: figures=" + target.size() + " undo=" + history.undoSteps() + " redo=" + history.redoSteps());
-        return true;
-    }
-
-    boolean redo() {
-        List<Shot> target = history.redo(snapshot());
-        if (target == null) {
+        if (pending != null || state == State.CUTTING) {
             return false;
         }
-        apply(target);
-        AppLog.info("npc redo: figures=" + target.size() + " undo=" + history.undoSteps() + " redo=" + history.redoSteps());
-        return true;
-    }
-
-    // The scene as it stands, for the history: values copied, pictures shared.
-    private List<Shot> snapshot() {
-        List<Shot> shots = new ArrayList<>();
-        for (Placed one : placed.values()) {
-            shots.add(new Shot(one.figure, one.feet, one.figure.id == movableId, one.heightM, one.leanDegrees, one.frontAzimuth, one.guessed));
+        if (placing() && movableId == id) {
+            return true;
         }
-        if (pending != null) {
-            shots.add(new Shot(pending, null, false, pendingHeightM, pendingLeanDegrees, 0, false));
+        if (placing()) {
+            AppLog.info("npc fixed id=" + movableId + " (another figure picked)");
         }
-        return Collections.unmodifiableList(shots);
-    }
-
-    // Undo or redo: the stage becomes the scene; anchors go for figures no longer placed and are made again for those
-    // placed anew or at another point. A running cut-out or placement is dropped.
-    private void apply(List<Shot> target) {
         endGestures();
         generation++;
-        Map<Long, float[]> feetBefore = feetOf(placed);
-        placed.clear();
-        pending = null;
-        pendingHeightM = Double.NaN;
-        pendingLeanDegrees = 0;
-        forgetMovable();
-        latestId = NONE;
-        for (Shot shot : target) {
-            if (shot.feet == null) {
-                pending = shot.figure;
-                pendingHeightM = shot.heightM;
-                pendingLeanDegrees = shot.leanDegrees;
-                continue;
-            }
-            placed.put(shot.figure.id, new Placed(shot.figure, shot.feet, shot.frontAzimuth, shot.guessed, shot.heightM, shot.leanDegrees));
-            latestId = shot.figure.id;
-            if (shot.movable) {
-                movableId = shot.figure.id;
-            }
-        }
-        publishPlaced();
-        AnchorDiff diff = AnchorDiff.between(feetBefore, feetOf(placed));
-        for (Long id : diff.removed) {
-            unanchored.remove(id);
-            CameraService.npcRemove(id);
-        }
-        for (Long id : diff.anchored) {
-            anchor(id, placed.get(id).feet);
-        }
-        show(pending != null ? State.READY : State.IDLE, pending != null ? READY_TEXT : "");
+        movableId = id;
+        AppLog.info("npc adjust id=" + id + " (thumbnail)");
+        show(State.IDLE, "");
+        return true;
     }
 
-    private static Map<Long, float[]> feetOf(Map<Long, Placed> figures) {
-        Map<Long, float[]> feet = new LinkedHashMap<>();
-        for (Map.Entry<Long, Placed> entry : figures.entrySet()) {
-            feet.put(entry.getKey(), entry.getValue().feet);
+    // A thumbnail's X on a placed figure: only that figure goes, with its anchor; a move in flight for it is dropped.
+    boolean remove(long id) {
+        if (!placed.containsKey(id)) {
+            return false;
         }
-        return feet;
+        boolean wasMovable = placing() && movableId == id;
+        placed.remove(id);
+        unanchored.remove(id);
+        publishPlaced();
+        CameraService.npcRemove(id);
+        AppLog.info("npc removed id=" + id + " (thumbnail X)");
+        if (latestId == id) {
+            latestId = NONE;
+        }
+        if (wasMovable) {
+            endGestures();
+            generation++;
+            forgetMovable();
+            show(State.IDLE, "");
+        } else {
+            changed();
+        }
+        return true;
     }
 
     // A new anchor at the figure's world point; while AR does not track it waits and goes once it does (arChanged).
@@ -384,11 +318,9 @@ final class NpcStage {
         tapWaiting = null;
         dragTarget = null;
         dragging = false;
-        dragGesture = false;
-        shapeBefore = null;
     }
 
-    // True while the tray's X has something to discard: a cut-out running, a figure waiting or one still being placed.
+    // True while there is something to discard: a cut-out running, a figure waiting or one still being placed.
     boolean discardable() {
         return pending != null || state == State.CUTTING || placing();
     }
@@ -451,40 +383,18 @@ final class NpcStage {
         currentLeanNow = placed.get(movableId).leanDegrees;
     }
 
-    // A two-finger gesture on the movable figure begins: its height and lean change together as one step.
-    void shapeStart() {
-        dragGesture = false;
-        shapeBefore = placing() ? snapshot() : null;
-    }
-
     void movableLeanDone() {
         if (placing()) {
             AppLog.info(String.format(java.util.Locale.ROOT, "npc lean id=%d deg=%.0f (twist)", movableId, placed.get(movableId).leanDegrees));
         }
-        shapeDone();
+        changed();
     }
 
     void movableHeightDone() {
         if (placing()) {
             AppLog.info(String.format(java.util.Locale.ROOT, "npc height id=%d m=%.2f (pinch)", movableId, placed.get(movableId).heightM));
         }
-        shapeDone();
-    }
-
-    private void shapeDone() {
-        List<Shot> before = shapeBefore;
-        shapeBefore = null;
-        if (before == null || !placing()) {
-            return;
-        }
-        Placed now = placed.get(movableId);
-        for (Shot shot : before) {
-            if (shot.figure.id == movableId && (shot.heightM != now.heightM || shot.leanDegrees != now.leanDegrees)) {
-                history.record(before);
-                changed();
-                return;
-            }
-        }
+        changed();
     }
 
     // True when a tap places a figure: only one waiting to be placed. A figure being placed moves by moveTo instead.
@@ -492,12 +402,11 @@ final class NpcStage {
         return pending != null;
     }
 
-    // The figure stays where it is and as tall as it is; undo can make it movable again.
+    // The figure stays where it is and as tall as it is; tapping its thumbnail makes it movable again.
     void fix() {
         if (!placing()) {
             return;
         }
-        history.record(snapshot());
         endGestures();
         AppLog.info("npc fixed id=" + movableId);
         forgetMovable();
@@ -526,13 +435,12 @@ final class NpcStage {
         return null;
     }
 
-    // Attach: one step. The figure being placed is fixed where it stands, a figure still waiting gives way to the new
+    // Attach: the figure being placed is fixed where it stands, a figure still waiting gives way to the new
     // one, and the picture is cut out on the worker; earlier figures stay.
     void upload(Uri picture) {
         if (context == null) {
             return;
         }
-        List<Shot> before = snapshot();
         int ticket = ++generation;
         long id = nextId++;
         if (placing()) {
@@ -543,7 +451,6 @@ final class NpcStage {
         pendingHeightM = Double.NaN;
         pendingLeanDegrees = 0;
         endGestures();
-        history.record(before);
         show(State.CUTTING, CUTTING_TEXT);
         ContentResolver resolver = context.getContentResolver();
         worker.execute(() -> {
@@ -567,18 +474,14 @@ final class NpcStage {
         });
     }
 
-    // The tray's X: a running cut-out, the waiting figure and the one still being placed go (one step); fixed ones stay.
+    // The X on the thumbnail being cut out or waiting (and `npc clear`): a running cut-out, the waiting figure and the
+    // one still being placed go; fixed ones stay.
     void discardCurrent() {
-        List<Shot> before = snapshot();
-        boolean takes = pending != null || placing();
         generation++;
         pending = null;
         pendingHeightM = Double.NaN;
         pendingLeanDegrees = 0;
         endGestures();
-        if (takes) {
-            history.record(before);
-        }
         if (movableId != NONE && placed.remove(movableId) != null) {
             publishPlaced();
             CameraService.npcRemove(movableId);
@@ -619,7 +522,6 @@ final class NpcStage {
         if (!placing()) {
             return;
         }
-        dragGesture = false;
         if (state == State.PLACING) {
             dragTarget = new double[] {across, down, turn};
             return;
@@ -632,10 +534,6 @@ final class NpcStage {
     void dragTo(double across, double down, int turn) {
         if (!placing()) {
             return;
-        }
-        if (!dragging) {
-            dragGesture = true;
-            dragRecorded = false;
         }
         dragging = true;
         if (state == State.PLACING) {
@@ -763,7 +661,6 @@ final class NpcStage {
 
     void clearPlaced(String reason) {
         int count = placed.size();
-        history.clear();
         unanchored.clear();
         placed.clear();
         forgetMovable();
@@ -775,15 +672,14 @@ final class NpcStage {
         changed();
     }
 
-    // The anchors went with AR, and with them the world points the history kept; a figure waiting stays.
+    // The anchors went with AR, and with them the placed figures; a figure waiting stays.
     void arEnded() {
         handler.post(() -> {
-            if (!placed.isEmpty() || history.canUndo() || history.canRedo()) {
-                AppLog.info("npc placed figures and history gone with AR: " + placed.size());
+            if (!placed.isEmpty()) {
+                AppLog.info("npc placed figures gone with AR: " + placed.size());
             }
             placed.clear();
             unanchored.clear();
-            history.clear();
             endGestures();
             forgetMovable();
             publishPlaced();
@@ -802,7 +698,6 @@ final class NpcStage {
         pending = null;
         pendingHeightM = Double.NaN;
         pendingLeanDegrees = 0;
-        history.clear();
         unanchored.clear();
         endGestures();
         placed.clear();
@@ -847,13 +742,6 @@ final class NpcStage {
                 anchor(figure.id, kept.feet);
             }
             return;
-        }
-        List<Shot> before = snapshot();
-        if (!moved || !dragGesture) {
-            history.record(before);
-        } else if (!dragRecorded) {
-            history.record(before);
-            dragRecorded = true;
         }
         double height = moved ? placed.get(figure.id).heightM : Double.isNaN(pendingHeightM) ? heightM : pendingHeightM;
         double lean = moved ? placed.get(figure.id).leanDegrees : pendingLeanDegrees;
@@ -916,11 +804,8 @@ final class NpcStage {
         currentHeightNow = placed.containsKey(current) ? placed.get(current).heightM : heightM;
         currentLeanNow = placed.containsKey(current) ? placed.get(current).leanDegrees : 0;
         figuresNow = placed.size() + (pending != null ? 1 : 0);
-        canUndoNow = history.canUndo();
-        canRedoNow = history.canRedo();
         shownMessage = message();
-        boolean wanted = pending != null || state == State.CUTTING || state == State.PLACING || !placed.isEmpty()
-            || history.canUndo() || history.canRedo();
+        boolean wanted = pending != null || state == State.CUTTING || state == State.PLACING || !placed.isEmpty();
         if (wanted != wantsArNow) {
             wantsArNow = wanted;
             AppLog.info("npc " + (wanted ? "asks for AR" : "no longer needs AR"));

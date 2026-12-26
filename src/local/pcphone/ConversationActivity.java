@@ -89,6 +89,10 @@ public class ConversationActivity extends Activity {
     private static final long BUSY_RECHECK_MS = 60 * 1000;
     private static final int PICK_NPC_PICTURE = 41;
     private static final int NPC_THUMB_DP = 64;
+    private static final int NPC_THUMB_WIDTH_DP = 52;
+    private static final int NPC_LIST_MARGIN_DP = 6;
+    private static final int NPC_SCROLLBAR_DP = 4;
+    private static final int NPC_THUMB_EDGE = 0x59FFFFFF;
     private static final long LONG_PRESS_MS = 500;
     private static final int PANE_BUTTON_DP = 44;
     private static final int PANE_BUTTON_SMALLEST_DP = 36;
@@ -129,12 +133,11 @@ public class ConversationActivity extends Activity {
     private final FigureTwist figureTwist = new FigureTwist();
     private final FigureDrag figureDrag = new FigureDrag();
     private final android.graphics.Matrix pictureMatrix = new android.graphics.Matrix();
-    private LinearLayout npcTray;
+    private android.widget.ScrollView npcTray;
     private LinearLayout npcThumbs;
-    private View npcUndo;
-    private View npcRedo;
     private TextView npcText;
     private List<android.graphics.Bitmap> shownThumbs = new ArrayList<>();
+    private List<Long> shownIds = new ArrayList<>();
     private int shownCurrent = -1;
     private String trayNote = "";
     private final Runnable endTrayNote = () -> {
@@ -764,7 +767,8 @@ public class ConversationActivity extends Activity {
         right.setMarginEnd(dp(12));
         cameraPane.addView(buttons, right);
         cameraPane.addView(npcTray(), npcTrayPlace());
-        cameraPane.addView(npcFixButton(), npcFixPlace(false));
+        cameraPane.addView(npcTrayText(), npcTextPlace(false, false));
+        cameraPane.addView(npcFixButton(), npcFixPlace());
         cameraPane.addView(zoomLabel(), zoomLabelPlace());
         cameraPane.addView(arBadge(), arBadgePlace());
         showRotateButton();
@@ -786,26 +790,30 @@ public class ConversationActivity extends Activity {
         return eraserButton;
     }
 
-    // A full cleanse: all figures and the whole undo/redo history go, and the tray chip says so for TRAY_NOTE_MS.
+    // All figures go, and the tray chip says so for TRAY_NOTE_MS.
     private void removeFigure() {
         if (NpcStage.shared.removeAll()) {
             flashTrayNote(NpcStage.REMOVED_TEXT);
         }
     }
 
-    private void undoFigures() {
-        if (NpcStage.shared.undo()) {
-            flashTrayNote(NpcStage.UNDONE_TEXT);
+    // A tap on a thumbnail: that placed figure becomes the adjustable one again.
+    private void adjustFigure(long id) {
+        NpcStage stage = NpcStage.shared;
+        if (!stage.select(id) && (stage.hasPending() || stage.state() == NpcStage.State.CUTTING)) {
+            flashTrayNote(NpcStage.WAITING_FIRST_TEXT);
         }
     }
 
-    private void redoFigures() {
-        if (NpcStage.shared.redo()) {
-            flashTrayNote(NpcStage.REDONE_TEXT);
+    // A thumbnail's X: a placed figure goes alone; the one cut out or waiting is discarded.
+    private void removeOneFigure(long id) {
+        NpcStage stage = NpcStage.shared;
+        if (!stage.remove(id)) {
+            stage.discardCurrent();
         }
     }
 
-    // "Undone" or "Redone" in the tray's message chip for TRAY_NOTE_MS.
+    // A short note in the tray's message chip for TRAY_NOTE_MS.
     private void flashTrayNote(String note) {
         trayNote = note;
         npcTray.removeCallbacks(endTrayNote);
@@ -830,25 +838,15 @@ public class ConversationActivity extends Activity {
         return npcFix;
     }
 
-    private FrameLayout.LayoutParams npcFixPlace(boolean aboveTray) {
+    private FrameLayout.LayoutParams npcFixPlace() {
         FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         place.gravity = Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM;
-        place.bottomMargin = dp(aboveTray ? 12 + NPC_THUMB_DP + 8 : 12);
+        place.bottomMargin = dp(12);
         return place;
     }
 
-    private void showNpcFix(boolean trayShown) {
-        boolean placing = NpcStage.shared.placing();
-        npcFix.setVisibility(placing ? View.VISIBLE : View.GONE);
-        if (!placing) {
-            return;
-        }
-        FrameLayout.LayoutParams place = (FrameLayout.LayoutParams) npcFix.getLayoutParams();
-        int bottom = npcFixPlace(trayShown).bottomMargin;
-        if (place.bottomMargin != bottom) {
-            place.bottomMargin = bottom;
-            npcFix.setLayoutParams(place);
-        }
+    private void showNpcFix() {
+        npcFix.setVisibility(NpcStage.shared.placing() ? View.VISIBLE : View.GONE);
     }
 
     // A small transient label at the pane's top centre while pinching: the zoom, or the figure's height and lean.
@@ -950,7 +948,6 @@ public class ConversationActivity extends Activity {
 
     private void pinchStart(float span, double fingerAngle) {
         if (NpcStage.shared.placing()) {
-            NpcStage.shared.shapeStart();
             paneZoom.pinchElsewhere();
             figurePinch.start(NpcStage.shared.movableHeightM(), span);
             figureTwist.start(NpcStage.shared.movableLeanDegrees(), fingerAngle);
@@ -1076,73 +1073,79 @@ public class ConversationActivity extends Activity {
         }
     }
 
-    // Mockup U3_IN_TRAY, at the pane's bottom left: undo and redo arrows, then one thumbnail per figure in the order
-    // they were attached (the one waiting or being placed with a yellow border and an X to discard it), then its state.
+    // Mockup L1_TAP_TO_ADJUST: a vertical list at the pane's left, one thumbnail per figure in the order they were
+    // attached, scrolling with a thin yellow bar when it is taller than the pane, so it never covers the button column.
     private View npcTray() {
-        npcTray = new LinearLayout(this);
-        npcTray.setOrientation(LinearLayout.HORIZONTAL);
-        npcTray.setGravity(Gravity.CENTER_VERTICAL);
+        npcTray = new android.widget.ScrollView(this);
         npcTray.setVisibility(View.GONE);
-        npcUndo = trayArrow(GlyphView.Glyph.UNDO, "Undo");
-        npcUndo.setOnClickListener(view -> undoFigures());
-        npcTray.addView(npcUndo, new LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(TOUCH_TARGET_DP)));
-        npcRedo = trayArrow(GlyphView.Glyph.REDO, "Redo");
-        npcRedo.setOnClickListener(view -> redoFigures());
-        LinearLayout.LayoutParams next = new LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(TOUCH_TARGET_DP));
-        next.setMarginStart(dp(4));
-        npcTray.addView(npcRedo, next);
-        android.widget.HorizontalScrollView strip = new android.widget.HorizontalScrollView(this);
-        strip.setHorizontalScrollBarEnabled(false);
+        npcTray.setVerticalScrollBarEnabled(true);
+        npcTray.setScrollbarFadingEnabled(false);
+        npcTray.setScrollBarSize(dp(NPC_SCROLLBAR_DP));
+        npcTray.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            GradientDrawable bar = new GradientDrawable();
+            bar.setColor(PANE_RING);
+            bar.setCornerRadius(dp(NPC_SCROLLBAR_DP) / 2f);
+            npcTray.setVerticalScrollbarThumbDrawable(bar);
+        }
+        npcTray.setPadding(0, 0, dp(NPC_SCROLLBAR_DP + 2), 0);
         npcThumbs = new LinearLayout(this);
-        npcThumbs.setOrientation(LinearLayout.HORIZONTAL);
-        strip.addView(npcThumbs);
-        LinearLayout.LayoutParams stripPlace = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(NPC_THUMB_DP), 1f);
-        stripPlace.setMarginStart(dp(8));
-        npcTray.addView(strip, stripPlace);
+        npcThumbs.setOrientation(LinearLayout.VERTICAL);
+        npcTray.addView(npcThumbs);
+        return npcTray;
+    }
+
+    // The tray's state ("Tap a spot to place", AR's state, the move hint, notes) at the bottom, right of the list and
+    // above "Fix here" while it shows (the mockup's hint).
+    private View npcTrayText() {
         npcText = text("", 12, Color.WHITE);
         GradientDrawable chip = new GradientDrawable();
         chip.setColor(0xE014141E);
         chip.setCornerRadius(dp(12));
         npcText.setBackground(chip);
         npcText.setPadding(dp(10), dp(4), dp(10), dp(4));
-        LinearLayout.LayoutParams beside = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        beside.setMarginStart(dp(8));
-        npcTray.addView(npcText, beside);
-        return npcTray;
+        npcText.setVisibility(View.GONE);
+        return npcText;
     }
 
-    private View trayArrow(GlyphView.Glyph glyph, String description) {
-        GlyphView icon = new GlyphView(this);
-        icon.setGlyph(glyph);
-        return roundButton(icon, description);
+    private FrameLayout.LayoutParams npcTextPlace(boolean besideList, boolean aboveFix) {
+        FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        place.gravity = Gravity.START | Gravity.BOTTOM;
+        place.setMarginStart(besideList ? npcListRight() + dp(6) : dp(12));
+        place.setMarginEnd(dp(12 + PANE_BUTTON_DP + 12));
+        place.bottomMargin = dp(aboveFix ? 12 + TOUCH_TARGET_DP + 8 : 12);
+        return place;
     }
 
-    private View npcThumb(android.graphics.Bitmap picture, boolean current) {
+    // Where the list ends, from the pane's left edge: margin, thumbnails and the scroll bar's room.
+    private int npcListRight() {
+        return dp(NPC_LIST_MARGIN_DP + NPC_THUMB_WIDTH_DP + NPC_SCROLLBAR_DP + 2);
+    }
+
+    // Every thumbnail: a tap makes that figure adjustable again (yellow border while it is), its X removes only it.
+    private View npcThumb(android.graphics.Bitmap picture, long id, boolean current) {
         FrameLayout holder = new FrameLayout(this);
         GradientDrawable backing = new GradientDrawable();
         backing.setColor(CameraSwitchButton.SEE_THROUGH);
         backing.setCornerRadius(dp(8));
-        if (current) {
-            backing.setStroke(dp(2), PANE_RING);
-        }
+        backing.setStroke(dp(current ? 3 : 2), current ? PANE_RING : NPC_THUMB_EDGE);
         holder.setBackground(backing);
         ImageView thumb = new ImageView(this);
         thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        thumb.setPadding(dp(4), dp(4), dp(4), dp(4));
+        thumb.setPadding(dp(5), dp(5), dp(5), dp(5));
         thumb.setImageBitmap(picture);
-        thumb.setContentDescription(current ? "Figure being placed" : "Figure");
-        holder.addView(thumb, new FrameLayout.LayoutParams(dp(NPC_THUMB_DP), dp(NPC_THUMB_DP)));
-        if (current) {
-            TextView discard = text("\u2715", 12, Color.WHITE);
-            discard.setGravity(Gravity.CENTER);
-            GradientDrawable dot = new GradientDrawable();
-            dot.setShape(GradientDrawable.OVAL);
-            dot.setColor(0xE0000000);
-            discard.setBackground(dot);
-            discard.setContentDescription("Discard the figure");
-            discard.setOnClickListener(view -> NpcStage.shared.discardCurrent());
-            holder.addView(discard, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP | Gravity.END));
-        }
+        thumb.setContentDescription(current ? "Figure being adjusted" : "Figure, tap to adjust it");
+        thumb.setOnClickListener(view -> adjustFigure(id));
+        holder.addView(thumb, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView discard = text("\u2715", 12, Color.WHITE);
+        discard.setGravity(Gravity.CENTER);
+        GradientDrawable dot = new GradientDrawable();
+        dot.setShape(GradientDrawable.OVAL);
+        dot.setColor(0xE0000000);
+        discard.setBackground(dot);
+        discard.setContentDescription("Remove this figure");
+        discard.setOnClickListener(view -> removeOneFigure(id));
+        holder.addView(discard, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP | Gravity.END));
         return holder;
     }
 
@@ -1184,10 +1187,10 @@ public class ConversationActivity extends Activity {
 
     private FrameLayout.LayoutParams npcTrayPlace() {
         FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        place.gravity = Gravity.START | Gravity.BOTTOM;
-        place.setMarginStart(dp(12));
-        place.setMarginEnd(dp(12 + PANE_BUTTON_DP + 12));
-        place.bottomMargin = dp(12);
+        place.gravity = Gravity.START | Gravity.TOP;
+        place.setMarginStart(dp(NPC_LIST_MARGIN_DP));
+        place.topMargin = dp(8);
+        place.bottomMargin = dp(8);
         return place;
     }
 
@@ -1197,16 +1200,19 @@ public class ConversationActivity extends Activity {
         }
         NpcStage stage = NpcStage.shared;
         String message = trayNote.isEmpty() ? stage.message() : trayNote;
-        boolean cutting = stage.state() == NpcStage.State.CUTTING;
-        boolean canUndo = stage.canUndo();
-        boolean canRedo = stage.canRedo();
-        npcTray.setVisibility(stage.hasFigure() || cutting || canUndo || canRedo || !message.isEmpty() ? View.VISIBLE : View.GONE);
-        showTrayArrow(npcUndo, canUndo);
-        showTrayArrow(npcRedo, canRedo);
-        showNpcThumbs(stage.trayPictures(), stage.trayCurrent());
+        List<android.graphics.Bitmap> pictures = stage.trayPictures();
+        boolean listed = !pictures.isEmpty();
+        npcTray.setVisibility(listed ? View.VISIBLE : View.GONE);
+        showNpcThumbs(pictures, stage.trayIds(), stage.trayCurrent());
         npcText.setText(message);
         npcText.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
-        showNpcFix(npcTray.getVisibility() == View.VISIBLE);
+        FrameLayout.LayoutParams textPlace = (FrameLayout.LayoutParams) npcText.getLayoutParams();
+        FrameLayout.LayoutParams wanted = npcTextPlace(listed, stage.placing());
+        if (textPlace.getMarginStart() != wanted.getMarginStart() || textPlace.bottomMargin != wanted.bottomMargin) {
+            npcText.setLayoutParams(wanted);
+        }
+        cameraDrawing.keepLeftClear(listed ? npcListRight() : 0);
+        showNpcFix();
         boolean figure = stage.hasFigure();
         if ((eraserButton.getVisibility() == View.VISIBLE) != figure) {
             eraserButton.setVisibility(figure ? View.VISIBLE : View.GONE);
@@ -1215,30 +1221,25 @@ public class ConversationActivity extends Activity {
         cameraDrawing.invalidate();
     }
 
-    private void showTrayArrow(View arrow, boolean enabled) {
-        arrow.setEnabled(enabled);
-        arrow.setAlpha(enabled ? 1f : DISABLED_ALPHA);
-    }
-
-    // The thumbnails are built again only when the figures or the current one change.
-    private void showNpcThumbs(List<android.graphics.Bitmap> pictures, int current) {
-        if (pictures.equals(shownThumbs) && current == shownCurrent) {
+    // The thumbnails are built again only when the figures or the current one change; a new one scrolls into view.
+    private void showNpcThumbs(List<android.graphics.Bitmap> pictures, List<Long> ids, int current) {
+        if (pictures.equals(shownThumbs) && ids.equals(shownIds) && current == shownCurrent) {
             return;
         }
         boolean added = pictures.size() > shownThumbs.size();
         shownThumbs = pictures;
+        shownIds = ids;
         shownCurrent = current;
         npcThumbs.removeAllViews();
         for (int i = 0; i < pictures.size(); i++) {
-            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(NPC_THUMB_DP), dp(NPC_THUMB_DP));
+            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(NPC_THUMB_WIDTH_DP), dp(NPC_THUMB_DP));
             if (i > 0) {
-                place.setMarginStart(dp(6));
+                place.topMargin = dp(6);
             }
-            npcThumbs.addView(npcThumb(pictures.get(i), i == current), place);
+            npcThumbs.addView(npcThumb(pictures.get(i), ids.get(i), i == current), place);
         }
         if (added) {
-            View strip = (View) npcThumbs.getParent();
-            strip.post(() -> ((android.widget.HorizontalScrollView) strip).fullScroll(View.FOCUS_RIGHT));
+            npcTray.post(() -> npcTray.fullScroll(View.FOCUS_DOWN));
         }
     }
 

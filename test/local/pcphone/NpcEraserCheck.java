@@ -5,8 +5,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 
-// The eraser (T1): the last pane button, only while a figure exists, is a full cleanse: all figures and the whole
-// undo/redo history go at once, nothing can be undone or redone, and the tray chip reads "All figures removed".
+// The eraser (T1): the last pane button, only while a figure exists, removes all figures at once and the tray chip
+// reads "All figures removed".
 public final class NpcEraserCheck {
 
     private static int checks;
@@ -16,7 +16,7 @@ public final class NpcEraserCheck {
         buttonOnlyWithAFigure();
         staysInTheOneColumn();
         removesAllAtOnce();
-        historyGoesToo();
+        noHistory();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -84,16 +84,12 @@ public final class NpcEraserCheck {
         expect("text", true, stage.contains("REMOVED_TEXT = \"All figures removed\""));
     }
 
-    // A full cleanse: the history goes too, so neither arrow can bring anything back, and AR stops as nothing wants it.
-    private static void historyGoesToo() {
+    // There is no history any more; AR stops as nothing wants it.
+    private static void noHistory() {
         String stage = read("src/local/pcphone/NpcStage.java");
-        String remove = body(stage, "boolean removeAll()");
-        expect("the whole history is cleared", true, remove.contains("history.clear();"));
-        expect("the eraser is not a step", false, remove.contains("history.record("));
-        expect("the history is cleared before the stage reports, so the arrows grey out", true,
-            remove.indexOf("history.clear();") < remove.indexOf("show(State.IDLE, \"\");"));
-        expect("AR is wanted only by figures, a cut-out, a placement or a step", true,
-            body(stage, "private void changed()").contains("boolean wanted = pending != null || state == State.CUTTING || state == State.PLACING || !placed.isEmpty()\n            || history.canUndo() || history.canRedo();"));
+        expect("no history", false, stage.contains("history"));
+        expect("AR is wanted only by figures, a cut-out or a placement", true,
+            body(stage, "private void changed()").contains("boolean wanted = pending != null || state == State.CUTTING || state == State.PLACING || !placed.isEmpty();"));
         String page = read("src/local/pcphone/ConversationActivity.java");
         expect("no Undo bar any more", false, page.contains("undoBar") || page.contains("Undo remove"));
     }

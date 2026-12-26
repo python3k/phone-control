@@ -59,7 +59,7 @@ final class NpcCommand {
         try {
             JSONObject status = new JSONObject().put("event", "npc").put("ok", error == null)
                 .put("npc_pending", stage.pendingNow()).put("npc_placed", stage.placedCount())
-                .put("npc_figures", stage.figureCount()).put("npc_can_undo", stage.canUndoNow()).put("npc_can_redo", stage.canRedoNow())
+                .put("npc_figures", stage.figureCount())
                 .put("npc_cutout_ms", stage.cutoutMs()).put("npc_height_m", stage.currentHeightNow()).put("npc_lean_deg", Math.round(stage.currentLeanNow())).put("npc_default_height_m", stage.heightM())
                 .put("npc_state", stage.state().name().toLowerCase(java.util.Locale.ROOT)).put("npc_message", stage.message())
                 .put("npc_movable", stage.movableNow()).put("camera_zoom", CameraService.pinchZoom)

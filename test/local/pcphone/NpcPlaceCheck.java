@@ -201,9 +201,8 @@ public final class NpcPlaceCheck {
         expect("touch target at least 48dp high", true, button.contains("setMinHeight(dp(TOUCH_TARGET_DP))") && page.contains("TOUCH_TARGET_DP = 48;"));
         expect("bottom centre", true, body(page, "private FrameLayout.LayoutParams npcFixPlace(").contains("Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM"));
         String show = body(page, "private void showNpcFix(");
-        expect("shown only while placing, nothing once fixed", true, show.contains("npcFix.setVisibility(placing ? View.VISIBLE : View.GONE);"));
-        expect("lifted above the tray when it shows", true, show.contains("npcFixPlace(trayShown)"));
-        expect("in the pane", true, body(page, "private View cameraPane()").contains("cameraPane.addView(npcFixButton(), npcFixPlace(false));"));
+        expect("shown only while placing, nothing once fixed", true, show.contains("npcFix.setVisibility(NpcStage.shared.placing() ? View.VISIBLE : View.GONE);"));
+        expect("in the pane", true, body(page, "private View cameraPane()").contains("cameraPane.addView(npcFixButton(), npcFixPlace());"));
         expect("follows the stage", true, body(page, "private void showNpcTray()").contains("showNpcFix("));
     }
 

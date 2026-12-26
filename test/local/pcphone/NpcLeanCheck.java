@@ -81,12 +81,10 @@ public final class NpcLeanCheck {
         String stage = read("src/local/pcphone/NpcStage.java");
         expect("each placed figure keeps its own lean", true, stage.contains("volatile double leanDegrees;"));
         String placed = body(stage, "private void placedAt(");
-        expect("a drag keeps the lean, a new figure starts upright (or as Undo kept it)", true,
+        expect("a drag keeps the lean, a new figure starts upright", true,
             placed.contains("double lean = moved ? placed.get(figure.id).leanDegrees : pendingLeanDegrees;")
                 && placed.contains("new Placed(figure, feet, NpcMath.azimuthDegrees(feet, camera), guessed, height, lean)"));
-        expect("the history keeps each figure's lean", true, body(stage, "private List<Shot> snapshot()").contains("one.heightM, one.leanDegrees, one.frontAzimuth, one.guessed)"));
-        expect("undo or redo restores it on a placed figure", true, body(stage, "private void apply(").contains("shot.heightM, shot.leanDegrees)"));
-        expect("undo or redo keeps it for a waiting figure", true, body(stage, "private void apply(").contains("pendingLeanDegrees = shot.leanDegrees;"));
+        expect("picking a figure again keeps its lean", false, body(stage, "boolean select(long id)").contains("leanDegrees"));
         expect("a new picture starts upright", true, body(stage, "void upload(Uri picture)").contains("pendingLeanDegrees = 0;"));
         expect("drawn with its own lean", true, body(stage, "List<Sprite> sprites(ArView view)").contains("one.leanDegrees, one.guessed));"));
     }
