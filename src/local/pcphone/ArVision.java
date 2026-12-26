@@ -100,9 +100,7 @@ final class ArVision implements Runnable {
     private static final float BYTES_PER_MB = 1024f * 1024f;
     private static final int MAX_TEXTURE_WIDTH = 1920;
     private static final int MAX_FPS = 30;
-    private static final float UV_TOLERANCE = 0.01f;
-    private static final float SHARE_TOLERANCE = 0.01f;
-    private static final float[][] GEOMETRY_TEST_POINTS = {{0.3f, 0.2f, -2f}, {-0.4f, -0.3f, -3f}, {0f, 0f, -1.5f}};
+    private static final float[] IMAGE_CORNERS = {0, 0, 1, 0, 0, 1, 1, 1};
 
     private static final class Held {
         final Anchor anchor;
@@ -157,14 +155,14 @@ final class ArVision implements Runnable {
     private volatile boolean gpu;
     private int imageWidth = DISPLAY_HEIGHT;
     private int imageHeight = DISPLAY_WIDTH;
+    private int textureWidth = DISPLAY_HEIGHT;
+    private int textureHeight = DISPLAY_WIDTH;
     private int geometryRotation = -1;
     private int geometryTurn;
     private boolean geometryNew;
     private int shownTurn = -1;
-    private boolean ownGeometry;
-    private final float[] viewMatrix = new float[16];
-    private final float[] projectionMatrix = new float[16];
-    private final float[] pictureFromWorld = new float[16];
+    private float[] window;
+    private long outlinedShown = -1;
 
     private ArVision(Context context, Listener listener) {
         this.context = context;
@@ -414,6 +412,9 @@ final class ArVision implements Runnable {
             Size image = session.getCameraConfig().getImageSize();
             imageWidth = image.getWidth();
             imageHeight = image.getHeight();
+            Size textureSize = session.getCameraConfig().getTextureSize();
+            textureWidth = textureSize.getWidth();
+            textureHeight = textureSize.getHeight();
             gpu = renderer != null;
             AppLog.info("ar vision session configured: GLES " + gl.version() + ", depth " + depth + ", planes DISABLED, sensor " + sensorOrientation
                 + ", image " + image + ", texture " + session.getCameraConfig().getTextureSize() + ", preview " + (gpu ? "GL" : "CPU"));
@@ -615,7 +616,7 @@ final class ArVision implements Runnable {
     // device turn is the one that gives the shown turn, so the stationary vision placement matches the picture too.
     private void publishGpu(Camera camera, boolean tracking) {
         try {
-            if (shownTurn < 0) {
+            if (shownTurn < 0 || window == null) {
                 return;
             }
             float[] pose = new float[16];
@@ -624,7 +625,7 @@ final class ArVision implements Runnable {
             ArView view = new ArView(pose, model(camera), shownTurn, shownDeviceTurn, tracking, anchorPoints(), npcPoints(), true);
             int[] size = GlGeometry.uprightSize(imageWidth, imageHeight, shownTurn);
             latestView = view;
-            listener.preview(PreviewFrame.drawnByGpu(size[0], size[1], shownTurn));
+            listener.preview(PreviewFrame.drawnByGpu(size[0], size[1], shownTurn, window));
             listener.viewChanged();
         } finally {
             previewBusy.set(false);
@@ -669,7 +670,8 @@ final class ArVision implements Runnable {
         }
     }
 
-    // ARCore turns the picture for the display rotation; its shape is the upright CPU image, so nothing is cropped.
+    // ARCore turns its view for the display rotation; the view has the upright texture's shape, so it holds the whole
+    // texture and every tap on the shown window maps inside it for the hit test.
     private void applyDisplayGeometry(Session session) {
         int rotation = ArScreen.displayRotation;
         if (rotation == geometryRotation) {
@@ -677,7 +679,7 @@ final class ArVision implements Runnable {
         }
         geometryRotation = rotation;
         geometryTurn = GlGeometry.turnForDisplay(sensorOrientation, ArScreen.degrees(rotation));
-        int[] size = GlGeometry.uprightSize(imageWidth, imageHeight, geometryTurn);
+        int[] size = GlGeometry.uprightSize(textureWidth, textureHeight, geometryTurn);
         session.setDisplayGeometry(rotation, size[0], size[1]);
         geometryNew = true;
     }
@@ -685,75 +687,65 @@ final class ArVision implements Runnable {
     private void drawGpu(Frame frame, Camera camera, boolean tracking) {
         long from = System.nanoTime();
         try {
-            if (geometryNew || frame.hasDisplayGeometryChanged()) {
+            if (geometryNew || frame.hasDisplayGeometryChanged() || window == null) {
                 geometryNew = false;
                 shownTurn = geometryTurn;
-                matchGeometry(frame, camera);
+                matchTexture(frame);
             }
-            Pose cameraPose = camera.getPose();
-            if (ownGeometry) {
-                float[] pose = new float[16];
-                cameraPose.toMatrix(pose, 0);
-                System.arraycopy(GlGeometry.modelViewProjection(pose, model(camera), shownTurn), 0, pictureFromWorld, 0, 16);
-            } else {
-                camera.getProjectionMatrix(projectionMatrix, 0, GlGeometry.NEAR_M, GlGeometry.FAR_M);
-                camera.getViewMatrix(viewMatrix, 0);
-                GlGeometry.multiplyInto(pictureFromWorld, projectionMatrix, viewMatrix);
-            }
-            float[] cameraAt = {cameraPose.tx(), cameraPose.ty(), cameraPose.tz()};
+            float[] pose = new float[16];
+            camera.getPose().toMatrix(pose, 0);
             int[] size = GlGeometry.uprightSize(imageWidth, imageHeight, shownTurn);
-            renderer.draw(pictureFromWorld, cameraAt, figures(cameraAt), (float) NpcStage.shared.heightM(), tracking, size[0], size[1]);
+            renderer.draw(figures(pose, model(camera)), tracking, size[0], size[1], window);
             ArMeter.gl.add(System.nanoTime() - from);
         } catch (RuntimeException problem) {
             gpuOff(problem.getClass().getSimpleName() + ": " + problem.getMessage());
         }
     }
 
-    // ARCore's own texture mapping and projection when they show what the CPU image shows (as the overlay and taps
-    // assume); else the same mapping made from the CPU image's corners and camera model. Logged either way.
-    private void matchGeometry(Frame frame, Camera camera) {
-        float[] corners = ArGlRenderer.pictureCorners();
-        float[] arcoreUv = new float[8];
-        frame.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, corners, Coordinates2d.TEXTURE_NORMALIZED, arcoreUv);
-        float[] imageCorners = new float[8];
-        for (int at = 0; at < 8; at += 2) {
-            double[] sensor = ArMath.uprightToSensor((corners[at] + 1) / 2.0, (1 - corners[at + 1]) / 2.0, shownTurn);
-            imageCorners[at] = (float) sensor[0];
-            imageCorners[at + 1] = (float) sensor[1];
-        }
-        float[] ownUv = new float[8];
-        frame.transformCoordinates2d(Coordinates2d.IMAGE_NORMALIZED, imageCorners, Coordinates2d.TEXTURE_NORMALIZED, ownUv);
-        float[] pose = new float[16];
-        camera.getPose().toMatrix(pose, 0);
-        camera.getProjectionMatrix(projectionMatrix, 0, GlGeometry.NEAR_M, GlGeometry.FAR_M);
-        camera.getViewMatrix(viewMatrix, 0);
-        float[] arcore = GlGeometry.multiply(projectionMatrix, viewMatrix);
-        float[] own = GlGeometry.modelViewProjection(pose, model(camera), shownTurn);
-        float projectionGap = 0;
-        for (float[] point : GEOMETRY_TEST_POINTS) {
-            float[] world = ArMath.transform(pose, point);
-            double[] a = GlGeometry.shares(arcore, world);
-            double[] b = GlGeometry.shares(own, world);
-            projectionGap = a == null || b == null ? Float.MAX_VALUE : Math.max(projectionGap, (float) Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])));
-        }
-        float uvGap = GlGeometry.largestGap(arcoreUv, ownUv);
-        ownGeometry = uvGap > UV_TOLERANCE || projectionGap > SHARE_TOLERANCE;
-        renderer.cameraUv(ownGeometry ? ownUv : arcoreUv);
-        AppLog.info(String.format(java.util.Locale.ROOT, "ar gpu geometry %s turn=%d rotation=%d uv_gap=%.3f projection_gap=%.3f",
-            ownGeometry ? "own" : "arcore", shownTurn, ArScreen.degrees(geometryRotation), uvGap, projectionGap));
+    // The overlay, the taps and the figures use the CPU image's picture and camera model; the GPU texture can show a
+    // different part of the scene (another shape or field of view). ARCore says where the image's corners lie in the
+    // texture; the texture's corners in the image follow from that, and the part both show is the window, drawn from
+    // the texture at the texture coordinates ARCore gives for its corners, cut to 0..1. Logged on every change.
+    private void matchTexture(Frame frame) {
+        float[] imageInTexture = new float[8];
+        frame.transformCoordinates2d(Coordinates2d.IMAGE_NORMALIZED, IMAGE_CORNERS, Coordinates2d.TEXTURE_NORMALIZED, imageInTexture);
+        float[] textureInImage = GlGeometry.textureCornersInImage(imageInTexture);
+        float[] shared = textureInImage == null ? new float[] {0, 0, 1, 1} : GlGeometry.sharedWindow(textureInImage, shownTurn);
+        float[] uv = new float[8];
+        frame.transformCoordinates2d(Coordinates2d.IMAGE_NORMALIZED, GlGeometry.toSensor(GlGeometry.windowCorners(shared), shownTurn), Coordinates2d.TEXTURE_NORMALIZED, uv);
+        float outside = GlGeometry.outsideUnit(uv);
+        renderer.cameraUv(uv);
+        window = shared;
+        AppLog.info(String.format(java.util.Locale.ROOT, "ar gpu window turn=%d rotation=%d image %dx%d texture %dx%d window %.3f,%.3f-%.3f,%.3f uv_outside=%.3f",
+            shownTurn, ArScreen.degrees(geometryRotation), imageWidth, imageHeight, textureWidth, textureHeight, shared[0], shared[1], shared[2], shared[3], outside));
     }
 
-    private List<ArGlRenderer.Figure> figures(float[] cameraAt) {
+    // Each placed figure's feet and head in the picture through the CPU image's camera model, as the overlay and the
+    // long press see them; the movable one, and only that one, outlined.
+    private List<ArGlRenderer.Figure> figures(float[] pose, ArCameraModel model) {
         List<ArGlRenderer.Figure> figures = new ArrayList<>(npcAnchors.size());
+        float[] cameraAt = ArMath.translation(pose);
+        double heightM = NpcStage.shared.heightM();
+        long outlinedId = -1;
         for (Map.Entry<Long, Anchor> entry : npcAnchors.entrySet()) {
             if (entry.getValue().getTrackingState() == TrackingState.STOPPED) {
                 continue;
             }
             float[] feet = entry.getValue().getPose().getTranslation();
             Bitmap picture = NpcStage.shared.pictureFor(entry.getKey(), feet, cameraAt);
-            if (picture != null) {
-                figures.add(new ArGlRenderer.Figure(feet, picture, NpcStage.shared.outlined(entry.getKey())));
+            NpcMath.Billboard billboard = NpcMath.billboard(feet, heightM, pose, model, shownTurn);
+            if (picture == null || billboard == null) {
+                continue;
             }
+            boolean outlined = NpcStage.shared.outlined(entry.getKey());
+            if (outlined) {
+                outlinedId = entry.getKey();
+            }
+            figures.add(new ArGlRenderer.Figure(billboard, picture, outlined));
+        }
+        if (outlinedId != outlinedShown) {
+            outlinedShown = outlinedId;
+            AppLog.info("ar gpu outline " + (outlinedId < 0 ? "none" : "id=" + outlinedId));
         }
         return figures;
     }

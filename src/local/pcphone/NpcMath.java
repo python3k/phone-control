@@ -1,8 +1,8 @@
 package local.pcphone;
 
 // The numbers behind NPCs, without Android types: the cut-out model's input and mask (as rembg prepares U2-Net), the
-// trim to the figure, the upright billboard an anchored figure becomes in a camera picture, and which of its views
-// faces the camera. Pixels are ARGB ints; picture points are shares (0..1) of the upright picture.
+// trim to the figure, the flat sprite facing the screen an anchored figure becomes in a camera picture, and which of
+// its views faces the camera. Pixels are ARGB ints; picture points are shares (0..1) of the upright picture.
 final class NpcMath {
 
     static final int MODEL_SIZE = 320;
@@ -12,20 +12,26 @@ final class NpcMath {
     static final float SOLID = 0.94f;
     static final int TRIM_ALPHA = 8;
 
-    // Feet and head of a figure in the upright picture, and its width as a share of its height on screen.
+    // Feet and head of a figure in the upright picture (shares), and the screen's up for it: world up as the camera
+    // sees it at the picture's centre, a unit direction in picture pixels (y down), which follows the phone's roll but
+    // not the perspective of a pitched camera.
     static final class Billboard {
         final double feetX;
         final double feetY;
         final double headX;
         final double headY;
         final double distanceM;
+        final double upX;
+        final double upY;
 
-        Billboard(double feetX, double feetY, double headX, double headY, double distanceM) {
+        Billboard(double feetX, double feetY, double headX, double headY, double distanceM, double upX, double upY) {
             this.feetX = feetX;
             this.feetY = feetY;
             this.headX = headX;
             this.headY = headY;
             this.distanceM = distanceM;
+            this.upX = upX;
+            this.upY = upY;
         }
     }
 
@@ -139,21 +145,66 @@ final class NpcMath {
         double dx = feet[0] - camera[0];
         double dy = feet[1] - camera[1];
         double dz = feet[2] - camera[2];
-        return new Billboard(feetUp[0], feetUp[1], headUp[0], headUp[1], Math.sqrt(dx * dx + dy * dy + dz * dz));
+        double[] up = screenUp(pose, model, turn, feetUp, headUp);
+        return new Billboard(feetUp[0], feetUp[1], headUp[0], headUp[1], Math.sqrt(dx * dx + dy * dy + dz * dz), up[0], up[1]);
     }
 
-    // Whether a picture point (in pixels) falls on the billboard drawn widthPerHeight as wide as it is tall; all in
-    // pixels of the same picture.
-    static boolean covers(double feetX, double feetY, double headX, double headY, double widthPerHeight, double x, double y) {
-        double ax = headX - feetX;
-        double ay = headY - feetY;
-        double length = Math.sqrt(ax * ax + ay * ay);
-        if (length <= 0) {
+    // World up seen at the picture's centre, as a unit direction in upright picture pixels; the feet-to-head line when
+    // the camera looks straight up or down.
+    static double[] screenUp(float[] pose, ArCameraModel model, int turn, double[] feetUp, double[] headUp) {
+        boolean sideways = ((turn % 180) + 180) % 180 != 0;
+        double width = sideways ? model.height : model.width;
+        double height = sideways ? model.width : model.height;
+        double step = 0.01;
+        double[] centre = ArMath.sensorToUpright(model.cx, model.cy, turn);
+        double[] above = ArMath.sensorToUpright(model.cx + model.fx * pose[1] * step, model.cy - model.fy * pose[5] * step, turn);
+        double x = (above[0] - centre[0]) * width;
+        double y = (above[1] - centre[1]) * height;
+        double length = Math.hypot(x, y);
+        if (length < step * 0.05 * Math.min(width * model.fx, height * model.fy)) {
+            x = (headUp[0] - feetUp[0]) * width;
+            y = (headUp[1] - feetUp[1]) * height;
+            length = Math.hypot(x, y);
+            if (length <= 0) {
+                return new double[] {0, -1};
+            }
+        }
+        return new double[] {x / length, y / length};
+    }
+
+    // The flat rectangle a figure is drawn in, facing the screen (no perspective): its bottom centre on the feet, as
+    // tall as the feet-to-head line, standing along the screen's up (upX, upY), widthPerHeight as wide. Bottom left,
+    // bottom right, top left, top right (x and y each), in the pixels the points are given in (any uniform scale of
+    // the picture's pixels).
+    static float[] spriteCorners(double feetX, double feetY, double headX, double headY, double upX, double upY, double widthPerHeight) {
+        double length = Math.hypot(headX - feetX, headY - feetY);
+        double rightX = -upY;
+        double rightY = upX;
+        double half = length * widthPerHeight / 2;
+        double topX = feetX + upX * length;
+        double topY = feetY + upY * length;
+        return new float[] {
+            (float) (feetX - rightX * half), (float) (feetY - rightY * half),
+            (float) (feetX + rightX * half), (float) (feetY + rightY * half),
+            (float) (topX - rightX * half), (float) (topY - rightY * half),
+            (float) (topX + rightX * half), (float) (topY + rightY * half)
+        };
+    }
+
+    // Whether a point falls inside a sprite rectangle from spriteCorners, in the same pixels.
+    static boolean covers(float[] corners, double x, double y) {
+        double acrossX = corners[2] - corners[0];
+        double acrossY = corners[3] - corners[1];
+        double upX = corners[4] - corners[0];
+        double upY = corners[5] - corners[1];
+        double acrossSquared = acrossX * acrossX + acrossY * acrossY;
+        double upSquared = upX * upX + upY * upY;
+        if (acrossSquared <= 0 || upSquared <= 0) {
             return false;
         }
-        double along = ((x - feetX) * ax + (y - feetY) * ay) / length;
-        double across = Math.abs((x - feetX) * ay - (y - feetY) * ax) / length;
-        return along >= 0 && along <= length && across <= length * widthPerHeight / 2;
+        double across = ((x - corners[0]) * acrossX + (y - corners[1]) * acrossY) / acrossSquared;
+        double along = ((x - corners[0]) * upX + (y - corners[1]) * upY) / upSquared;
+        return across >= 0 && across <= 1 && along >= 0 && along <= 1;
     }
 
     // Compass-like angle (0..360) of the camera around the figure on the ground plane.

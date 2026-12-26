@@ -12,16 +12,21 @@ public final class ArGpuCheck {
     private static final ArCameraModel MODEL = ArCameraModel.fromPixels(500, 510, 330, 235, 640, 480);
     private static final double CLOSE = 1e-4;
 
+    // The phone's CPU image (640x480, 4:3) and GPU texture (1920x1080, 16:9) of the same lens: the texture keeps the full
+    // sensor width and crops its height (180 of 1440 rows at each side), as the S21+ log shows.
+    private static final ArCameraModel TEXTURE = ArCameraModel.fromPixels(1500, 1530, 990, 525, 1920, 1080);
+
     public static void main(String[] args) {
         displayTurns();
         uprightSizes();
-        pictureLandsOnItsFit();
-        glProjectionMatchesTheOverlay();
-        behindTheCameraIsSkipped();
-        viewMatrixInvertsThePose();
-        billboardFacesTheCamera();
-        figureMatchesTheLongPressBillboard();
-        tapsMapThroughTheSameZoomedFit();
+        textureWindowIsThePartBothShow();
+        windowFillsThePaneWithoutStretching();
+        sameShapeTextureShowsTheWholePicture();
+        cpuFramesKeepTheWholePicture();
+        spriteFacesTheScreen();
+        spriteIsWhatLongPressTests();
+        tapsMapToThePictureUnderTheFinger();
+        outlineOnlyWhileMovable();
         rendererWiring();
         chatPaneWiring();
         fallbackWiring();
@@ -45,92 +50,181 @@ public final class ArGpuCheck {
         expect("as read", "640x480", size(GlGeometry.uprightSize(640, 480, 0)));
     }
 
-    private static void pictureLandsOnItsFit() {
-        PictureFit fit = PictureFit.shown(600, 400, 0, 480, 640, 1.7f);
-        float[] m = GlGeometry.pictureToSurface(fit, 600, 400);
-        float[] bottomLeft = GlGeometry.apply(m, -1, -1, 0, 1);
-        float[] topRight = GlGeometry.apply(m, 1, 1, 0, 1);
-        near("left edge", fit.left, (bottomLeft[0] + 1) / 2 * 600);
-        near("bottom edge", fit.top + fit.height, (1 - bottomLeft[1]) / 2 * 400);
-        near("right edge", fit.left + fit.width, (topRight[0] + 1) / 2 * 600);
-        near("top edge", fit.top, (1 - topRight[1]) / 2 * 400);
-        float[] clip = GlGeometry.apply(m, 0.5f * 3, -0.25f * 3, 0, 3);
-        near("works in clip space (w kept)", 3, clip[3]);
+    private static void textureWindowIsThePartBothShow() {
+        float[] window = GlGeometry.sharedWindow(textureCornersInImage(TEXTURE), 90);
+        near("portrait: the texture's cropped sensor rows are the picture's sides (left)", 0.125, window[0]);
+        near("right", 0.875, window[2]);
+        near("full height (top)", 0, window[1]);
+        near("bottom", 1, window[3]);
+        float[] landscape = GlGeometry.sharedWindow(textureCornersInImage(TEXTURE), 0);
+        near("landscape: cropped rows at the top", 0.125, landscape[1]);
+        near("landscape: and bottom", 0.875, landscape[3]);
+        for (int turn : new int[] {0, 90, 180, 270}) {
+            float[] uv = windowUv(GlGeometry.sharedWindow(textureCornersInImage(TEXTURE), turn), turn, TEXTURE);
+            near("texture coordinates inside 0..1, turn " + turn, 0, GlGeometry.outsideUnit(uv));
+            near("the window uses the whole texture, turn " + turn, 1, spread(uv));
+        }
+        float[] imageInTexture = new float[8];
+        float[] imageCorners = {0, 0, 1, 0, 0, 1, 1, 1};
+        for (int at = 0; at < 8; at += 2) {
+            double[] texel = imageToTexture(imageCorners[at], imageCorners[at + 1], TEXTURE);
+            imageInTexture[at] = (float) texel[0];
+            imageInTexture[at + 1] = (float) texel[1];
+        }
+        float[] inverted = GlGeometry.textureCornersInImage(imageInTexture);
+        float[] direct = textureCornersInImage(TEXTURE);
+        for (int at = 0; at < 8; at++) {
+            near("texture corners in the image from ARCore's image-to-texture corners, " + at, direct[at], inverted[at]);
+        }
+        float[] swapped = GlGeometry.textureCornersInImage(new float[] {0.9f, 0.1f, 0.9f, 0.8f, 0.2f, 0.1f, 0.2f, 0.8f});
+        float[] textureCorners = {0, 0, 1, 0, 0, 1, 1, 1};
+        for (int at = 0; at < 8; at += 2) {
+            near("a quarter-turned mapping inverts too (x), corner " + at / 2, textureCorners[at], 0.9f - 0.7f * swapped[at + 1]);
+            near("y, corner " + at / 2, textureCorners[at + 1], 0.1f + 0.7f * swapped[at]);
+        }
+        expect("a degenerate mapping gives nothing", null, GlGeometry.textureCornersInImage(new float[8]));
+        float[] wider = GlGeometry.sharedWindow(new float[] {-0.2f, 0.1f, 1.2f, 0.1f, -0.2f, 0.9f, 1.2f, 0.9f}, 0);
+        expect("a texture wider than the picture is cut to it", "0.0,0.1,1.0,0.9", String.format(java.util.Locale.ROOT, "%.1f,%.1f,%.1f,%.1f", wider[0], wider[1], wider[2], wider[3]));
+        float[] clamped = GlGeometry.clampToUnit(new float[] {-0.167f, 0.5f, 1.167f, 1f});
+        near("clamped below", 0, clamped[0]);
+        near("clamped above", 1, clamped[2]);
+        near("inside kept", 0.5, clamped[1]);
+        near("outside measured", 0.167, GlGeometry.outsideUnit(new float[] {-0.167f, 0.5f, 1.1f}));
     }
 
-    private static void glProjectionMatchesTheOverlay() {
-        float[][] poses = {poseAt(0, 0, 0, 0), poseAt(1.2f, 1.4f, -0.5f, 35), poseAt(-2f, 0.3f, 4f, -120)};
-        float[][] points = {{0.3f, 0.2f, -2f}, {-0.6f, -0.4f, -3.5f}, {0.1f, 0.9f, -1.2f}};
-        for (float[] pose : poses) {
-            for (int turn : new int[] {0, 90, 180, 270}) {
-                float[] clipFromWorld = GlGeometry.modelViewProjection(pose, MODEL, turn);
-                for (float[] local : points) {
-                    float[] world = ArMath.transform(pose, local);
-                    double[] sensor = ArMath.project(world, MODEL, pose);
-                    double[] overlay = ArMath.sensorToUpright(sensor[0], sensor[1], turn);
-                    double[] gl = GlGeometry.shares(clipFromWorld, world);
-                    near("GL x = overlay x, turn " + turn, overlay[0], gl[0]);
-                    near("GL y = overlay y, turn " + turn, overlay[1], gl[1]);
+    private static void windowFillsThePaneWithoutStretching() {
+        int[][] panes = {{475, 550, 90}, {1080, 2400, 90}, {2400, 1080, 0}, {600, 900, 90}};
+        for (int[] pane : panes) {
+            int turn = pane[2];
+            int[] picture = GlGeometry.uprightSize(640, 480, turn);
+            float[] window = GlGeometry.sharedWindow(textureCornersInImage(TEXTURE), turn);
+            for (float zoom : new float[] {1f, 2.3f}) {
+                String name = pane[0] + "x" + pane[1] + " zoom " + zoom;
+                PictureFit fit = PictureFit.shown(pane[0], pane[1], 0, picture[0], picture[1], window, zoom);
+                near("one scale both ways (picture), " + name, fit.width / picture[0], fit.height / picture[1]);
+                expect("window covers the pane, no bars (left), " + name, true, fit.x(window[0]) <= 0.01f);
+                expect("right, " + name, true, fit.x(window[2]) >= pane[0] - 0.01f);
+                expect("top, " + name, true, fit.y(window[1]) <= 0.01f);
+                expect("bottom, " + name, true, fit.y(window[3]) >= pane[1] - 0.01f);
+                if (zoom == 1f) {
+                    boolean snug = Math.abs(fit.x(window[0])) < 0.01f || Math.abs(fit.y(window[1])) < 0.01f;
+                    expect("cropped no more than needed, " + name, true, snug);
                 }
+                float[] quad = GlGeometry.sharesToPixels(GlGeometry.windowCorners(window), fit);
+                float[] uv = windowUv(window, turn, TEXTURE);
+                double across = Math.hypot(quad[2] - quad[0], quad[3] - quad[1]) / Math.hypot((uv[2] - uv[0]) * 1920, (uv[3] - uv[1]) * 1080);
+                double down = Math.hypot(quad[4] - quad[0], quad[5] - quad[1]) / Math.hypot((uv[4] - uv[0]) * 1920, (uv[5] - uv[1]) * 1080);
+                near("a texel is as wide as it is tall on screen (no stretch), " + name, across, down);
             }
         }
     }
 
-    private static void behindTheCameraIsSkipped() {
-        float[] pose = poseAt(0, 0, 0, 0);
-        expect("behind", null, GlGeometry.shares(GlGeometry.modelViewProjection(pose, MODEL, 90), new float[] {0, 0, 2}));
-        expect("overlay agrees", null, ArMath.project(new float[] {0, 0, 2}, MODEL, pose));
+    private static void sameShapeTextureShowsTheWholePicture() {
+        ArCameraModel matching = ArCameraModel.fromPixels(1500, 1530, 990, 705, 1920, 1440);
+        float[] window = GlGeometry.sharedWindow(textureCornersInImage(matching), 90);
+        expect("same view: the whole picture", "0.00,0.00,1.00,1.00", String.format(java.util.Locale.ROOT, "%.2f,%.2f,%.2f,%.2f", window[0], window[1], window[2], window[3]));
+        near("same view: texture coordinates are the corners", 1, spread(windowUv(window, 90, matching)));
     }
 
-    private static void viewMatrixInvertsThePose() {
-        float[] pose = poseAt(1, 2, 3, 47);
-        float[] product = GlGeometry.multiply(GlGeometry.rigidInverse(pose), pose);
-        float[] identity = GlGeometry.identity();
-        near("view times pose is identity", 0, GlGeometry.largestGap(product, identity));
+    private static void cpuFramesKeepTheWholePicture() {
+        PictureFit cpu = PictureFit.shown(475, 550, 0, 480, 640, null, 1f);
+        PictureFit inside = PictureFit.inside(475, 550, 0, 480, 640);
+        near("CPU frames: fitted whole as before", inside.width, cpu.width);
+        near("CPU frames: left", inside.left, cpu.left);
     }
 
-    private static void billboardFacesTheCamera() {
-        float[] corners = new float[12];
-        GlGeometry.billboardCorners(new float[] {0, 0, 0}, new float[] {0, 1.5f, 3}, 1.7f, 0.8f, corners);
-        near("bottom left is left of the feet", -0.4, corners[0]);
-        near("bottom right", 0.4, corners[3]);
-        near("feet on the ground", 0, corners[1]);
-        near("top at the height", 1.7, corners[10]);
-        near("faces the camera (no depth across)", 0, corners[5] - corners[2]);
-        GlGeometry.billboardCorners(new float[] {1, 0, 1}, new float[] {4, 1.5f, 1}, 2f, 1f, corners);
-        near("seen from the side: width along z", 1, Math.abs(corners[5] - corners[2]));
-        near("camera above the feet still gives a width", 1, widthOf(cornersAbove()));
+    private static void spriteFacesTheScreen() {
+        int[] picture = GlGeometry.uprightSize(640, 480, 90);
+        float[] window = GlGeometry.sharedWindow(textureCornersInImage(TEXTURE), 90);
+        PictureFit fit = PictureFit.shown(475, 550, 0, picture[0], picture[1], window, 1f);
+        float[] feet = {0.3f, 0f, -2.5f};
+        for (double pitch : new double[] {-40, -15, 0, 20}) {
+            float[] pose = pose(0, 1.4f, 0, 10, pitch, -90);
+            NpcMath.Billboard b = NpcMath.billboard(feet, 1.7, pose, MODEL, 90);
+            float[] sprite = ArGlRenderer.spriteOnSurface(b, 0.45, fit);
+            String name = "pitch " + pitch;
+            near("left edge vertical, " + name, sprite[0], sprite[4]);
+            near("right edge vertical, " + name, sprite[2], sprite[6]);
+            near("bottom level, " + name, sprite[1], sprite[3]);
+            near("feet on the projected anchor (x), " + name, fit.x((float) b.feetX), (sprite[0] + sprite[2]) / 2);
+            near("feet on the projected anchor (y), " + name, fit.y((float) b.feetY), sprite[1]);
+            double tall = Math.hypot(fit.x((float) b.headX) - fit.x((float) b.feetX), fit.y((float) b.headY) - fit.y((float) b.feetY));
+            near("as tall as the projected head-feet line, " + name, tall, sprite[1] - sprite[5]);
+            near("top as wide as the bottom (no keystone), " + name, sprite[2] - sprite[0], sprite[6] - sprite[4]);
+            near("width by the picture's shape, " + name, tall * 0.45, sprite[2] - sprite[0]);
+        }
+        for (double roll : new double[] {-70, -110}) {
+            NpcMath.Billboard b = NpcMath.billboard(feet, 1.7, pose(0, 1.4f, 0, 10, -20, roll), MODEL, 90);
+            float[] sprite = ArGlRenderer.spriteOnSurface(b, 0.45, fit);
+            double lean = Math.toDegrees(Math.atan2(Math.abs(sprite[4] - sprite[0]), sprite[1] - sprite[5]));
+            expect("a phone rolled 20 degrees stands the sprite along world up, roll " + roll, true, Math.abs(lean - 20) < 0.5);
+            double dot = (sprite[2] - sprite[0]) * (sprite[4] - sprite[0]) + (sprite[3] - sprite[1]) * (sprite[5] - sprite[1]);
+            double sides = Math.hypot(sprite[2] - sprite[0], sprite[3] - sprite[1]) * Math.hypot(sprite[4] - sprite[0], sprite[5] - sprite[1]);
+            expect("still a rectangle, roll " + roll, true, Math.abs(dot / sides) < 1e-4);
+        }
+        NpcMath.Billboard down = NpcMath.billboard(new float[] {0.01f, 0f, 0.3f}, 0.5, pose(0, 1.4f, 0, 0, -90, -90), MODEL, 90);
+        expect("looking straight down still gives a direction", true, down != null && Math.abs(Math.hypot(down.upX, down.upY) - 1) < 1e-6);
+        expect("too small to draw", null, ArGlRenderer.spriteOnSurface(new NpcMath.Billboard(0.5, 0.5, 0.5, 0.5, 3, 0, -1), 0.5, fit));
     }
 
-    private static void figureMatchesTheLongPressBillboard() {
-        float[] pose = poseAt(0.5f, 1.4f, 2f, 15);
-        float[] feet = {0.2f, 0f, -1f};
-        for (int turn : new int[] {0, 90, 270}) {
-            NpcMath.Billboard canvas = NpcMath.billboard(feet, 1.7, pose, MODEL, turn);
-            float[] clipFromWorld = GlGeometry.modelViewProjection(pose, MODEL, turn);
-            float[] corners = new float[12];
-            GlGeometry.billboardCorners(feet, ArMath.translation(pose), 1.7f, 0.6f, corners);
-            double[] glFeet = GlGeometry.shares(clipFromWorld, mid(corners, 0, 3));
-            double[] glHead = GlGeometry.shares(clipFromWorld, mid(corners, 6, 9));
-            near("feet where long press looks, turn " + turn, canvas.feetX, glFeet[0]);
-            near("feet y, turn " + turn, canvas.feetY, glFeet[1]);
-            near("head where long press looks, turn " + turn, canvas.headX, glHead[0]);
-            near("head y, turn " + turn, canvas.headY, glHead[1]);
+    private static void spriteIsWhatLongPressTests() {
+        int[] picture = GlGeometry.uprightSize(640, 480, 90);
+        float[] window = GlGeometry.sharedWindow(textureCornersInImage(TEXTURE), 90);
+        PictureFit fit = PictureFit.shown(475, 550, 0, picture[0], picture[1], window, 1.6f);
+        NpcMath.Billboard b = NpcMath.billboard(new float[] {0f, 0f, -2f}, 1.7, pose(0, 1.4f, 0, 0, -20, -90), MODEL, 90);
+        float[] s = ArGlRenderer.spriteOnSurface(b, 0.4, fit);
+        float[][] inside = {{lerp(s[0], s[2], 0.05f), lerp(s[1], s[5], 0.05f)}, {lerp(s[0], s[2], 0.95f), lerp(s[1], s[5], 0.95f)}, {lerp(s[0], s[2], 0.5f), lerp(s[1], s[5], 0.5f)}};
+        float[][] outside = {{s[0] - 4, lerp(s[1], s[5], 0.5f)}, {s[2] + 4, lerp(s[1], s[5], 0.5f)}, {lerp(s[0], s[2], 0.5f), s[5] - 4}, {lerp(s[0], s[2], 0.5f), s[1] + 4}};
+        for (float[] at : inside) {
+            expect("long press on the drawn sprite hits it", true, covers(b, 0.4, fit.across(at[0]), fit.down(at[1]), picture));
+        }
+        for (float[] at : outside) {
+            expect("long press just beside the drawn sprite misses it", false, covers(b, 0.4, fit.across(at[0]), fit.down(at[1]), picture));
         }
     }
 
-    private static void tapsMapThroughTheSameZoomedFit() {
-        int width = 1080;
-        int height = 1300;
-        PictureFit fit = PictureFit.shown(width, height, 0, 480, 640, 2.5f);
-        float[] surfaceFromPicture = GlGeometry.pictureToSurface(fit, width, height);
-        float tapX = 700;
-        float tapY = 420;
-        double across = fit.across(tapX);
-        double down = fit.down(tapY);
-        float[] drawn = GlGeometry.apply(surfaceFromPicture, (float) (across * 2 - 1), (float) (1 - down * 2), 0, 1);
-        near("GL draws the tapped picture point under the finger (x)", tapX, (drawn[0] + 1) / 2 * width);
-        near("GL draws the tapped picture point under the finger (y)", tapY, (1 - drawn[1]) / 2 * height);
+    private static void tapsMapToThePictureUnderTheFinger() {
+        int[] picture = GlGeometry.uprightSize(640, 480, 90);
+        float[] window = GlGeometry.sharedWindow(textureCornersInImage(TEXTURE), 90);
+        int width = 475;
+        int height = 550;
+        PictureFit fit = PictureFit.shown(width, height, 0, picture[0], picture[1], window, 2f);
+        float[] quad = GlGeometry.sharesToPixels(GlGeometry.windowCorners(window), fit);
+        float[] uv = windowUv(window, 90, TEXTURE);
+        for (float[] tap : new float[][] {{30, 40}, {237, 275}, {460, 530}}) {
+            double across = fit.across(tap[0]);
+            double down = fit.down(tap[1]);
+            expect("a tap in the pane lands in the picture", true, across >= 0 && across <= 1 && down >= 0 && down <= 1);
+            double[] sensor = ArMath.uprightToSensor(across, down, 90);
+            double[] tapTexel = imageToTexture(sensor[0], sensor[1], TEXTURE);
+            float sx = (tap[0] - quad[0]) / (quad[2] - quad[0]);
+            float sy = (tap[1] - quad[5]) / (quad[1] - quad[5]);
+            float u = lerp(lerp(uv[4], uv[6], sx), lerp(uv[0], uv[2], sx), sy);
+            float v = lerp(lerp(uv[5], uv[7], sx), lerp(uv[1], uv[3], sx), sy);
+            near("GL shows, under the finger, the texture point the tap places at (u)", tapTexel[0], u);
+            near("v", tapTexel[1], v);
+        }
+        String page = read("src/local/pcphone/ConversationActivity.java");
+        expect("taps use the pane's fit", true, body(page, "private void tapOnPicture(").contains("shownFit(cameraView.getWidth(), cameraView.getHeight())"));
+        expect("the pane's fit is the frame's (window for GL)", true, body(page, "private PictureFit shownFit(").contains("frame.fitIn(width, height, 0, digitalZoom(frame))"));
+        expect("floating box overlay uses the frame's fit", true, read("src/local/pcphone/CameraPreview.java").contains("shown.fitIn(width, height, border, 1f)"));
+        expect("GL uses the same fit with the window", true, read("src/local/pcphone/ArGlRenderer.java").contains("PictureFit.shown(width, height, 0, pictureWidth, pictureHeight, shown, screen.zoom)"));
+        expect("ARCore's view holds the whole texture for the hit test", true, body(read("src/local/pcphone/ArVision.java"), "private void applyDisplayGeometry(").contains("GlGeometry.uprightSize(textureWidth, textureHeight, geometryTurn)"));
+    }
+
+    private static void outlineOnlyWhileMovable() {
+        String stage = read("src/local/pcphone/NpcStage.java");
+        expect("outlined only while placing (movable, not fixed)", true, body(stage, "private void changed(").contains("outlinedNow = placing() ? movableId : NONE;"));
+        expect("placing excludes fixed", true, body(stage, "boolean placing(").contains("movable() && !locked"));
+        expect("fix updates the outline state", true, body(stage, "void fix(").contains("locked = true;") && body(stage, "void fix(").contains("changed();"));
+        String vision = read("src/local/pcphone/ArVision.java");
+        String figures = body(vision, "private List<ArGlRenderer.Figure> figures(");
+        expect("GL figure outlined from the stage each frame", true, figures.contains("NpcStage.shared.outlined(entry.getKey())"));
+        expect("outline changes logged", true, figures.contains("ar gpu outline "));
+        String gl = read("src/local/pcphone/ArGlRenderer.java");
+        expect("dash only under the outline flag", true, gl.contains("if (u_outlined > 0.5)") && gl.contains("figure.outlined ? 1f : 0f"));
+        expect("dash measured on the sprite's screen rectangle", true, gl.contains("v_uv * u_size") && gl.contains("\"u_size\""));
+        expect("no derivative-based dash any more", false, gl.contains("fwidth"));
     }
 
     private static void rendererWiring() {
@@ -139,18 +233,20 @@ public final class ArGpuCheck {
         expect("camera texture handed to ARCore", true, vision.contains("session.setCameraTextureName(texture);"));
         expect("OES texture made", true, read("src/local/pcphone/OffscreenGl.java").contains("GL_TEXTURE_EXTERNAL_OES"));
         expect("OES sampled", true, gl.contains("samplerExternalOES") && gl.contains("GL_TEXTURE_EXTERNAL_OES"));
-        String match = body(vision, "private void matchGeometry(");
-        expect("NDC to texture through ARCore", true, match.contains("Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, corners, Coordinates2d.TEXTURE_NORMALIZED"));
+        String match = body(vision, "private void matchTexture(");
+        expect("image corners into the texture through ARCore", true, match.contains("Coordinates2d.IMAGE_NORMALIZED, IMAGE_CORNERS, Coordinates2d.TEXTURE_NORMALIZED"));
+        expect("texture corners in the image from their inverse", true, match.contains("GlGeometry.textureCornersInImage(imageInTexture)"));
+        expect("window corners back to texture coordinates through ARCore", true, match.contains("Coordinates2d.IMAGE_NORMALIZED, GlGeometry.toSensor(") && match.contains("Coordinates2d.TEXTURE_NORMALIZED, uv)"));
+        expect("texture coordinates clamped", true, body(gl, "void cameraUv(").contains("GlGeometry.clampToUnit(uv)"));
         String draw = body(vision, "private void drawGpu(");
-        expect("ARCore view matrix for figures", true, draw.contains("camera.getViewMatrix(viewMatrix, 0)"));
-        expect("ARCore projection matrix for figures", true, draw.contains("camera.getProjectionMatrix(projectionMatrix, 0"));
+        expect("figures through the CPU image's camera model", true, body(vision, "private List<ArGlRenderer.Figure> figures(").contains("NpcMath.billboard(feet, heightM, pose, model, shownTurn)"));
+        expect("no ARCore projection matrix any more", false, vision.contains("getProjectionMatrix"));
         expect("display rotation honoured", true, body(vision, "private void applyDisplayGeometry(").contains("session.setDisplayGeometry(rotation, size[0], size[1])"));
         expect("GL preview takes no CPU image", false, draw.contains("acquireCameraImage") || body(vision, "private void publishGpu(").contains("acquireCameraImage"));
         expect("CPU image only for pictures and the CPU fallback", 2, count(vision, "frame.acquireCameraImage()"));
         expect("loop uses the GL publish when GL draws", true, body(vision, "private void loop(").contains("publishGpu(camera, tracking)"));
+        expect("pane frames carry the window", true, body(vision, "private void publishGpu(").contains("PreviewFrame.drawnByGpu(size[0], size[1], shownTurn, window)"));
         expect("figures blended", true, gl.contains("GL_ONE_MINUS_SRC_ALPHA"));
-        expect("dashed edge for the movable figure", true, gl.contains("u_outlined") && gl.contains("mod(along, u_dash.z)"));
-        expect("zoom applied to GL through the pane's fit", true, gl.contains("PictureFit.shown(width, height, 0, pictureWidth, pictureHeight, screen.zoom)"));
         expect("window-capable EGL config", true, read("src/local/pcphone/OffscreenGl.java").contains("EGL14.EGL_WINDOW_BIT"));
         expect("depth stays on", true, vision.contains("config.setDepthMode(Config.DepthMode.AUTOMATIC)"));
     }
@@ -158,10 +254,10 @@ public final class ArGpuCheck {
     private static void chatPaneWiring() {
         String page = read("src/local/pcphone/ConversationActivity.java");
         expect("pane zoom handed to its GL screen", true, body(page, "private void showZoomed(").contains("arScreen.zoom = digitalZoom(frame)"));
-        expect("taps use the same fit", true, body(page, "private void tapOnPicture(").contains("shownFit(cameraView.getWidth(), cameraView.getHeight())"));
         expect("GL screen under the picture view", true, page.indexOf("cameraPane.addView(arScreen.view") < page.indexOf("cameraPane.addView(cameraView"));
         expect("floating box has a GL screen", true, read("src/local/pcphone/CameraPreview.java").contains("new ArScreen(context, false)"));
         expect("GL screen hidden when the camera goes", true, body(page, "private void showCameraPane(").contains("arScreen.show(false)"));
+        expect("a new window re-lays the pane", true, body(read("src/local/pcphone/PreviewFrame.java"), "boolean sameShape(").contains("Arrays.equals(other.window, window)"));
     }
 
     private static void fallbackWiring() {
@@ -169,39 +265,106 @@ public final class ArGpuCheck {
         expect("GL init failure logged, CPU path kept", true, body(vision, "private ArGlRenderer startRenderer(").contains("ar gpu off, CPU picture path"));
         expect("GL failure while running falls back", true, body(vision, "private void drawGpu(").contains("gpuOff("));
         expect("CPU publish still there", true, body(vision, "private void publish(").contains("uprightBitmap"));
-        expect("own geometry when ARCore's differs", true, body(vision, "private void matchGeometry(").contains("GlGeometry.modelViewProjection(pose, model(camera), shownTurn)"));
         expect("status shows the path", true, read("src/local/pcphone/NpcCommand.java").contains("\"ar_preview\""));
     }
 
     private static void readme() {
         String readme = read("README.md");
         expect("README GPU path", true, readme.contains("GPU path"));
+        expect("README window", true, readme.contains("ar gpu window"));
         expect("README status fields", true, readme.contains("`ar_preview`") && readme.contains("`ar_ms_gl`"));
     }
 
-    private static float[] cornersAbove() {
-        float[] corners = new float[12];
-        GlGeometry.billboardCorners(new float[] {0, 0, 0}, new float[] {0, 3, 0}, 1f, 1f, corners);
-        return corners;
+    // Where the texture's corners lie in the CPU image (sensor shares), as ARCore's transformCoordinates2d gives them
+    // for two pinhole views of one lens.
+    private static float[] textureCornersInImage(ArCameraModel texture) {
+        float[] corners = {0, 0, 1, 0, 0, 1, 1, 1};
+        float[] inImage = new float[8];
+        for (int at = 0; at < 8; at += 2) {
+            inImage[at] = (float) (MODEL.cx + MODEL.fx * (corners[at] - texture.cx) / texture.fx);
+            inImage[at + 1] = (float) (MODEL.cy + MODEL.fy * (corners[at + 1] - texture.cy) / texture.fy);
+        }
+        return inImage;
     }
 
-    private static double widthOf(float[] corners) {
-        return Math.hypot(corners[3] - corners[0], corners[5] - corners[2]);
+    private static double[] imageToTexture(double x, double y, ArCameraModel texture) {
+        return new double[] {texture.cx + texture.fx * (x - MODEL.cx) / MODEL.fx, texture.cy + texture.fy * (y - MODEL.cy) / MODEL.fy};
     }
 
-    private static float[] mid(float[] corners, int a, int b) {
-        return new float[] {(corners[a] + corners[b]) / 2, (corners[a + 1] + corners[b + 1]) / 2, (corners[a + 2] + corners[b + 2]) / 2};
+    // The texture coordinates ArVision.matchTexture asks ARCore for: the window's corners, through the sensor image.
+    private static float[] windowUv(float[] window, int turn, ArCameraModel texture) {
+        float[] sensor = GlGeometry.toSensor(GlGeometry.windowCorners(window), turn);
+        float[] uv = new float[8];
+        for (int at = 0; at < 8; at += 2) {
+            double[] texel = imageToTexture(sensor[at], sensor[at + 1], texture);
+            uv[at] = (float) texel[0];
+            uv[at + 1] = (float) texel[1];
+        }
+        return uv;
+    }
+
+    private static double spread(float[] uv) {
+        float lowU = 1;
+        float highU = 0;
+        float lowV = 1;
+        float highV = 0;
+        for (int at = 0; at < 8; at += 2) {
+            lowU = Math.min(lowU, uv[at]);
+            highU = Math.max(highU, uv[at]);
+            lowV = Math.min(lowV, uv[at + 1]);
+            highV = Math.max(highV, uv[at + 1]);
+        }
+        return Math.min(highU - lowU, highV - lowV);
+    }
+
+    private static boolean covers(NpcMath.Billboard b, double widthPerHeight, double across, double down, int[] picture) {
+        float[] corners = NpcMath.spriteCorners(b.feetX * picture[0], b.feetY * picture[1], b.headX * picture[0], b.headY * picture[1], b.upX, b.upY, widthPerHeight);
+        return NpcMath.covers(corners, across * picture[0], down * picture[1]);
+    }
+
+    private static float lerp(float a, float b, float t) {
+        return a + (b - a) * t;
+    }
+
+    // A camera at (x, y, z): yaw degrees to the left about world up, pitch degrees up about its right, roll degrees
+    // about its view axis (-90: the sensor's x axis points down, a portrait back camera with sensor orientation 90).
+    private static float[] pose(float x, float y, float z, double yawDegrees, double pitchDegrees, double rollDegrees) {
+        double[][] r = times(times(rotation(1, yawDegrees), rotation(0, pitchDegrees)), rotation(2, rollDegrees));
+        return new float[] {
+            (float) r[0][0], (float) r[1][0], (float) r[2][0], 0,
+            (float) r[0][1], (float) r[1][1], (float) r[2][1], 0,
+            (float) r[0][2], (float) r[1][2], (float) r[2][2], 0,
+            x, y, z, 1
+        };
+    }
+
+    private static double[][] rotation(int axis, double degrees) {
+        double c = Math.cos(Math.toRadians(degrees));
+        double s = Math.sin(Math.toRadians(degrees));
+        switch (axis) {
+            case 0:
+                return new double[][] {{1, 0, 0}, {0, c, -s}, {0, s, c}};
+            case 1:
+                return new double[][] {{c, 0, s}, {0, 1, 0}, {-s, 0, c}};
+            default:
+                return new double[][] {{c, -s, 0}, {s, c, 0}, {0, 0, 1}};
+        }
+    }
+
+    private static double[][] times(double[][] a, double[][] b) {
+        double[][] out = new double[3][3];
+        for (int i = 0; i < 3; i++) {
+            for (int j = 0; j < 3; j++) {
+                for (int k = 0; k < 3; k++) {
+                    out[i][j] += a[i][k] * b[k][j];
+                }
+            }
+        }
+        return out;
     }
 
     private static String size(int[] size) {
         return size[0] + "x" + size[1];
-    }
-
-    // A camera at (x, y, z), turned yaw degrees to the left about world up (column-major, as Pose.toMatrix).
-    private static float[] poseAt(float x, float y, float z, double yawDegrees) {
-        float c = (float) Math.cos(Math.toRadians(yawDegrees));
-        float s = (float) Math.sin(Math.toRadians(yawDegrees));
-        return new float[] {c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, x, y, z, 1};
     }
 
     private static int count(String text, String part) {

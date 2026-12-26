@@ -484,25 +484,35 @@ How it works:
   pane's camera goes off. The floating camera pane shows the Camera2 zoom too, but has no pinch of its own.
 - Rotation: the conversation page handles orientation changes itself (`configChanges` in the manifest), so it is not
   recreated; the camera and AR run in the camera service anyway, and the figures live in `NpcStage`.
-- Drawing (GPU path): the camera picture and the figures are drawn by OpenGL ES on the AR thread, into a TextureView
-  in the chat camera pane and in the floating camera box (`ArScreen`, `ArGlRenderer`). ARCore writes the camera into
-  an external (OES) texture (`setCameraTextureName`); the display geometry follows the display rotation and has the
-  shape of the upright CPU image, and the picture's texture corners come from `transformCoordinates2d` (OpenGL NDC to
-  texture). Each placed figure is a textured, alpha-blended quad standing on its anchor, facing the camera across the
-  ground, as tall as the set height, through ARCore's view and projection matrices; the movable one gets a dashed
-  yellow edge in the same draw. The pane's picture rectangle (`PictureFit.shown`, pinch zoom included) is the same one
-  the Canvas overlay and the taps use, so chips, Fix, the AR symbol, the zoom label, vision boxes, draw API shapes,
-  tap to place or move and long press to remove stay on the Canvas on top, unchanged. The CPU image is taken only
+- Drawing (GPU path): the camera picture and the figures are drawn by OpenGL ES on the AR thread, into a TextureView in
+  the chat camera pane and in the floating camera box (`ArScreen`, `ArGlRenderer`). ARCore writes the camera into an
+  external (OES) texture (`setCameraTextureName`). The overlay, the taps, long press and the figures all work on the
+  upright CPU image with its own camera model (`getImageIntrinsics`), as in the CPU path. The GPU texture can have
+  another shape and field of view than the CPU image (on the S21+ a 1920x1080 texture with a 640x480 image: the texture
+  keeps the sensor's full width but crops its height). So `transformCoordinates2d` (image to texture) gives where the
+  CPU image's corners lie in the texture, the texture's corners in the image follow by inverting that (affine) mapping,
+  the part of the picture both show is the window, and only the window is drawn, from the texture coordinates ARCore
+  gives for its corners (image to texture), cut to 0..1 so the texture is never sampled outside itself. The window fills
+  the pane at one scale both ways (cropped at the pane's edges, no bars, no stretching); pinch zoom enlarges it around
+  the pane's centre. That rectangle (`PreviewFrame.fitIn`, `PictureFit.shown` with the window) is the one the Canvas
+  overlay and the taps use, so chips, Fix, the AR symbol, the zoom label, vision boxes, draw API shapes, tap to place or
+  move and long press to remove stay on the Canvas on top, unchanged. ARCore's display geometry follows the display
+  rotation and has the upright texture's shape, so every tap on the window lies inside ARCore's view for the hit test.
+  The log has `ar gpu window turn=... rotation=... image WxH texture WxH window L,T-R,B uv_outside=...` on every change
+  (`uv_outside` is how far ARCore's texture coordinates went past 0..1 before the cut; about 0 is expected). Each placed
+  figure is a flat sprite facing the screen, with no perspective: its feet and a point its height straight above them
+  are projected with the CPU image's camera model; the sprite stands with its bottom centre on the feet, as tall as the
+  feet-to-head distance on screen, as wide as the cut-out's shape gives, upright along world up as the camera sees it at
+  the picture's centre (so its sides are vertical unless the phone is rolled, and then they lean with the room). Long
+  press tests the same rectangle. The movable figure (placed, not fixed) gets a dashed yellow edge measured in screen
+  pixels; a fixed one has none (`ar gpu outline id=N|none` in the log when that changes). The CPU image is taken only
   for interval pictures and the camera button's AR frame; placing still uses ARCore's hit test and depth. A camera
-  config whose texture has the CPU image's shape is chosen, so the GL picture and the overlay see the same view; when
-  ARCore's own mapping still differs from the CPU image's camera model, the picture and figures use a mapping made
-  from that model instead (`ar gpu geometry arcore|own ...` in the log). Depth stays on; a depth texture for
-  occlusion can later be one more input of the figure program.
+  config whose texture has the CPU image's shape is chosen when there is one (then the window is the whole picture).
+  Depth stays on; a depth texture for occlusion can later be one more input of the figure program.
 - Fallback: when the GL context cannot draw on screen or its programs fail, or screens keep failing while AR runs, the
-  log has `ar gpu off, CPU picture path: <why>` and AR feeds the panes as before: each frame's CPU image turned
-  upright (by gravity) as a bitmap, and the overlay projects each figure's feet and a point its height straight above
-  them through the frame's pose and camera model and draws the cut-out between them. Faded while tracking is lost in
-  both paths.
+  log has `ar gpu off, CPU picture path: <why>` and AR feeds the panes as before: each frame's CPU image turned upright
+  (by gravity) as a bitmap, fitted whole in the pane, and the overlay draws each figure as the same flat sprite on the
+  Canvas. Faded while tracking is lost in both paths.
 - Views: each figure keeps a list of pictures by angle around it (0 degrees: the side seen when it was placed); the
   overlay picks the one nearest the camera's current angle. There is one view for now; more can be made ahead of time.
 - AR without vision: a figure cutting, waiting or placed asks the camera service for AR (`NpcStage.wantsAr`,

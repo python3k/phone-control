@@ -1,7 +1,7 @@
 package local.pcphone;
 
-// The rectangle a picture takes when it is fitted whole inside a view (dark bars fill the rest), and the mapping of a
-// point 0..1 across and down that picture to view pixels. The same rectangle serves drawing and tap to focus.
+// The rectangle a picture takes when it is fitted whole inside a view (dark bars fill the rest), or, for the GL picture,
+// when its shown window covers the view; and the mapping of a point 0..1 across and down that picture to view pixels. The same rectangle serves drawing and tap to focus.
 final class PictureFit {
 
     final float left;
@@ -32,11 +32,36 @@ final class PictureFit {
         return new PictureFit(border + (roomWidth - shownWidth) / 2, border + (roomHeight - shownHeight) / 2, shownWidth, shownHeight);
     }
 
+    // The rectangle of the whole picture when only its window (left, top, right, bottom in shares) is shown and
+    // that window fills the room, cut at the room's edges, at one scale both ways (no stretching).
+    static PictureFit covering(int viewWidth, int viewHeight, int border, int pictureWidth, int pictureHeight, float[] window) {
+        float roomWidth = viewWidth - 2f * border;
+        float roomHeight = viewHeight - 2f * border;
+        float windowWidth = (window[2] - window[0]) * pictureWidth;
+        float windowHeight = (window[3] - window[1]) * pictureHeight;
+        if (roomWidth <= 0 || roomHeight <= 0 || windowWidth <= 0 || windowHeight <= 0) {
+            return null;
+        }
+        float scale = Math.max(roomWidth / windowWidth, roomHeight / windowHeight);
+        float width = pictureWidth * scale;
+        float height = pictureHeight * scale;
+        float left = border + roomWidth / 2 - (window[0] + window[2]) / 2 * width;
+        float top = border + roomHeight / 2 - (window[1] + window[3]) / 2 * height;
+        return new PictureFit(left, top, width, height);
+    }
+
     // Where a picture lies in a view, digital zoom included: the pane's image, its overlay, its taps and the GL drawing
-    // of AR all use this one rectangle.
-    static PictureFit shown(int viewWidth, int viewHeight, int border, int pictureWidth, int pictureHeight, float zoom) {
-        PictureFit fit = inside(viewWidth, viewHeight, border, pictureWidth, pictureHeight);
+    // of AR all use this one rectangle. With a window (the GL picture shows only that part) the window fills the view;
+    // without one the whole picture fits inside it.
+    static PictureFit shown(int viewWidth, int viewHeight, int border, int pictureWidth, int pictureHeight, float[] window, float zoom) {
+        PictureFit fit = window == null
+            ? inside(viewWidth, viewHeight, border, pictureWidth, pictureHeight)
+            : covering(viewWidth, viewHeight, border, pictureWidth, pictureHeight, window);
         return fit == null ? null : fit.zoomed(zoom, viewWidth, viewHeight);
+    }
+
+    static PictureFit shown(int viewWidth, int viewHeight, int border, int pictureWidth, int pictureHeight, float zoom) {
+        return shown(viewWidth, viewHeight, border, pictureWidth, pictureHeight, null, zoom);
     }
 
     // The same fit scaled by zoom around the view's centre (digital zoom); its across() and down() undo the zoom.

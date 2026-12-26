@@ -14,20 +14,22 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
-// Draws AR on the AR thread, in its own GL context: ARCore's camera texture fills the picture's fit in each shown
-// ArScreen, and every placed figure stands in it as a textured, alpha-blended billboard at its anchor, through the
-// same world-to-picture matrix for all. A dashed yellow edge marks the figure taps still move. Depth for occlusion can
-// later be one more texture sampled by the figure program.
+// Draws AR on the AR thread, in its own GL context: in each shown ArScreen, the window of the picture that ARCore's
+// camera texture shows fills the pane at the picture's fit, and every placed figure is a flat, alpha-blended sprite
+// facing the screen, standing on its anchor's projected feet as tall as its projected height, in the same rectangle
+// the overlay's long press tests. A dashed yellow edge marks the figure taps still move. Depth for occlusion can later
+// be one more texture sampled by the figure program.
 final class ArGlRenderer {
 
-    // A placed figure for one frame: its feet in the world, the picture it shows from here and whether taps move it.
+    // A placed figure for one frame: its feet and head in the picture, the picture it shows from here and whether taps
+    // move it.
     static final class Figure {
-        final float[] feet;
+        final NpcMath.Billboard billboard;
         final Bitmap picture;
         final boolean outlined;
 
-        Figure(float[] feet, Bitmap picture, boolean outlined) {
-            this.feet = feet;
+        Figure(NpcMath.Billboard billboard, Bitmap picture, boolean outlined) {
+            this.billboard = billboard;
             this.picture = picture;
             this.outlined = outlined;
         }
@@ -50,17 +52,15 @@ final class ArGlRenderer {
         + "  gl_FragColor = texture2D(u_camera, v_uv);\n"
         + "}\n";
     private static final String FIGURE_VERTEX =
-        "uniform mat4 u_clipFromWorld;\n"
-        + "attribute vec3 a_position;\n"
+        "attribute vec2 a_position;\n"
         + "attribute vec2 a_uv;\n"
         + "varying vec2 v_uv;\n"
         + "void main() {\n"
         + "  v_uv = a_uv;\n"
-        + "  gl_Position = u_clipFromWorld * vec4(a_position, 1.0);\n"
+        + "  gl_Position = vec4(a_position, 0.0, 1.0);\n"
         + "}\n";
     private static final String FIGURE_FRAGMENT =
-        "#extension GL_OES_standard_derivatives : enable\n"
-        + "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+        "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
         + "precision highp float;\n"
         + "#else\n"
         + "precision mediump float;\n"
@@ -68,14 +68,14 @@ final class ArGlRenderer {
         + "uniform sampler2D u_picture;\n"
         + "uniform float u_alpha;\n"
         + "uniform float u_outlined;\n"
+        + "uniform vec2 u_size;\n"
         + "uniform vec3 u_dash;\n"
         + "varying vec2 v_uv;\n"
         + "void main() {\n"
         + "  vec4 color = texture2D(u_picture, v_uv) * u_alpha;\n"
         + "  if (u_outlined > 0.5) {\n"
-        + "    vec2 perPixel = max(fwidth(v_uv), vec2(0.000001));\n"
-        + "    vec2 fromStart = v_uv / perPixel;\n"
-        + "    vec2 toEnd = (1.0 - v_uv) / perPixel;\n"
+        + "    vec2 fromStart = v_uv * u_size;\n"
+        + "    vec2 toEnd = u_size - fromStart;\n"
         + "    float acrossEdge = min(fromStart.x, toEnd.x);\n"
         + "    float downEdge = min(fromStart.y, toEnd.y);\n"
         + "    float along = acrossEdge < downEdge ? fromStart.y : fromStart.x;\n"
@@ -85,7 +85,6 @@ final class ArGlRenderer {
         + "  }\n"
         + "  gl_FragColor = color;\n"
         + "}\n";
-    private static final float[] PICTURE_CORNERS = {-1, -1, 1, -1, -1, 1, 1, 1};
     private static final float[] FIGURE_UV = {0, 1, 1, 1, 0, 0, 1, 0};
     private static final float LOST_ALPHA = 0.5f;
     private static final float OUTLINE_DP = 1.5f;
@@ -99,11 +98,8 @@ final class ArGlRenderer {
     private final int figureProgram;
     private final float[] dash;
     private final FloatBuffer cameraVertices = floats(16);
-    private final FloatBuffer figureVertices = floats(20);
+    private final FloatBuffer figureVertices = floats(16);
     private final float[] cameraUv = {0, 1, 1, 1, 0, 0, 1, 0};
-    private final float[] surfaceFromPicture = new float[16];
-    private final float[] clipFromWorld = new float[16];
-    private final float[] corners = new float[12];
     private final Map<ArScreen.Binding, EGLSurface> bound = new HashMap<>();
     private final Map<Bitmap, Integer> textures = new HashMap<>();
     private final Map<Bitmap, Boolean> usedTextures = new HashMap<>();
@@ -127,21 +123,18 @@ final class ArGlRenderer {
         return new ArGlRenderer(gl, cameraTexture, camera, figure, density);
     }
 
-    // Texture coordinates of the picture's corners (bottom left, bottom right, top left, top right).
+    // Texture coordinates of the window's corners (bottom left, bottom right, top left, top right), cut to 0..1.
     void cameraUv(float[] uv) {
-        System.arraycopy(uv, 0, cameraUv, 0, 8);
-    }
-
-    static float[] pictureCorners() {
-        return PICTURE_CORNERS.clone();
+        System.arraycopy(GlGeometry.clampToUnit(uv), 0, cameraUv, 0, 8);
     }
 
     // Draws the frame into every shown screen; the number of screens drawn. Throws once screens keep failing.
-    int draw(float[] pictureFromWorld, float[] camera, List<Figure> figures, float heightM, boolean tracking, int pictureWidth, int pictureHeight) {
+    // shown: the window of the picture the texture shows (left, top, right, bottom shares).
+    int draw(List<Figure> figures, boolean tracking, int pictureWidth, int pictureHeight, float[] shown) {
         sweep();
         int drawn = 0;
         for (ArScreen screen : ArScreen.live) {
-            if (screen.drawable() && drawInto(screen, pictureFromWorld, camera, figures, heightM, tracking, pictureWidth, pictureHeight)) {
+            if (screen.drawable() && drawInto(screen, figures, tracking, pictureWidth, pictureHeight, shown)) {
                 drawn++;
             }
         }
@@ -181,14 +174,14 @@ final class ArGlRenderer {
         GLES20.glDeleteProgram(figureProgram);
     }
 
-    private boolean drawInto(ArScreen screen, float[] pictureFromWorld, float[] camera, List<Figure> figures, float heightM, boolean tracking, int pictureWidth, int pictureHeight) {
+    private boolean drawInto(ArScreen screen, List<Figure> figures, boolean tracking, int pictureWidth, int pictureHeight, float[] shown) {
         EGLSurface window = windowFor(screen.binding);
         if (window == null) {
             return false;
         }
         int width = screen.width;
         int height = screen.height;
-        PictureFit fit = PictureFit.shown(width, height, 0, pictureWidth, pictureHeight, screen.zoom);
+        PictureFit fit = PictureFit.shown(width, height, 0, pictureWidth, pictureHeight, shown, screen.zoom);
         if (fit == null) {
             return false;
         }
@@ -199,11 +192,8 @@ final class ArGlRenderer {
         GLES20.glViewport(0, 0, width, height);
         GLES20.glClearColor(0, 0, 0, 1);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-        float[] placed = GlGeometry.pictureToSurface(fit, width, height);
-        System.arraycopy(placed, 0, surfaceFromPicture, 0, 16);
-        drawCamera();
-        GlGeometry.multiplyInto(clipFromWorld, surfaceFromPicture, pictureFromWorld);
-        drawFigures(camera, figures, heightM, tracking);
+        drawCamera(fit, width, height, shown);
+        drawFigures(fit, width, height, figures, tracking);
         if (!gl.show(window)) {
             failed("eglSwapBuffers " + OffscreenGl.lastError());
             return false;
@@ -215,13 +205,12 @@ final class ArGlRenderer {
         return true;
     }
 
-    private void drawCamera() {
+    private void drawCamera(PictureFit fit, int width, int height, float[] window) {
+        float[] at = GlGeometry.pixelsToNdc(GlGeometry.sharesToPixels(GlGeometry.windowCorners(window), fit), width, height);
         cameraVertices.clear();
         for (int corner = 0; corner < 4; corner++) {
-            float x = PICTURE_CORNERS[corner * 2];
-            float y = PICTURE_CORNERS[corner * 2 + 1];
-            cameraVertices.put(surfaceFromPicture[0] * x + surfaceFromPicture[12]);
-            cameraVertices.put(surfaceFromPicture[5] * y + surfaceFromPicture[13]);
+            cameraVertices.put(at[corner * 2]);
+            cameraVertices.put(at[corner * 2 + 1]);
             cameraVertices.put(cameraUv[corner * 2]);
             cameraVertices.put(cameraUv[corner * 2 + 1]);
         }
@@ -233,14 +222,13 @@ final class ArGlRenderer {
         drawStrip(cameraProgram, cameraVertices, 2, 4);
     }
 
-    private void drawFigures(float[] camera, List<Figure> figures, float heightM, boolean tracking) {
+    private void drawFigures(PictureFit fit, int width, int height, List<Figure> figures, boolean tracking) {
         if (figures.isEmpty()) {
             return;
         }
         GLES20.glEnable(GLES20.GL_BLEND);
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
         GLES20.glUseProgram(figureProgram);
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(figureProgram, "u_clipFromWorld"), 1, false, clipFromWorld, 0);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_alpha"), tracking ? 1f : LOST_ALPHA);
         GLES20.glUniform3f(GLES20.glGetUniformLocation(figureProgram, "u_dash"), dash[0], dash[1], dash[2]);
         GLES20.glUniform1i(GLES20.glGetUniformLocation(figureProgram, "u_picture"), 0);
@@ -250,19 +238,38 @@ final class ArGlRenderer {
             if (texture == null) {
                 continue;
             }
-            float widthM = heightM * figure.picture.getWidth() / figure.picture.getHeight();
-            GlGeometry.billboardCorners(figure.feet, camera, heightM, widthM, corners);
+            float[] sprite = spriteOnSurface(figure.billboard, (double) figure.picture.getWidth() / figure.picture.getHeight(), fit);
+            if (sprite == null) {
+                continue;
+            }
+            float[] at = GlGeometry.pixelsToNdc(sprite, width, height);
             figureVertices.clear();
             for (int corner = 0; corner < 4; corner++) {
-                figureVertices.put(corners, corner * 3, 3);
+                figureVertices.put(at[corner * 2]);
+                figureVertices.put(at[corner * 2 + 1]);
                 figureVertices.put(FIGURE_UV[corner * 2]);
                 figureVertices.put(FIGURE_UV[corner * 2 + 1]);
             }
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
             GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_outlined"), figure.outlined ? 1f : 0f);
-            drawStrip(figureProgram, figureVertices, 3, 5);
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(figureProgram, "u_size"),
+                (float) Math.hypot(sprite[2] - sprite[0], sprite[3] - sprite[1]), (float) Math.hypot(sprite[4] - sprite[0], sprite[5] - sprite[1]));
+            drawStrip(figureProgram, figureVertices, 2, 4);
         }
         GLES20.glDisable(GLES20.GL_BLEND);
+    }
+
+    // The figure's sprite corners in surface pixels (bottom left, bottom right, top left, top right); null when it is
+    // under a pixel tall.
+    static float[] spriteOnSurface(NpcMath.Billboard b, double widthPerHeight, PictureFit fit) {
+        float feetX = fit.x((float) b.feetX);
+        float feetY = fit.y((float) b.feetY);
+        float headX = fit.x((float) b.headX);
+        float headY = fit.y((float) b.headY);
+        if (Math.hypot(headX - feetX, headY - feetY) < 1) {
+            return null;
+        }
+        return NpcMath.spriteCorners(feetX, feetY, headX, headY, b.upX, b.upY, widthPerHeight);
     }
 
     private static void drawStrip(int program, FloatBuffer vertices, int positionSize, int stride) {

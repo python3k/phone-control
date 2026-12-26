@@ -880,7 +880,7 @@ public class ConversationActivity extends Activity {
     // Where the shown picture lies in the pane, zoom included: the picture, the overlay and taps all use it.
     private PictureFit shownFit(int width, int height) {
         PreviewFrame frame = shownFrame;
-        return frame == null ? null : PictureFit.shown(width, height, 0, frame.width, frame.height, digitalZoom(frame));
+        return frame == null ? null : frame.fitIn(width, height, 0, digitalZoom(frame));
     }
 
     private void showZoomed() {

@@ -1,13 +1,10 @@
 package local.pcphone;
 
-// The maths of drawing AR with OpenGL, without Android types. Matrices are 4x4 column-major, as OpenGL and ARCore keep
-// them. The picture is the upright camera picture (the sensor image turned clockwise by turn degrees); its NDC run
-// -1..1 across it, y up. A surface holds the picture at its fit (PictureFit, zoom included), so the camera, the
-// figures and the Canvas overlays all land on the same pixels.
+// The maths of drawing AR with OpenGL, without Android types. The picture is the upright CPU camera image (the sensor
+// image turned clockwise by turn degrees), in shares 0..1 across and down; the overlay, the taps and the figures all
+// work in it with the CPU image's camera model. ARCore's GPU texture may have another shape and field of view: only
+// the part of the picture both show (the window) is drawn, and the pane's fit makes that window cover the pane.
 final class GlGeometry {
-
-    static final float NEAR_M = 0.05f;
-    static final float FAR_M = 100f;
 
     private GlGeometry() {
     }
@@ -24,149 +21,107 @@ final class GlGeometry {
         return sideways ? new int[] {imageHeight, imageWidth} : new int[] {imageWidth, imageHeight};
     }
 
-    // Takes picture NDC to surface NDC for a picture drawn at fit inside a surface of this size.
-    static float[] pictureToSurface(PictureFit fit, int surfaceWidth, int surfaceHeight) {
-        float[] m = identity();
-        m[0] = fit.width / surfaceWidth;
-        m[5] = fit.height / surfaceHeight;
-        m[12] = (2 * fit.left + fit.width) / surfaceWidth - 1;
-        m[13] = 1 - (2 * fit.top + fit.height) / surfaceHeight;
-        return m;
-    }
-
-    // A pinhole projection of the camera model (sensor orientation, camera looking down -z) onto sensor-image NDC.
-    static float[] sensorProjection(ArCameraModel model, float near, float far) {
-        float[] m = new float[16];
-        m[0] = (float) (2 * model.fx);
-        m[5] = (float) (2 * model.fy);
-        m[8] = (float) (1 - 2 * model.cx);
-        m[9] = (float) (2 * model.cy - 1);
-        m[10] = -(far + near) / (far - near);
-        m[11] = -1;
-        m[14] = -2 * far * near / (far - near);
-        return m;
-    }
-
-    // Turns sensor-image NDC into upright-picture NDC (clockwise by turn degrees).
-    static float[] turnNdc(int turn) {
-        float[] m = identity();
-        switch (((turn % 360) + 360) % 360) {
-            case 90:
-                m[0] = 0;
-                m[1] = -1;
-                m[4] = 1;
-                m[5] = 0;
-                break;
-            case 180:
-                m[0] = -1;
-                m[5] = -1;
-                break;
-            case 270:
-                m[0] = 0;
-                m[1] = 1;
-                m[4] = -1;
-                m[5] = 0;
-                break;
-            default:
-                break;
-        }
-        return m;
-    }
-
-    // World to upright-picture clip space from the camera's own pose (Pose.toMatrix) and model: the same projection the
-    // Canvas overlay uses (ArMath.project, then the upright turn).
-    static float[] modelViewProjection(float[] pose, ArCameraModel model, int turn) {
-        return multiply(multiply(turnNdc(turn), sensorProjection(model, NEAR_M, FAR_M)), rigidInverse(pose));
-    }
-
-    // Upright picture shares (0..1, y down) of a world point through a world-to-clip matrix; null behind the camera.
-    static double[] shares(float[] clipFromWorld, float[] world) {
-        float[] clip = apply(clipFromWorld, world[0], world[1], world[2], 1);
-        if (clip[3] <= ArMath.IN_FRONT_M) {
+    // Where the texture's corners (0,0), (1,0), (0,1), (1,1) lie in the sensor image, from where the image's same
+    // corners lie in the texture: the mapping between them is affine (scale, shift, maybe a quarter turn or a flip), so
+    // it is inverted from three of them. Null when the mapping is degenerate.
+    static float[] textureCornersInImage(float[] imageCornersInTexture) {
+        double ox = imageCornersInTexture[0];
+        double oy = imageCornersInTexture[1];
+        double ax = imageCornersInTexture[2] - ox;
+        double ay = imageCornersInTexture[3] - oy;
+        double bx = imageCornersInTexture[4] - ox;
+        double by = imageCornersInTexture[5] - oy;
+        double determinant = ax * by - bx * ay;
+        if (Math.abs(determinant) < 1e-9) {
             return null;
         }
-        return new double[] {(clip[0] / clip[3] + 1) / 2, (1 - clip[1] / clip[3]) / 2};
-    }
-
-    // The four corners of an upright billboard standing on feet, facing the camera across the ground (world y up):
-    // bottom left, bottom right, top left, top right, 3 floats each, written into out.
-    static void billboardCorners(float[] feet, float[] camera, float heightM, float widthM, float[] out) {
-        float towardX = camera[0] - feet[0];
-        float towardZ = camera[2] - feet[2];
-        float length = (float) Math.sqrt(towardX * towardX + towardZ * towardZ);
-        float rightX = length < 1e-4f ? 1 : towardZ / length;
-        float rightZ = length < 1e-4f ? 0 : -towardX / length;
-        float halfX = rightX * widthM / 2;
-        float halfZ = rightZ * widthM / 2;
-        corner(out, 0, feet[0] - halfX, feet[1], feet[2] - halfZ);
-        corner(out, 3, feet[0] + halfX, feet[1], feet[2] + halfZ);
-        corner(out, 6, feet[0] - halfX, feet[1] + heightM, feet[2] - halfZ);
-        corner(out, 9, feet[0] + halfX, feet[1] + heightM, feet[2] + halfZ);
-    }
-
-    // The largest gap between two point lists of the same length.
-    static float largestGap(float[] a, float[] b) {
-        float gap = 0;
-        for (int i = 0; i < a.length; i++) {
-            gap = Math.max(gap, Math.abs(a[i] - b[i]));
+        float[] corners = {0, 0, 1, 0, 0, 1, 1, 1};
+        float[] inImage = new float[8];
+        for (int at = 0; at < 8; at += 2) {
+            double dx = corners[at] - ox;
+            double dy = corners[at + 1] - oy;
+            inImage[at] = (float) ((dx * by - bx * dy) / determinant);
+            inImage[at + 1] = (float) ((ax * dy - dx * ay) / determinant);
         }
-        return gap;
+        return inImage;
     }
 
-    static float[] identity() {
-        float[] m = new float[16];
-        m[0] = 1;
-        m[5] = 1;
-        m[10] = 1;
-        m[15] = 1;
-        return m;
-    }
-
-    static float[] multiply(float[] a, float[] b) {
-        float[] out = new float[16];
-        multiplyInto(out, a, b);
-        return out;
-    }
-
-    // out = a * b; out must not be a or b.
-    static void multiplyInto(float[] out, float[] a, float[] b) {
-        for (int column = 0; column < 4; column++) {
-            for (int row = 0; row < 4; row++) {
-                float sum = 0;
-                for (int k = 0; k < 4; k++) {
-                    sum += a[k * 4 + row] * b[column * 4 + k];
-                }
-                out[column * 4 + row] = sum;
-            }
+    // The part of the upright picture the GPU texture also shows: the box around the texture's four corners (given as
+    // sensor-image shares, x and y each), cut to the picture. left, top, right, bottom in upright shares; the whole
+    // picture when the box is empty.
+    static float[] sharedWindow(float[] textureCornersInImage, int turn) {
+        double left = Double.MAX_VALUE;
+        double top = Double.MAX_VALUE;
+        double right = -Double.MAX_VALUE;
+        double bottom = -Double.MAX_VALUE;
+        for (int at = 0; at + 1 < textureCornersInImage.length; at += 2) {
+            double[] upright = ArMath.sensorToUpright(textureCornersInImage[at], textureCornersInImage[at + 1], turn);
+            left = Math.min(left, upright[0]);
+            right = Math.max(right, upright[0]);
+            top = Math.min(top, upright[1]);
+            bottom = Math.max(bottom, upright[1]);
         }
-    }
-
-    static float[] apply(float[] m, float x, float y, float z, float w) {
-        return new float[] {
-            m[0] * x + m[4] * y + m[8] * z + m[12] * w,
-            m[1] * x + m[5] * y + m[9] * z + m[13] * w,
-            m[2] * x + m[6] * y + m[10] * z + m[14] * w,
-            m[3] * x + m[7] * y + m[11] * z + m[15] * w
-        };
-    }
-
-    // The inverse of a rotation plus translation: the view matrix of a camera pose.
-    static float[] rigidInverse(float[] pose) {
-        float[] m = identity();
-        for (int row = 0; row < 3; row++) {
-            for (int column = 0; column < 3; column++) {
-                m[column * 4 + row] = pose[row * 4 + column];
-            }
+        left = Math.max(0, left);
+        top = Math.max(0, top);
+        right = Math.min(1, right);
+        bottom = Math.min(1, bottom);
+        if (!(right > left && bottom > top)) {
+            return new float[] {0, 0, 1, 1};
         }
-        for (int row = 0; row < 3; row++) {
-            m[12 + row] = -(m[row] * pose[12] + m[4 + row] * pose[13] + m[8 + row] * pose[14]);
-        }
-        return m;
+        return new float[] {(float) left, (float) top, (float) right, (float) bottom};
     }
 
-    private static void corner(float[] out, int at, float x, float y, float z) {
-        out[at] = x;
-        out[at + 1] = y;
-        out[at + 2] = z;
+    // The window's corners in upright shares: bottom left, bottom right, top left, top right (a triangle strip).
+    static float[] windowCorners(float[] window) {
+        return new float[] {window[0], window[3], window[2], window[3], window[0], window[1], window[2], window[1]};
+    }
+
+    // Upright shares to sensor-image shares, pair by pair.
+    static float[] toSensor(float[] uprightPoints, int turn) {
+        float[] sensor = new float[uprightPoints.length];
+        for (int at = 0; at + 1 < uprightPoints.length; at += 2) {
+            double[] point = ArMath.uprightToSensor(uprightPoints[at], uprightPoints[at + 1], turn);
+            sensor[at] = (float) point[0];
+            sensor[at + 1] = (float) point[1];
+        }
+        return sensor;
+    }
+
+    // How far the values lie outside 0..1 at most; 0 when all are inside.
+    static float outsideUnit(float[] values) {
+        float outside = 0;
+        for (float value : values) {
+            outside = Math.max(outside, Math.max(-value, value - 1));
+        }
+        return outside;
+    }
+
+    // The values cut to 0..1, so the texture is never sampled outside itself.
+    static float[] clampToUnit(float[] values) {
+        float[] clamped = new float[values.length];
+        for (int at = 0; at < values.length; at++) {
+            clamped[at] = Math.max(0f, Math.min(1f, values[at]));
+        }
+        return clamped;
+    }
+
+    // Upright picture shares to surface pixels through the pane's fit, pair by pair.
+    static float[] sharesToPixels(float[] shares, PictureFit fit) {
+        float[] pixels = new float[shares.length];
+        for (int at = 0; at + 1 < shares.length; at += 2) {
+            pixels[at] = fit.x(shares[at]);
+            pixels[at + 1] = fit.y(shares[at + 1]);
+        }
+        return pixels;
+    }
+
+    // Surface pixels (y down) to surface NDC (y up), pair by pair.
+    static float[] pixelsToNdc(float[] pixels, int surfaceWidth, int surfaceHeight) {
+        float[] ndc = new float[pixels.length];
+        for (int at = 0; at + 1 < pixels.length; at += 2) {
+            ndc[at] = pixels[at] / surfaceWidth * 2 - 1;
+            ndc[at + 1] = 1 - pixels[at + 1] / surfaceHeight * 2;
+        }
+        return ndc;
     }
 }

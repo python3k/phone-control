@@ -46,7 +46,6 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     private final Paint npcPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Matrix npcMatrix = new Matrix();
     private final Paint npcOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final float[] npcCorners = new float[8];
 
     DrawingLayer(Context context, Area area) {
         super(context);
@@ -147,42 +146,26 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         }
     }
 
-    // An NPC stands on its feet point, as tall as the line from feet to head and turned along it; faded while AR
+    // An NPC is a flat sprite facing the screen (NpcMath.spriteCorners, the rectangle long press tests and GL draws):
+    // on its feet point, as tall as the line from feet to head, standing along the screen's up; faded while AR
     // tracking is lost. A thin dashed yellow outline while taps still move it.
     private void drawNpc(Canvas canvas, NpcStage.Sprite sprite, PictureFit fit) {
-        float feetX = fit.x((float) sprite.billboard.feetX);
-        float feetY = fit.y((float) sprite.billboard.feetY);
-        float headX = fit.x((float) sprite.billboard.headX);
-        float headY = fit.y((float) sprite.billboard.headY);
-        float tall = (float) Math.hypot(headX - feetX, headY - feetY);
-        if (tall < 1f) {
+        float[] corners = ArGlRenderer.spriteOnSurface(sprite.billboard, sprite.widthPerHeight(), fit);
+        if (corners == null) {
             return;
         }
-        float scale = tall / sprite.picture.getHeight();
-        npcMatrix.reset();
-        npcMatrix.postTranslate(-sprite.picture.getWidth() / 2f, -sprite.picture.getHeight());
-        npcMatrix.postScale(scale, scale);
-        npcMatrix.postRotate((float) Math.toDegrees(Math.atan2(headX - feetX, feetY - headY)));
-        npcMatrix.postTranslate(feetX, feetY);
+        float w = sprite.picture.getWidth();
+        float h = sprite.picture.getHeight();
+        float[] from = {0, h, w, h, 0, 0, w, 0};
+        npcMatrix.setPolyToPoly(from, 0, corners, 0, 4);
         npcPaint.setAlpha(sprite.tracking ? 255 : 128);
         canvas.drawBitmap(sprite.picture, npcMatrix, npcPaint);
         if (sprite.movable) {
-            float w = sprite.picture.getWidth();
-            float h = sprite.picture.getHeight();
-            npcCorners[0] = 0;
-            npcCorners[1] = 0;
-            npcCorners[2] = w;
-            npcCorners[3] = 0;
-            npcCorners[4] = w;
-            npcCorners[5] = h;
-            npcCorners[6] = 0;
-            npcCorners[7] = h;
-            npcMatrix.mapPoints(npcCorners);
             path.reset();
-            path.moveTo(npcCorners[0], npcCorners[1]);
-            path.lineTo(npcCorners[2], npcCorners[3]);
-            path.lineTo(npcCorners[4], npcCorners[5]);
-            path.lineTo(npcCorners[6], npcCorners[7]);
+            path.moveTo(corners[0], corners[1]);
+            path.lineTo(corners[2], corners[3]);
+            path.lineTo(corners[6], corners[7]);
+            path.lineTo(corners[4], corners[5]);
             path.close();
             canvas.drawPath(path, npcOutline);
         }

@@ -110,11 +110,15 @@ public final class NpcCheck {
     }
 
     private static void longPressHitsTheFigure() {
-        expect("on the figure", true, NpcMath.covers(100, 200, 100, 100, 0.5, 100, 150));
-        expect("inside its width", true, NpcMath.covers(100, 200, 100, 100, 0.5, 124, 150));
-        expect("beside it", false, NpcMath.covers(100, 200, 100, 100, 0.5, 126, 150));
-        expect("below its feet", false, NpcMath.covers(100, 200, 100, 100, 0.5, 100, 210));
-        expect("above its head", false, NpcMath.covers(100, 200, 100, 100, 0.5, 100, 90));
+        float[] sprite = NpcMath.spriteCorners(100, 200, 100, 100, 0, -1, 0.5);
+        expect("on the figure", true, NpcMath.covers(sprite, 100, 150));
+        expect("inside its width", true, NpcMath.covers(sprite, 124, 150));
+        expect("beside it", false, NpcMath.covers(sprite, 126, 150));
+        expect("below its feet", false, NpcMath.covers(sprite, 100, 210));
+        expect("above its head", false, NpcMath.covers(sprite, 100, 90));
+        float[] rolled = NpcMath.spriteCorners(100, 200, 100, 100, Math.sqrt(0.5), -Math.sqrt(0.5), 0.5);
+        expect("rolled: along its up", true, NpcMath.covers(rolled, 100 + 50 * Math.sqrt(0.5), 200 - 50 * Math.sqrt(0.5)));
+        expect("rolled: not straight above any more", false, NpcMath.covers(rolled, 100, 110));
     }
 
     private static void nearestViewAroundTheCircle() {
@@ -250,8 +254,8 @@ public final class NpcCheck {
         expect("sprites from the current AR view", true, layer.contains("ArView view = CameraService.arView();") && layer.contains("NpcStage.shared.sprites(view)"));
         expect("figures left to GL when it draws them", true, layer.contains("view != null && !view.gpu"));
         String draw = body(layer, "private void drawNpc(");
-        expect("feet at the bottom centre", true, draw.contains("postTranslate(-sprite.picture.getWidth() / 2f, -sprite.picture.getHeight())"));
-        expect("scaled to the projected height", true, draw.contains("tall / sprite.picture.getHeight()"));
+        expect("the same screen-facing sprite as GL and long press", true, draw.contains("ArGlRenderer.spriteOnSurface(sprite.billboard, sprite.widthPerHeight(), fit)"));
+        expect("bitmap corners onto the sprite's corners", true, draw.contains("float[] from = {0, h, w, h, 0, 0, w, 0};"));
         expect("faded while tracking is lost", true, draw.contains("sprite.tracking ? 255 : 128"));
     }
 

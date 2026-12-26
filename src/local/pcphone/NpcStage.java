@@ -22,7 +22,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 // NPCs for the session: a picture the user uploads is cut out ahead of time on a worker thread and kept ready; a tap
-// on the camera picture anchors it there with ARCore and the overlay draws it as an upright billboard each AR frame.
+// on the camera picture anchors it there with ARCore and it is drawn as a flat sprite facing the screen each AR frame.
 // The latest placed figure stays movable: each tap re-anchors it at the new spot (no new cut-out) until it is fixed;
 // unlocking makes it movable again. A new upload replaces a movable figure and leaves a fixed one standing for good.
 // A figure waiting or placed asks the camera for AR by itself, without Scan frame; nothing here reaches the AI.
@@ -317,8 +317,9 @@ final class NpcStage {
         for (int i = shown.size() - 1; i >= 0; i--) {
             Sprite sprite = shown.get(i);
             NpcMath.Billboard b = sprite.billboard;
-            if (NpcMath.covers(b.feetX * pictureWidth, b.feetY * pictureHeight, b.headX * pictureWidth, b.headY * pictureHeight,
-                sprite.widthPerHeight(), across * pictureWidth, down * pictureHeight)) {
+            float[] corners = NpcMath.spriteCorners(b.feetX * pictureWidth, b.feetY * pictureHeight, b.headX * pictureWidth, b.headY * pictureHeight,
+                b.upX, b.upY, sprite.widthPerHeight());
+            if (NpcMath.covers(corners, across * pictureWidth, down * pictureHeight)) {
                 placed.remove(sprite.id);
                 if (sprite.id == movableId) {
                     forgetMovable();

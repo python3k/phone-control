@@ -190,7 +190,7 @@ final class CameraPreview {
         frame.addView(screen.view, inside);
         drawing = new DrawingLayer(context, (width, height) -> {
             PreviewFrame shown = shownFrame;
-            return shown == null ? null : PictureFit.inside(width, height, border, shown.width, shown.height);
+            return shown == null ? null : shown.fitIn(width, height, border, 1f);
         });
         frame.addView(drawing, new android.widget.FrameLayout.LayoutParams(-1, -1));
         lensButton = CameraSwitchButton.create(context, 28);
