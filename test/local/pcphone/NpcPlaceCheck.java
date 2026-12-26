@@ -26,7 +26,7 @@ public final class NpcPlaceCheck {
         zoomIsClampedAndLabelled();
         digitalZoomMapsPictureOverlayAndTaps();
         cameraZoomOutsideAr();
-        rotateButtonTurnsThePage();
+        noRotateButton();
         pictureFollowsTheDisplayRotation();
         arFollowsTheDisplayRotation();
         noZoomButtons();
@@ -357,17 +357,12 @@ public final class NpcPlaceCheck {
         expect("the service passes it to the live camera", true, body(read("src/local/pcphone/CameraService.java"), "static void setPinchZoom(").contains("camera.zoomChanged();"));
     }
 
-    private static void rotateButtonTurnsThePage() {
+    // Option R1: no portrait/landscape button; the page stays as the system decides, the icons turn instead (IconTurnCheck).
+    private static void noRotateButton() {
         String page = read("src/local/pcphone/ConversationActivity.java");
-        String pane = body(page, "private View cameraPane()");
-        expect("rotate button in the column", true, pane.contains("buttons.addButton(rotateButton);"));
-        expect("rotate glyph", true, pane.contains("rotateIcon.setGlyph(GlyphView.Glyph.ROTATE)"));
-        String toggle = body(page, "private void toggleOrientation()");
-        expect("landscape goes to portrait, else to landscape", true,
-            toggle.contains("landscape ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE"));
-        expect("no fixed orientations (they forbid the 180 degree flip)", false,
-            toggle.contains("SCREEN_ORIENTATION_PORTRAIT ") || toggle.contains("SCREEN_ORIENTATION_LANDSCAPE)") || toggle.contains("SCREEN_ORIENTATION_LANDSCAPE "));
-        expect("set on the page", true, toggle.contains("setRequestedOrientation("));
+        expect("rotate button gone", false, page.contains("rotateButton") || page.contains("toggleOrientation") || page.contains("Glyph.ROTATE"));
+        expect("the page asks for no orientation", false, page.contains("setRequestedOrientation("));
+        expect("rotate glyph gone", false, read("src/local/pcphone/GlyphView.java").contains("ROTATE"));
         String manifest = read("AndroidManifest.xml");
         String activity = manifest.substring(manifest.indexOf("android:name=\".ConversationActivity\""));
         activity = activity.substring(0, activity.indexOf("/>"));
@@ -375,7 +370,6 @@ public final class NpcPlaceCheck {
             activity.contains("android:configChanges=\"orientation|screenSize|screenLayout|smallestScreenSize\""));
         String changed = body(page, "public void onConfigurationChanged(");
         expect("menu width follows the new width", true, changed.contains("menuWidth = ") && changed.contains("menu.getLayoutParams().width = menuWidth;"));
-        expect("glyph drawn", true, read("src/local/pcphone/GlyphView.java").contains("glyph == Glyph.ROTATE) {\n            drawRotate("));
         expect("buttons wrap into columns in a low pane", true, read("src/local/pcphone/PaneButtonColumn.java").contains("PaneFoldRule.columns(shown, rows)"));
         expect("camera and AR live in the service, not the page", true, read("src/local/pcphone/CameraService.java").contains("public class CameraService extends Service"));
     }
@@ -444,7 +438,7 @@ public final class NpcPlaceCheck {
         String pane = body(page, "private View cameraPane()");
         expect("no + button", false, pane.contains("\"+\"") || pane.contains("Zoom in"));
         expect("no - button", false, pane.contains("\"\\u2212\"") || pane.contains("\"-\"") || pane.contains("Zoom out"));
-        expect("nine buttons only (no zoom buttons)", 9, count(pane, "buttons.addButton("));
+        expect("eight buttons only (no zoom buttons)", 8, count(pane, "buttons.addButton("));
     }
 
     private static void statusFields() {

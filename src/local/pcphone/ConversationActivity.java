@@ -108,6 +108,7 @@ public class ConversationActivity extends Activity {
     // The header's top padding before; the camera pane's bottom stays where this left it.
     private static final int OLD_HEADER_TOP_DP = 28;
     private static final long TRAY_NOTE_MS = 2000;
+    private static final long ICON_TURN_MS = 200;
     private final Runnable refreshTask = this::refresh;
     private final Runnable saveDraftsTask = this::saveDrafts;
     private DraftStore drafts;
@@ -121,7 +122,10 @@ public class ConversationActivity extends Activity {
     private View translationButton;
     private View npcButton;
     private PaneButtonColumn paneButtons;
-    private View rotateButton;
+    private android.view.OrientationEventListener phoneTurn;
+    private boolean pageResumed;
+    private int phoneQuarter;
+    private int iconsTurned;
     private View fullscreenButton;
     private View eraserButton;
     private GlyphView fullscreenIcon;
@@ -236,7 +240,9 @@ public class ConversationActivity extends Activity {
         filter.addAction(CameraFrames.ACTION_FRAME_TAKEN);
         registerReceiver(changes, filter, Context.RECEIVER_NOT_EXPORTED);
         NpcStage.shared.listen(npcChanged);
+        pageResumed = true;
         refresh();
+        followPhoneTurn();
     }
 
     @Override
@@ -246,6 +252,8 @@ public class ConversationActivity extends Activity {
         DrawingBoard.shared.detach(DrawTarget.CAMERA_CHAT, cameraDrawing);
         unregisterReceiver(changes);
         NpcStage.shared.unlisten(npcChanged);
+        pageResumed = false;
+        followPhoneTurn();
         super.onPause();
     }
 
@@ -259,7 +267,6 @@ public class ConversationActivity extends Activity {
         if (!menuOpen) {
             menu.setTranslationX(-menuWidth);
         }
-        showRotateButton();
         if (fullscreen.on()) {
             ImmersiveWindow.apply(getWindow(), true);
         }
@@ -751,11 +758,6 @@ public class ConversationActivity extends Activity {
         npcButton = roundButton(npcIcon, "Add a figure from a picture");
         npcButton.setOnClickListener(view -> pickNpcPicture());
         buttons.addButton(npcButton);
-        GlyphView rotateIcon = new GlyphView(this);
-        rotateIcon.setGlyph(GlyphView.Glyph.ROTATE);
-        rotateButton = roundButton(rotateIcon, "Turn the page to landscape");
-        rotateButton.setOnClickListener(view -> toggleOrientation());
-        buttons.addButton(rotateButton);
         fullscreenIcon = new GlyphView(this);
         fullscreenIcon.setGlyph(GlyphView.Glyph.FULLSCREEN);
         fullscreenButton = roundButton(fullscreenIcon, "Camera full screen");
@@ -771,7 +773,6 @@ public class ConversationActivity extends Activity {
         cameraPane.addView(npcFixButton(), npcFixPlace());
         cameraPane.addView(zoomLabel(), zoomLabelPlace());
         cameraPane.addView(arBadge(), arBadgePlace());
-        showRotateButton();
         return cameraPane;
     }
 
@@ -1019,19 +1020,41 @@ public class ConversationActivity extends Activity {
         }
     }
 
-    // Two states: portrait and landscape, each following the phone to either of its two sides (a 180 degree flip).
-    private void toggleOrientation() {
-        boolean landscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
-        setRequestedOrientation(landscape ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-        AppLog.info("conversation page asks for " + (landscape ? "portrait" : "landscape"));
-    }
-
-    private void showRotateButton() {
-        if (rotateButton == null) {
+    // While the camera pane shows and the page is in front, the column's icons turn to stay upright as the phone turns
+    // (the layout stays); the listener stops otherwise, so the accelerometer is not kept awake.
+    private void followPhoneTurn() {
+        boolean wanted = pageResumed && cameraPane != null && cameraPane.getVisibility() == View.VISIBLE;
+        if (wanted == (phoneTurn != null)) {
             return;
         }
-        boolean landscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
-        rotateButton.setContentDescription(landscape ? "Turn the page to portrait" : "Turn the page to landscape");
+        if (wanted) {
+            phoneTurn = new android.view.OrientationEventListener(this) {
+                @Override
+                public void onOrientationChanged(int degrees) {
+                    phoneTurned(degrees);
+                }
+            };
+            if (phoneTurn.canDetectOrientation()) {
+                phoneTurn.enable();
+            }
+        } else {
+            phoneTurn.disable();
+            phoneTurn = null;
+        }
+        AppLog.info("pane icons follow the phone: " + (wanted ? "on" : "off"));
+    }
+
+    private void phoneTurned(int degrees) {
+        int quarter = IconTurn.snapped(phoneQuarter, degrees);
+        int icons = IconTurn.iconDegrees(quarter, DisplayTurn.degrees());
+        phoneQuarter = quarter;
+        if (icons == ((iconsTurned % 360) + 360) % 360) {
+            return;
+        }
+        iconsTurned += IconTurn.shortest(iconsTurned, icons);
+        for (int i = 0; i < paneButtons.getChildCount(); i++) {
+            paneButtons.getChildAt(i).animate().rotation(iconsTurned).setDuration(ICON_TURN_MS).start();
+        }
     }
 
     // Full screen is only a layout change: the same pane, camera feed, AR session and figures, at the whole screen's size.
@@ -1329,6 +1352,7 @@ public class ConversationActivity extends Activity {
 
     private void showCameraPane(boolean on) {
         cameraPane.setVisibility(on ? View.VISIBLE : View.GONE);
+        followPhoneTurn();
         CameraSwitchButton.show(lensButton);
         CameraFrames frames = CameraFrames.current;
         intervalIcon.setGlyph(frames != null && frames.intervalOn() ? GlyphView.Glyph.INTERVAL : GlyphView.Glyph.INTERVAL_OFF);

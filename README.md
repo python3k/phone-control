@@ -550,11 +550,14 @@ How to use it:
 11. When no figure is being placed, pinch with two fingers on the picture to zoom (1x to 4x); a small "2.0x" label shows
    while pinching and fades. A pinch never counts as a tap, so it never places or moves a figure. There are no zoom
    buttons.
-12. The button with a phone and a curved arrow turns the conversation page to landscape; tap it again for portrait.
-    Within the chosen one the page follows the phone to either side (turn it over and the page flips 180 degrees),
-    even with auto-rotate off. The camera picture, the figures, the vision boxes, the draw API shapes and taps follow
-    the screen's actual rotation, so the picture is never upside down. The camera, AR and the figure stay through the
-    turn. In a low landscape pane, too low even for 36 dp buttons, they wrap into two or three columns at 44 dp.
+12. Turning the phone (option R1): the page stays as Android decides (in portrait with auto-rotate off); there is no
+    portrait/landscape button. While the camera pane shows (also in full screen), the icons of the button column, the
+    eraser included, turn to stay upright as you turn the phone, like a camera app: the phone's turn is snapped to a
+    quarter and changes only 30 degrees past the halfway mark, and the icons turn the short way round in 200 ms; the
+    layout does not change. The figure list, "Fix here", the chips and the AR badge do not turn. The listener runs only
+    while the pane shows and the page is in front. If Android does turn the page (auto-rotate on), the camera picture,
+    the figures, the vision boxes, the draw API shapes and taps follow the screen's actual rotation, and in a low
+    landscape pane, too low even for 36 dp buttons, the buttons wrap into two or three columns at 44 dp.
 13. The full screen button (four corners pointing out, last in the pane's column but for the eraser) makes the camera pane fill the whole screen,
     edge to edge: the title bar, the chat list, the input row and Android's status and navigation bars go (a swipe
     from an edge shows the bars briefly). The pane's buttons, the AR chip and corner symbol, the tray, "Fix here", the
@@ -562,7 +565,7 @@ How to use it:
     work as before. The button then shows four corners pointing in; tap it, or use Back, to return to the page (Back
     in full screen only does that). The camera starts inside the page as before. Full screen ends by itself when the
     camera turns off, the conversation changes or the keyboard shows. It is only a layout change: the camera, AR and
-    the figures carry on, and the rotate button works in both views.
+    the figures carry on.
 
 Ways to remove figures: the eraser (all), a thumbnail's X (that figure), `pcphone npc clear` (all), and closing the
 camera: the camera turning off, the conversation pane's camera closing (also while the floating camera stays), the
@@ -614,8 +617,10 @@ How it works:
   places or moves a figure. The AR chip stays in the visible top-left corner. The zoom goes back to 1x when the
   pane's camera goes off. The floating camera pane shows the Camera2 zoom too, but has no pinch of its own.
 - Rotation: the conversation page handles orientation changes itself (`configChanges` in the manifest), so it is not
-  recreated; the camera and AR run in the camera service anyway, and the figures live in `NpcStage`. The rotate button
-  asks for `SCREEN_ORIENTATION_SENSOR_LANDSCAPE` or `SCREEN_ORIENTATION_SENSOR_PORTRAIT`. While the camera service
+  recreated; the camera and AR run in the camera service anyway, and the figures live in `NpcStage`. The page asks
+  for no orientation itself. The button icons follow an `OrientationEventListener` (`IconTurn`: quarter snap with 30
+  degrees of hysteresis, minus the display's rotation; `View.animate().rotation`, no re-layout), enabled only while the
+  camera pane shows and the page is resumed (`pane icons follow the phone: on|off` in the log). While the camera service
   runs, `DisplayTurn` keeps the display's rotation (`Display.getRotation`) current with a `DisplayListener`, which also
   sees a 180 degree flip (that changes no screen size and calls no `onConfigurationChanged`). The preview picture, in AR
   and from Camera2, in the chat pane and the floating camera box, is turned by the camera's sensor orientation minus
