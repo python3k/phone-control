@@ -136,6 +136,7 @@ public final class ViewSetCheck {
         expect("step width: one sweep is one turn", 50f, ViewSet.stepWidth(1200, 24, 36));
         expect("step width: never below the minimum", 36f, ViewSet.stepWidth(480, 48, 36));
         expect("step width: empty set", 0f, ViewSet.stepWidth(480, 0, 36));
+        tiltAndZoom();
         expect("the bubble has no arrows, only dragging", false, source("src/local/pcphone/ViewSetView.java").contains("arrow("));
         expect("the bubble turns while the finger moves", true, source("src/local/pcphone/ViewSetView.java").contains("ViewSet.scrubSteps("));
         expect("swipe left shows the next", 1, ViewSet.swipeStep(-100, 10, 50));
@@ -227,6 +228,35 @@ public final class ViewSetCheck {
             System.out.println("FAILED cannot read " + path + " (run from the repository root): " + e.getMessage());
             return "";
         }
+    }
+
+    private static void tiltAndZoom() {
+        String body = "title: t\n![0\u00b0](a.png)\n![90\u00b0](b.png)\n![180\u00b0](c.png)\n![270\u00b0](d.png)\n"
+            + "![0\u00b0 from above](up.png)\n![0\u00b0 from below](down.png)";
+        ViewSet set = ViewSet.parse(body);
+        expect("tilt: ring row has the four angles", 4, set.row(0).size());
+        expect("tilt: one view from above", 1, set.row(1).size());
+        expect("tilt: the set has heights", true, set.hasLevels());
+        int above = set.row(1).get(0);
+        int below = set.row(-1).get(0);
+        expect("tilt: dragging down from the ring shows the view from above", above, set.tilt(1, 1, -1));
+        expect("tilt: dragging up from the ring shows the view from below", below, set.tilt(1, -1, -1));
+        expect("tilt: from above, down again stays", above, set.tilt(above, 1, 1));
+        expect("tilt: from above back to the ring returns to the view left", 2, set.tilt(above, -1, 2));
+        expect("tilt: two levels up from above reach below", below, set.tilt(above, -2, 2));
+        expect("sideways: stays around the ring, never the top", 0, set.sideways(3, 1));
+        expect("sideways: previous wraps", 3, set.sideways(0, -1));
+        expect("sideways: a lone top view stays", above, set.sideways(above, 1));
+        expect("tilt steps: a quarter height per level", 1, ViewSet.tiltSteps(60, 50));
+        expect("tilt steps: up is negative", -2, ViewSet.tiltSteps(-110, 50));
+        expect("tilt: a ring-only set has no heights", false, ViewSet.parse("![0\u00b0](a.png)\n![90\u00b0](b.png)").hasLevels());
+        expect("tilt: no view at that height stays", 0, ViewSet.parse("![0\u00b0](a.png)\n![90\u00b0](b.png)").tilt(0, 1, -1));
+        expect("zoom: never below the default size", 1f, ViewSet.clampZoom(0.5f, 4f));
+        expect("zoom: at most the cap", 4f, ViewSet.clampZoom(9f, 4f));
+        expect("zoom: in between kept", 2f, ViewSet.clampZoom(2f, 4f));
+        String view = source("src/local/pcphone/ViewSetView.java");
+        expect("the bubble pinches to zoom", true, view.contains("ScaleGestureDetector") && view.contains("ViewSet.clampZoom("));
+        expect("the bubble tilts on up and down drags", true, view.contains("ViewSet.tiltSteps("));
     }
 
     private static void expect(String what, Object wanted, Object got) {
