@@ -715,6 +715,49 @@ height of the figure being placed, else of the latest placed one, else the start
 (the starting height), `npc_lean_deg` (the lean of the same figure, degrees, clockwise positive), `npc_state`, `npc_message`, `npc_movable` (a placed figure that drags and pinches still move and
 size), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fills the screen) in `pcphone npc status`.
 
+### 360 figures (3D, on the device)
+
+Each figure can get a 3D shape, built on the phone with TripoSR (MIT; see `docs/npc-360.md` for the trial and
+`licenses/triposr.txt`), so it can be seen from every side as you walk around it.
+
+- Model files: `triposr_encoder_int8.onnx` (436 MB) and `triposr_decoder.onnx`, never bundled in the APK and never
+  downloaded by the app. The app reads them from the folder set with `pcphone config mesh-model FOLDER` (default
+  `/sdcard/models/triposr/onnx-fernandotonon`), else from its own folder
+  `/sdcard/Android/data/local.pcphone/files/triposr`. The app has no storage permission, so on Android 11 and later the
+  default folder may not be readable; its own folder always is (copy the two files there, for example over adb or
+  Shizuku). Without readable files the 360 circles are greyed and a tap explains where to put them.
+- Every thumbnail in the figure list has a small "360" circle at its top left, as big as the X at its top right. A tap
+  queues that figure's build; one build runs at a time, in tap order. Queued figures read "waiting" (or "waiting for
+  memory"), the one being built shows a thin yellow bar with its share and stage: loading, reading photo, shape,
+  finishing (weighted from the measured run: loading 10%, reading the photo 60%, moved by the time the last run took and
+  held at 95% of its share until it returns, shape 25% exact per slice, surface and colours 3%, views 2%). When done
+  the circle turns yellow (3D ready); tapping it again builds nothing. A failed build reads "failed, tap 360 to retry".
+- The 360 button in the pane's column (after the figure button) switches every figure with 3D at once between the 3D
+  view (the pre-drawn view nearest the camera's angle around the figure) and its flat cut-out. It is greyed out and
+  does nothing until a figure has its 3D; the 3D view is on by default. Figures without 3D are flat in both. Both the
+  cut-out and the views stay in memory (about 9 MB per figure), so switching is instant.
+- Views: 24 around the figure, 15 degrees apart, drawn once on the processor from the mesh at 384 px high (all the same
+  size, the figure's axis at the centre); the three nearest the front (within 15 degrees) show the real photo, so the
+  face stays sharp. The mesh itself is dropped once its views are drawn.
+- Where it runs: in a process of its own (`MeshService`, `:mesh`, a short foreground service with a progress
+  notification), so the low-memory killer takes the build, not the camera and AR. The picture goes there, the mesh
+  comes back in parts; the process ends after each build, which gives the model's memory back. The encoder session is
+  closed right after its one run, the density grid is asked slice by slice, and the build runs at a lower thread
+  priority.
+- Memory guard: a build starts only when the system has at least `mesh-min-mb` free (2200 MB by default), else it
+  waits ("waiting for memory") and is tried again every 3 s. It stops, marked failed, when free memory falls under 600
+  MB, on a critical trim signal and at the short service's time limit (3 minutes).
+- Settings: `pcphone config mesh-grid auto|64..256` (auto: 128 while AR runs, 192 otherwise), `mesh-threads 1..4`
+  (2 by default, so AR stays smooth), `mesh-min-mb 800..6000`, `mesh-model FOLDER`.
+- A figure's X removes its build (stopped if running), views and queue place; the eraser and closing the camera wipe
+  all of them. Nothing goes to disk or to the AI.
+- Log lines: `mesh queued id=`, `mesh waiting for memory id= avail_mb= needed_mb=`, `mesh start id= grid= threads=
+  avail_mb=`, `mesh stage id= name= pct=`, `mesh done id= s= verts= peak_mb=`, `mesh failed id= why=`, `mesh 360 id=
+  views=`, `mesh cancelled id=`, `mesh view 3d|2d`.
+- Status fields (`pcphone status`): `npc_360` (figures with 3D), `npc_view` (`3d` or `2d`), `mesh_queue` (builds
+  waiting), `mesh_building` (`id/percent`, empty when none), `mesh_grid`, `mesh_threads`, `mesh_min_mb`, `mesh_model`,
+  `mesh_model_found`; `pcphone npc status` also has the first four.
+
 Performance: every 10 s while AR runs, beside the `ar heap MB` line, the app log has
 `ar perf fps shown=S updates=U frames=F ms avg/max update=A/M picture=A/M (n=N) draw=A/M (n=N) gl=A/M (n=N) occl=A/M (n=N) cpu=P% of one core (C cores)`:
 AR frames shown in the chat pane per second (GL frames swapped into it, or CPU bitmaps set), `session.update` calls
@@ -731,7 +774,7 @@ interval as `ar_fps`, `ar_update_fps`, `ar_frame_fps`, `ar_cpu_pct`, `ar_ms_upda
 picture reaches the panes now).
 
 Known limits: one figure per upload; only the latest placed figure can be moved, sized or leaned, and only until it is fixed; the cut-out keeps every salient thing in
-busy pictures; feet go where you tap or drag, so aim at the floor; the figure is flat (a billboard), with no shadow; occlusion only with GPU drawing, per sprite height (no
+busy pictures; feet go where you tap or drag, so aim at the floor; the figure is flat (a billboard), with no shadow, unless it has 3D views (then still a billboard that changes picture by angle); occlusion only with GPU drawing, per sprite height (no
 lean, no shape in depth), and only as good as ARCore's depth (soft, noisy edges, unknown on blank or shiny surfaces);
 the APK grows by about 176 MB (model) plus the runtime, and the model takes about as much again in the app's files.
 
