@@ -342,7 +342,7 @@ public final class MeshFileCheck {
             && body(page, "private void openMeshFile(").contains("NpcStage.shared.uploadFile(file, name, bytes)"));
         String stage = read("src/local/pcphone/NpcStage.java");
         expect("the file is built like the pictures", true, body(stage, "void uploadFile(").contains("build(FigureInput.file(name, bytes,"));
-        String build = body(stage, "private void build(FigureInput input, String what)");
+        String build = body(stage, "private void build(FigureInput input, String what, FigureBuilders.Kind kind)");
         expect("status: source and triangles", true, build.contains("buildSourceNow = input.kind();") && build.contains("((MeshFileBuilder) builder).triangles()"));
         String voice = read("src/local/pcphone/VoiceService.java");
         expect("config line", true, voice.contains("trimmed.startsWith(\"config figure-file-up \")") && body(voice, "private void setFigureFileUp(").contains("MeshFit.store(this, up)"));

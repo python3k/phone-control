@@ -30,6 +30,11 @@ final class MeshAccumulator {
         return triangleCount;
     }
 
+    // The positions so far (x, y, z per vertex; the array may be longer); valid until the next vertex is added.
+    float[] positionsSoFar() {
+        return positions;
+    }
+
     void vertex(float x, float y, float z) throws MeshFileException {
         add(x, y, z);
         if (colours != null) {

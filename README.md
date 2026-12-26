@@ -853,7 +853,11 @@ turned into a 3D one inside the app.
   height, -30 to +60 degrees in 15 degree steps (+ from above, - from below). A file name with `view-DDD` sets the
   angle around (for example `view-090.png`, `x_view-090.png`), `view-DDD-eEE` or `view-DDD-e-EE` the height too
   (`view-090-e30`, `view-000-e-15`); other pictures are spread evenly around in pick order (the first is the front),
-  level. Cancel drops the pictures; Build 3D starts the build.
+  level. Under the list a "Build as" row picks the builder for this build: Views (the default) or Visual hull (both
+  below); "Depth fusion (coming)" and "Brush splats (coming)" are shown greyed out and cannot be chosen yet. The row
+  starts at the stored builder (`figure-builder`); a choice there is for that build only. The sheet always opens after
+  picking, also when every angle comes from the file names, so the choice is never skipped. Cancel drops the
+  pictures; Build 3D starts the build with the chosen builder.
 - Build: off the main thread, with a thin yellow bar and its percent on the new thumbnail. Each picture is decoded no
   taller than 1024 px and cut out with the same U2-Net cut-out as the attach button (a picture that already has real
   transparency keeps its own cut-out), then all views share one frame: the same figure height, the feet (lowest
@@ -864,8 +868,34 @@ turned into a 3D one inside the app.
   processor drawing, so walking around or looking from above never jumps. Where no picture is near the camera's
   height, the nearest ones show as they are (no warp). One picture shows alone from every side.
 - Plug-in point: `FigureBuilder` gets every picture with its angle around and its height and returns the figure's
-  views; a future multi-view 3D model plugs in there. `pcphone config figure-builder views|triposr` picks it: `views`
-  (the default) is the above; `triposr` builds a TripoSR mesh from the picture nearest the front instead (see below).
+  views; a future multi-view 3D model plugs in there. `pcphone config figure-builder views|hull|triposr` sets the
+  stored default: `views` is the above; `hull` the visual hull (below); `triposr` builds a TripoSR mesh from the picture
+  nearest the front instead (see below; reachable only through this setting, not in the sheet).
+- Visual hull (`hull`, "Visual hull" in the sheet): a real 3D shape from all pictures, drawn like a 3D file.
+  - Each picture is cut out as for Views and kept at most 512 px on its long side. Level pictures (height 0) are
+    placed as Views lines them up (same figure height, feet row, centre column as the turning axis); at least one
+    level picture is needed.
+  - Carving: a voxel grid `hull-grid` cells high (128 by default, 64 to 192), as wide and deep as the widest level
+    picture allows, centred on the turning axis. Every picture is treated as a straight-on (orthographic) view; each
+    voxel is projected into every silhouette, grown by one voxel so a pixel or two of drift between AI views does not
+    cut. A voxel goes only when it falls outside in at least `hull-tolerance` pictures (2 by default, 1 to 4; 1 with
+    fewer than 4 pictures), so one inconsistent view cannot cut off a part the others show.
+  - Lining up: each level picture is then slid sideways (up to 6 voxels) to where the hull the other pictures carve
+    fits its silhouette best, twice, since an arm or bag seen in only some views pulls their centre off the axis.
+    Pictures from above or below are fitted onto that hull by their box; those 60 degrees or more up or down are tried
+    in four quarter turns (their up direction is a guess) and the best fit is used. One that fits badly (overlap under
+    0.55) is left out.
+  - Surface: the kept voxels are blurred once and turned into a closed triangle mesh by marching tetrahedra (the
+    table-free form of marching cubes); only the largest part is kept.
+  - Colour: every pixel of every drawn view takes its colour from the two photos that see that surface point best
+    (normal facing their camera, and not hidden behind another part of the hull from there: a depth test against the
+    hull drawn from that photo), blended by how squarely each sees it; the photos' own light is kept (no extra
+    shading). A point no photo sees takes the photo it faces most.
+  - Drawn like a 3D file: the 96 views every 15 degrees around at -15, 0, +30 and +60, the same size rules, so
+    grounding, AR and both drawing paths work unchanged. The pictures and the mesh are then dropped; nothing is
+    written to storage.
+  - Measured on this phone in Termux (desktop Java, synthetic 26 views, grid 128): carving 1.4 s, surface 0.4 s,
+    drawing the 96 views 5 s, about 100 MB extra at the peak; the cut-outs come on top, as for Views.
 - 3D file (long press on 3D+): the document picker opens (the photo picker shows only pictures) for one OBJ or PLY
   file; a file that starts with `ply` is read as PLY whatever its name, others need a `.obj` or `.ply` name.
   - OBJ: `v x y z` with optional vertex colours `r g b` (0 to 1, or 0 to 255), faces of three or more corners
@@ -890,8 +920,12 @@ turned into a 3D one inside the app.
 - Log lines: `npc 3d pictures chosen: N`, `npc 3d file chosen`, `npc 3d build id= pictures=|file bytes= builder=`,
   `npc mesh file read id= format= vertices= triangles= colours=`, `npc mesh file: texture ignored ...`,
   `npc mesh file views id= views= size= mb=`, `figure file up y|z`, `npc views built id= views= size=`,
-  `npc 3d built id= views= ms=`, `npc 3d build failed id=`, `figure builder views|triposr`.
-- Status fields: `figure_builder`, `npc_views` (the views of every figure in attach order, for example `1,8`),
+  `npc 3d built id= views= ms=`, `npc 3d build failed id=`, `figure builder views|hull|triposr`,
+  `npc hull grid=NXxNYxNZ voxels kept= triangles= views used= of tolerance= ms=`,
+  `npc hull stages ms cut= carve= surface= draw= size= mb=`, `npc hull fitted|left out azimuth elevation turn fit`,
+  `npc hull: no subject in picture N`, `hull setting grid|tolerance N`.
+- Status fields: `figure_builder` (the stored default), `hull_grid`, `hull_tolerance`, `npc_3d_builder` (the builder of
+  the latest 3D build: `views`, `hull`, `triposr` or `file`), `npc_views` (the views of every figure in attach order, for example `1,8`),
   `npc_build_pct` (-1 when no build runs), `npc_3d_source` (`pictures` or `file`: what the latest 3D build was made
   from, empty before any), `npc_3d_triangles` (the triangles of its 3D file, 0 for pictures) and `npc_3d_views` (its
   views once built), in `pcphone status` and `pcphone npc status`; `figure_file_up` in `pcphone status`.

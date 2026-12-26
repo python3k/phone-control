@@ -1461,7 +1461,8 @@ public class ConversationActivity extends Activity {
             double[][] angles = ViewAngles.assign(names);
             runOnUiThread(() -> {
                 if (!isFinishing() && !isDestroyed()) {
-                    FigureAnglesSheet.show(this, thumbs, angles, chosen -> NpcStage.shared.uploadViews(pictures, chosen));
+                    FigureAnglesSheet.show(this, thumbs, angles, FigureBuilders.stored(this),
+                        (chosen, kind) -> NpcStage.shared.uploadViews(pictures, chosen, kind));
                 }
             });
         }, "npc-angle-sheet").start();

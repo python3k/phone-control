@@ -1621,6 +1621,8 @@ public class VoiceService extends Service {
             setViewFade(trimmed.substring("config npc-view-fade ".length()).trim());
         } else if (trimmed.startsWith("config figure-file-up ")) {
             setFigureFileUp(trimmed.substring("config figure-file-up ".length()).trim());
+        } else if (trimmed.startsWith("config hull-")) {
+            setHull(trimmed.substring("config hull-".length()).trim());
         } else if (trimmed.startsWith("config mesh-")) {
             setMesh(trimmed.substring("config mesh-".length()).trim());
         } else if (trimmed.startsWith("config debug-log ")) {
@@ -2018,11 +2020,11 @@ public class VoiceService extends Service {
         broadcast(event("state"));
     }
 
-    // config figure-builder views|triposr: how the 3D+ button turns pictures into a 3D figure.
+    // config figure-builder views|hull|triposr: how the 3D+ button turns pictures into a 3D figure by default.
     private void setFigureBuilder(String value) {
         FigureBuilders.Kind kind = FigureBuilders.Kind.of(value);
         if (kind == null) {
-            broadcast(event("error").put("where", "config").put("message", "figure-builder must be views or triposr"));
+            broadcast(event("error").put("where", "config").put("message", "figure-builder must be views, hull or triposr"));
             return;
         }
         FigureBuilders.store(this, kind);
@@ -2104,6 +2106,37 @@ public class VoiceService extends Service {
             return;
         }
         AppLog.info("mesh setting " + parts[0] + " " + value);
+        broadcast(event("state"));
+    }
+
+    // config hull-grid 64..192 | hull-tolerance 1..4: the visual hull's voxel cells over the height and how many views
+    // must agree before a voxel is carved.
+    private void setHull(String rest) {
+        String[] parts = rest.split("\\s+", 2);
+        String value = parts.length > 1 ? parts[1].trim() : "";
+        String error = null;
+        if (parts[0].equals("grid")) {
+            int grid = HullSettings.parseGrid(value);
+            if (grid < 0) {
+                error = "hull-grid must be " + HullSettings.GRID_MIN + " to " + HullSettings.GRID_MAX;
+            } else {
+                HullSettings.store(this, HullSettings.GRID_KEY, grid);
+            }
+        } else if (parts[0].equals("tolerance")) {
+            int tolerance = HullSettings.parseTolerance(value);
+            if (tolerance < 0) {
+                error = "hull-tolerance must be " + HullSettings.TOLERANCE_MIN + " to " + HullSettings.TOLERANCE_MAX;
+            } else {
+                HullSettings.store(this, HullSettings.TOLERANCE_KEY, tolerance);
+            }
+        } else {
+            error = "say config hull-grid or hull-tolerance";
+        }
+        if (error != null) {
+            broadcast(event("error").put("where", "config").put("message", error));
+            return;
+        }
+        AppLog.info("hull setting " + parts[0] + " " + value);
         broadcast(event("state"));
     }
 
@@ -2540,11 +2573,15 @@ public class VoiceService extends Service {
         builder.put("npc_placed", NpcStage.shared.placedCount());
         builder.put("npc_cutout_ms", NpcStage.shared.cutoutMs());
         builder.put("figure_builder", FigureBuilders.stored(this).code());
+        HullSettings hull = HullSettings.stored(this);
+        builder.put("hull_grid", hull.grid);
+        builder.put("hull_tolerance", hull.tolerance);
         builder.put("npc_view_fade", ViewBlend.fade);
         builder.put("npc_views", NpcStage.shared.viewCountsText());
         builder.put("npc_build_pct", NpcStage.shared.buildPercent());
         builder.put("figure_file_up", MeshFit.stored(this).code());
         builder.put("npc_3d_source", NpcStage.shared.buildSource());
+        builder.put("npc_3d_builder", NpcStage.shared.buildBuilder());
         builder.put("npc_3d_triangles", NpcStage.shared.buildTriangles());
         builder.put("npc_3d_views", NpcStage.shared.buildViews());
         builder.put("mesh_queue", NpcMeshes.shared.waitingCount());

@@ -143,6 +143,7 @@ final class NpcStage {
     private volatile int buildPercentNow = -1;
     private volatile String viewCountsNow = "";
     private volatile String buildSourceNow = "";
+    private volatile String buildBuilderNow = "";
     private volatile int buildTrianglesNow;
     private volatile int buildViewsNow;
     private volatile boolean pendingNow;
@@ -261,6 +262,11 @@ final class NpcStage {
     // file (0 for pictures) and its views once built (0 while it runs or when it failed).
     String buildSource() {
         return buildSourceNow;
+    }
+
+    // The builder of the latest 3D build (views, hull, triposr or file); empty before any.
+    String buildBuilder() {
+        return buildBuilderNow;
     }
 
     int buildTriangles() {
@@ -556,9 +562,9 @@ final class NpcStage {
         });
     }
 
-    // 3D+: the pictures, each with its {azimuth, elevation}, become one 3D figure through the chosen FigureBuilder on
-    // the worker, decoded one at a time no taller than VIEW_MAX_HEIGHT.
-    void uploadViews(List<Uri> pictures, double[][] angles) {
+    // 3D+: the pictures, each with its {azimuth, elevation}, become one 3D figure through the FigureBuilder chosen in
+    // the angle sheet (kind; null: the stored one) on the worker, decoded one at a time no taller than VIEW_MAX_HEIGHT.
+    void uploadViews(List<Uri> pictures, double[][] angles, FigureBuilders.Kind kind) {
         if (context == null || pictures.isEmpty()) {
             return;
         }
@@ -568,7 +574,7 @@ final class NpcStage {
             Uri picture = pictures.get(i);
             angled.add(new AngledPicture(() -> decode(resolver, picture, VIEW_MAX_WIDTH, VIEW_MAX_HEIGHT), angles[i][0], angles[i][1]));
         }
-        build(FigureInput.pictures(angled), "pictures=" + pictures.size());
+        build(FigureInput.pictures(angled), "pictures=" + pictures.size(), kind == null ? FigureBuilders.stored(context) : kind);
     }
 
     // 3D+ long press: one 3D file (OBJ or PLY; bytes -1 when unknown) becomes one 3D figure through MeshFileBuilder.
@@ -583,12 +589,12 @@ final class NpcStage {
                 throw new IOException("the file could not be opened");
             }
             return stream;
-        }), "file bytes=" + bytes);
+        }), "file bytes=" + bytes, FigureBuilders.stored(context));
     }
 
     // As with upload(), the figure being placed is fixed and a waiting one gives way. Progress shows on the new
     // thumbnail.
-    private void build(FigureInput input, String what) {
+    private void build(FigureInput input, String what, FigureBuilders.Kind kind) {
         int ticket = ++generation;
         long id = nextId++;
         if (placing()) {
@@ -602,12 +608,12 @@ final class NpcStage {
         buildingId = id;
         buildPercentNow = 0;
         buildSourceNow = input.kind();
+        buildBuilderNow = input.isFile() ? FigureInput.FILE : kind.code();
         buildTrianglesNow = 0;
         buildViewsNow = 0;
         show(State.CUTTING, BUILDING_TEXT);
-        FigureBuilders.Kind kind = FigureBuilders.stored(context);
-        FigureBuilder builder = FigureBuilders.create(kind, cutout, input, MeshFit.stored(context));
-        AppLog.info("npc 3d build id=" + id + " " + what + " builder=" + (input.isFile() ? "file" : kind.code()));
+        FigureBuilder builder = FigureBuilders.create(kind, cutout, input, MeshFit.stored(context), HullSettings.stored(context));
+        AppLog.info("npc 3d build id=" + id + " " + what + " builder=" + buildBuilderNow);
         FigureBuilder.Progress progress = new FigureBuilder.Progress() {
             @Override
             public void at(int done, int total) {
