@@ -41,8 +41,10 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -114,6 +116,9 @@ public class VoiceService extends Service {
     static final String ACTION_CLEAR_CHATS = "local.pcphone.CLEAR_CHATS";
     static final String ACTION_RENAME_CONVERSATION = "local.pcphone.RENAME_CONVERSATION";
     static final String ACTION_DELETE_CONVERSATION = "local.pcphone.DELETE_CONVERSATION";
+    static final String ACTION_SEND_TYPED = "local.pcphone.SEND_TYPED";
+    static final String ACTION_PICK_OFFLINE = "local.pcphone.PICK_OFFLINE";
+    static final String EXTRA_THREAD = "thread";
     static final String EXTRA_NAME = "name";
     static final String ONLY_THE_USER_CLEARS = "only the user can delete chat messages or clear the chat history, in the app";
     static final String EXTRA_SESSION_ID = "session";
@@ -137,6 +142,7 @@ public class VoiceService extends Service {
     static final String ACTION_MODE_CHANGED = "local.pcphone.MODE_CHANGED";
     static final String ACTION_SESSIONS_CHANGED = "local.pcphone.SESSIONS_CHANGED";
     static volatile List<SessionDirectory.Session> sessionsNow = Collections.emptyList();
+    static volatile String offlineTargetNow = SessionDirectory.OFFLINE_NOTES;
     private static final String SESSIONS_FILE = "conversations.txt";
     private static final long SESSIONS_SAVE_DELAY_MS = 1000;
 
@@ -183,6 +189,7 @@ public class VoiceService extends Service {
     private int subscriberCount;
     private long lastSubscriberAtMs;
     private final List<UnreadPhrase> unreadPhrases = new ArrayList<>();
+    private final QueuedDelivery queuedDelivery = new QueuedDelivery();
     private final DiagnoseTaps diagnoseTaps = new DiagnoseTaps();
     private final SilentCallStream silentCallStream = new SilentCallStream();
     private final StateChanges stateChanges = new StateChanges();
@@ -278,6 +285,14 @@ public class VoiceService extends Service {
         }
         if (ACTION_CONFIG.equals(action) && intent.hasExtra(EXTRA_CONFIG_LINE)) {
             handleCommand(intent.getStringExtra(EXTRA_CONFIG_LINE));
+        }
+        if (ACTION_SEND_TYPED.equals(action)) {
+            sendTypedTurn(intent.getStringExtra(EXTRA_SESSION_ID), String.valueOf(intent.getStringExtra(EXTRA_TEXT)).trim(),
+                intent.getLongExtra(EXTRA_THREAD, SessionDirectory.MAIN_CHAT));
+        }
+        if (ACTION_PICK_OFFLINE.equals(action)) {
+            sessions.pickOffline(intent.getStringExtra(EXTRA_SESSION_ID));
+            publishSessions();
         }
         if (ACTION_DELETE_MESSAGE.equals(action)) {
             deleteForUser(intent.getStringExtra(EXTRA_SESSION_ID), intent.getLongExtra(EXTRA_MESSAGE_ID, 0));
@@ -422,7 +437,7 @@ public class VoiceService extends Service {
     }
 
     private boolean wantsToListen() {
-        return ListeningRule.wantsToListen(userMuted, paused, claudeAttached(), callActive(), paneOn());
+        return ListeningRule.wantsToListen(userMuted, paused, callActive());
     }
 
     private boolean callActive() {
@@ -645,7 +660,7 @@ public class VoiceService extends Service {
             .put("accepted", rejectedBecause == null)
             .put("rejected_because", rejectedBecause == null ? "" : rejectedBecause)
             .put("rejected_text", rejectedBecause == null ? "" : text));
-        boolean wanted = !paused && claudeAttached();
+        boolean wanted = !paused;
         if (captionsOn && rejectedBecause == null) {
             showCaption(text);
         } else if (wanted && rejectedBecause == null) {
@@ -865,18 +880,11 @@ public class VoiceService extends Service {
     }
 
     // The microphone switch is the app's own state, shown both in the conversation page's list and on the floating
-    // panel (userMuted). A switch to another conversation, or the selected one going grey, turns it off.
+    // panel (userMuted). It works without an AI: what is said then waits in the queue. A switch to another
+    // conversation turns it off.
     private void setMicrophone(boolean on, String why) {
         if (on == !userMuted) {
             return;
-        }
-        if (on) {
-            refreshSessions();
-            String target = sessions.selected();
-            if (target == null || !sessions.green(target, System.currentTimeMillis())) {
-                broadcast(event("error").put("where", "microphone").put("message", "no active conversation"));
-                return;
-            }
         }
         AppLog.info("microphone " + (on ? "on" : "off") + ": " + why);
         if (!on) {
@@ -918,9 +926,8 @@ public class VoiceService extends Service {
     private void refreshSessions() {
         String dropped = sessions.refreshSelection(System.currentTimeMillis());
         if (dropped != null) {
-            setMicrophone(false, "the selected conversation went offline");
-            unreadPhrases.removeIf(phrase -> dropped.equals(phrase.sessionId));
-            AppLog.info("selected session went grey: its waiting turns dropped, listening ends until it returns or another is selected id=" + dropped);
+            requeueWaitingTurns(phrase -> dropped.equals(phrase.sessionId));
+            AppLog.info("selected session went grey: its waiting turns are queued for it id=" + dropped);
         }
         publishSessions();
     }
@@ -965,12 +972,16 @@ public class VoiceService extends Service {
         broadcast(event("camera_lens").put("lens", wanted.plainName()));
     }
 
-    // A turn typed in a thread reaches Claude as [typed] [thread:ID] text, ID being the thread's first message.
-    private void sendTypedTurn(String text, long threadOf) {
+    // Only the conversation page sends here, naming the conversation it shows. A turn typed in a thread reaches Claude
+    // as [typed] [thread:ID] text, ID being the thread's first message. Without a connected AI the turn is queued.
+    private void sendTypedTurn(String target, String text, long threadOf) {
         refreshSessions();
-        String target = sessions.selected();
-        if (text.isEmpty() || target == null || !sessions.green(target, System.currentTimeMillis())) {
-            broadcast(event("error").put("where", "chat-send").put("message", "no active conversation"));
+        long now = System.currentTimeMillis();
+        if (SessionDirectory.OFFLINE_NOTES.equals(target)) {
+            sessions.ensureOfflineNotes(now);
+        }
+        if (text.isEmpty() || !sessions.known(target)) {
+            broadcast(event("error").put("where", "chat-send").put("message", "no such conversation"));
             return;
         }
         String problem = threadOf == SessionDirectory.MAIN_CHAT ? null : sessions.threadProblem(target, threadOf);
@@ -978,9 +989,13 @@ public class VoiceService extends Service {
             broadcast(event("error").put("where", "chat-thread").put("message", problem));
             return;
         }
+        if (!deliversNow(target, now)) {
+            queueTurn(target, text, true, threadOf);
+            return;
+        }
         String thread = threadOf == SessionDirectory.MAIN_CHAT ? "" : "[thread:" + threadOf + "] ";
         long id = rememberUnreadPhrase("[typed] " + thread + text, target);
-        sessions.addMessage(target, SessionDirectory.FROM_USER, text, true, id, false, false, threadOf, System.currentTimeMillis());
+        sessions.addMessage(target, SessionDirectory.FROM_USER, text, true, id, false, false, threadOf, now);
         publishSessions();
         AppLog.info("typed turn handed to session id=" + target + (thread.isEmpty() ? "" : " in thread " + threadOf)
             + " (" + text.length() + " chars)");
@@ -989,6 +1004,67 @@ public class VoiceService extends Service {
             phrase.put("thread", threadOf);
         }
         broadcastTo(phrase, target);
+    }
+
+    // A connected tab with nothing queued gets the turn at once; otherwise it queues behind the earlier ones.
+    private boolean deliversNow(String target, long now) {
+        return sessions.green(target, now) && sessions.queuedCount(target) == 0;
+    }
+
+    private void queueTurn(String target, String text, boolean typed, long threadOf) {
+        long now = System.currentTimeMillis();
+        if (SessionDirectory.OFFLINE_NOTES.equals(target)) {
+            sessions.addOfflineNote(text, typed, threadOf, now);
+            AppLog.info((typed ? "typed" : "spoken") + " turn kept in the offline notes, never sent (" + text.length() + " chars)");
+            publishSessions();
+            saveSessionsNow();
+            return;
+        }
+        long id = nextPhraseId++;
+        if (sessions.addQueued(target, text, typed, id, threadOf, now) <= 0) {
+            broadcast(event("error").put("where", "queue").put("message", "no such conversation"));
+            return;
+        }
+        AppLog.info((typed ? "typed" : "spoken") + " turn queued for session id=" + target + " (" + text.length() + " chars)");
+        publishSessions();
+        saveSessionsNow();
+        if (sessions.green(target, now)) {
+            offerQueued(target);
+        }
+    }
+
+    // A listen of the tab that is already reading gets the queued turns it was not offered yet (a take gets them all).
+    private void offerQueued(String sessionId) {
+        for (SessionDirectory.Message message : queuedDelivery.offer(sessions.queued(sessionId), false)) {
+            broadcastTo(queuedPhrase(message), sessionId);
+        }
+    }
+
+    private JSONObjectBuilder queuedPhrase(SessionDirectory.Message message) {
+        JSONObjectBuilder phrase = event("phrase").put("text", message.text).put("id", message.phraseId)
+            .put("queued_at", new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new Date(message.atMs)));
+        if (message.typed) {
+            phrase.put("typed", true);
+        }
+        if (message.inThread()) {
+            phrase.put("thread", message.threadOf);
+        }
+        return phrase;
+    }
+
+    // Turns handed over but not acknowledged wait in the queue again, for the tab they were meant for.
+    private void requeueWaitingTurns(java.util.function.Predicate<UnreadPhrase> which) {
+        boolean queued = false;
+        for (UnreadPhrase phrase : unreadPhrases) {
+            if (which.test(phrase)) {
+                queued |= sessions.requeue(phrase.sessionId, phrase.id);
+            }
+        }
+        unreadPhrases.removeIf(which);
+        if (queued) {
+            publishSessions();
+            saveSessionsNow();
+        }
     }
 
     // Only the user's Execute brings a scheduled job here. It goes to the session the job names, selected or not, as a
@@ -1167,7 +1243,8 @@ public class VoiceService extends Service {
             JSONObject item = new JSONObject();
             try {
                 item.put("id", session.id).put("name", session.name).put("green", session.green)
-                    .put("selected", session.selected).put("messages", session.messages.size());
+                    .put("selected", session.selected).put("messages", session.messages.size())
+                    .put("queued", sessions.queuedCount(session.id));
             } catch (org.json.JSONException e) {
                 continue;
             }
@@ -1177,8 +1254,29 @@ public class VoiceService extends Service {
         return builder.json;
     }
 
+    private JSONObject queuedPerConversation() {
+        JSONObject counts = new JSONObject();
+        for (SessionDirectory.Session session : sessionsNow) {
+            int waiting = sessions.queuedCount(session.id);
+            if (waiting > 0) {
+                try {
+                    counts.put(session.name + " (" + session.id + ")", waiting);
+                } catch (JSONException e) {
+                    continue;
+                }
+            }
+        }
+        return counts;
+    }
+
+    private void saveSessionsNow() {
+        mainHandler.removeCallbacks(saveSessionsTask);
+        saveSessions();
+    }
+
     private void publishSessions() {
         endVisionSessionIfSwitched();
+        offlineTargetNow = sessions.offlineTarget();
         VisionMode.shared.selectionChanged(sessions.selected());
         sessionsNow = Collections.unmodifiableList(sessions.newestFirst(System.currentTimeMillis()));
         sendBroadcast(new Intent(ACTION_SESSIONS_CHANGED).setPackage(getPackageName()));
@@ -1209,6 +1307,7 @@ public class VoiceService extends Service {
         if (file.exists()) {
             try {
                 sessions = SessionDirectory.decode(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8), CLAUDE_LEASE_MS);
+                sessions.renumberQueued(() -> nextPhraseId++);
             } catch (IOException e) {
                 AppLog.info("conversations not loaded: " + e.getMessage());
             }
@@ -1220,16 +1319,10 @@ public class VoiceService extends Service {
         refreshSessions();
         refreshAudioRoute();
         publishPanelState();
-        if (claudeAttached() || paneOn()) {
+        if (claudeAttached()) {
             return;
         }
-        mainHandler.removeCallbacks(sendPendingPhraseTask);
-        pendingPhrase.setLength(0);
-        unreadPhrases.clear();
-        if (listening) {
-            stopListeningNow();
-            broadcast(event("state"));
-        }
+        requeueWaitingTurns(phrase -> true);
     }
 
     // Off is the fallback when rich messages show wrongly: every message is then shown as its plain source text.
@@ -1436,15 +1529,6 @@ public class VoiceService extends Service {
             setSound(trimmed.endsWith("on"), "sound command");
         } else if (trimmed.equals("microphone on") || trimmed.equals("microphone off")) {
             setMicrophone(trimmed.endsWith("on"), "switched in the conversation page");
-        } else if (trimmed.startsWith("chat-send ")) {
-            sendTypedTurn(trimmed.substring("chat-send ".length()).trim(), SessionDirectory.MAIN_CHAT);
-        } else if (trimmed.startsWith("chat-thread ")) {
-            String[] parts = trimmed.split(" ", 3);
-            try {
-                sendTypedTurn(parts.length > 2 ? parts[2].trim() : "", Long.parseLong(parts[1]));
-            } catch (NumberFormatException e) {
-                broadcast(event("error").put("where", "chat-thread").put("message", "no thread id"));
-            }
         } else if (trimmed.startsWith("job-deliver ")) {
             deliverScheduledJob(trimmed.substring("job-deliver ".length()).trim());
         } else if (trimmed.equals("clear-chats")) {
@@ -1480,9 +1564,9 @@ public class VoiceService extends Service {
         if (callActive()) {
             return;
         }
-        // The car call link is open while the microphone or the sound is on for a connected conversation: the car
-        // speakers are reachable only through it, so with sound on it is held rather than opened for each reply.
-        boolean voiceCallOn = ((!userMuted || soundOn) && claudeAttached()) || paneOn();
+        // The car call link is open while the microphone is on (with or without an AI) or the sound is on for a
+        // connected conversation: the car speakers are reachable only through it, so with sound on it is held.
+        boolean voiceCallOn = !userMuted || (soundOn && claudeAttached()) || paneOn();
         boolean wanted = (audioRouteAuto || echoExperiment) && !paused && voiceCallOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
         boolean carAllowed = EngineRouteRule.mayUseCar(audioRouteAuto);
         AudioDeviceInfo handsFree = wanted && carAllowed ? findCommunicationDevice(true) : null;
@@ -1875,7 +1959,12 @@ public class VoiceService extends Service {
         pendingPhrase.setLength(0);
         if (!text.isEmpty()) {
             refreshSessions();
-            String target = sessions.selected();
+            String target = sessions.turnTarget(System.currentTimeMillis());
+            if (!deliversNow(target, System.currentTimeMillis())) {
+                queueTurn(target, text, false, SessionDirectory.MAIN_CHAT);
+                trySpeakQueued();
+                return;
+            }
             long id = rememberUnreadPhrase(text, target);
             sessions.addMessage(target, SessionDirectory.FROM_USER, text, false, id, false, System.currentTimeMillis());
             publishSessions();
@@ -1907,29 +1996,50 @@ public class VoiceService extends Service {
             return;
         }
         unreadPhrases.removeIf(phrase -> phrase.id <= lastId && phrase.forSession(sessionId));
-        sessions.markDelivered(sessionId, lastId);
+        List<Long> leftTheQueue = sessions.markDelivered(sessionId, lastId);
         publishSessions();
+        if (!leftTheQueue.isEmpty()) {
+            queuedDelivery.forget(leftTheQueue);
+            saveSessionsNow();
+            AppLog.info("queued turns delivered to session id=" + sessionId + " up to id=" + lastId);
+        }
         AppLog.info("phrases received by the AI up to id=" + lastId);
     }
 
+    // A listen that starts reading takes everything waiting for its tab, oldest first: queued turns one by one, the
+    // unread phrases in between joined as before.
     private void sendUnreadPhrasesTo(PrintWriter client) {
         dropExpiredUnreadPhrases();
         String sessionId = clientSessions.get(client);
         List<UnreadPhrase> mine = new ArrayList<>();
+        List<Long> mineIds = new ArrayList<>();
         for (UnreadPhrase phrase : unreadPhrases) {
             if (phrase.forSession(sessionId)) {
                 mine.add(phrase);
+                mineIds.add(phrase.id);
             }
         }
-        if (mine.isEmpty()) {
-            return;
+        List<SessionDirectory.Message> queued = queuedDelivery.offer(sessions.queued(sessionId), true);
+        for (QueuedDelivery.Step step : QueuedDelivery.takeOrder(queued, mineIds)) {
+            if (step.queued != null) {
+                sendTo(client, queuedPhrase(step.queued).json);
+                continue;
+            }
+            List<UnreadPhrase> run = new ArrayList<>();
+            for (int index : step.unread) {
+                run.add(mine.get(index));
+            }
+            sendJoinedPhrases(client, run);
         }
+    }
+
+    private void sendJoinedPhrases(PrintWriter client, List<UnreadPhrase> run) {
         List<String> texts = new ArrayList<>();
-        for (UnreadPhrase phrase : mine) {
+        for (UnreadPhrase phrase : run) {
             texts.add(phrase.text);
         }
-        long oldestAgeSeconds = (SystemClock.elapsedRealtime() - mine.get(0).atMs) / 1000;
-        long lastId = mine.get(mine.size() - 1).id;
+        long oldestAgeSeconds = (SystemClock.elapsedRealtime() - run.get(0).atMs) / 1000;
+        long lastId = run.get(run.size() - 1).id;
         String line = event("phrase")
             .put("text", String.join(" ", texts))
             .put("id", lastId)
@@ -2146,6 +2256,7 @@ public class VoiceService extends Service {
         builder.put("npc_placed", NpcStage.shared.placedCount());
         builder.put("npc_cutout_ms", NpcStage.shared.cutoutMs());
         builder.put("stalls", stalls);
+        builder.put("queued_messages", queuedPerConversation());
         builder.put("capture_frames", whisperListening.frameCount());
         builder.put("capture_gated_frames", whisperListening.gatedFrameCount());
         builder.put("capture_vad_max", whisperListening.vadMax());

@@ -209,6 +209,33 @@ sees it in `pcphone sessions`. **Delete** asks once and then removes the convers
 Only offline (grey) conversations can be deleted: close the tab first. A scheduled job still reaches a renamed
 session by its automatic name. Neither has a protocol command; only the user can do it.
 
+### Offline input and the queue
+
+You can type, talk and use the camera and sound switches without an AI connected. The input row shows for every
+conversation, also an offline (grey) one.
+
+- **A conversation of a Claude tab whose session is offline**: what you type or say there shows in the chat at once,
+  marked `🕒 queued` under the bubble. It is kept on the phone (also through an app restart or a reboot) and delivered
+  in the order written to that same tab, and only to it, when it runs `pcphone listen` again. It arrives as the usual
+  line with the time it was written in front: `[queued at 2026-12-26 14:05] [typed] text`, the same with
+  `[thread:42]` for a thread reply, or `[queued at ...] text` for speech. Once the tab acknowledges it the marker
+  goes. Delivery is at least once: every new `pcphone listen` gets all turns not acknowledged yet, an already reading
+  listen is not given the same turn twice, and an acknowledged turn is never sent again. A turn handed over but not
+  acknowledged when the tab went away waits in the queue again. Deleting a queued message, deleting the conversation
+  or clearing the history drops it.
+- **Where a turn goes**: to the conversation the page shows. With nothing selected the page shows the conversation
+  selected last (or the offline tab you opened from the menu), and spoken turns go there too.
+- **No conversation at all**: turns land in **Offline notes**, a conversation tied to no Claude tab. They show in
+  the chat marked `not sent` and are never delivered to any session: if no one listens, they are just gone.
+
+`pcphone status` shows `queued_messages`, the number of waiting turns per conversation, and `pcphone sessions` adds
+`N queued` to each conversation that has some.
+
+**Privacy rule change**: the microphone no longer switches off when no AI is attached or the selected tab goes
+offline. While it is on without an AI, speech is transcribed on the phone (offline whisper) and queued as above, and on
+the car route the call link stays open for the microphone. The call guard still stops listening during a phone call,
+and switching to another conversation still turns the microphone off.
+
 ## Camera
 
 While the camera view is on (the eye on the floating panel, or the camera pane on the conversation page), the
