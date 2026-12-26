@@ -76,6 +76,7 @@ final class NpcCommand {
                 .put("ar_shake_raw_px", ArMeter.rounded(ArMeter.shakeRawPx)).put("ar_shake_steady_px", ArMeter.rounded(ArMeter.shakeSteadyPx))
                 .put("npc_shadow", NpcGroundSettings.shadow).put("npc_feet_trim", NpcGroundSettings.feetTrim)
                 .put("npc_light", NpcGroundSettings.light).put("npc_ground_chips", NpcGroundSettings.chips)
+                .put("npc_ground_debug", NpcGroundSettings.debug)
                 .put("npc_light_intensity", Float.isNaN(NpcGroundSettings.lightIntensity) ? JSONObject.NULL : (Object) (double) NpcGroundSettings.lightIntensity);
             if (error != null) {
                 status.put("error", error);

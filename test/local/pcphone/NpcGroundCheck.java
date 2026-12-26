@@ -12,11 +12,13 @@ public final class NpcGroundCheck {
     private static int failures;
 
     public static void main(String[] args) {
-        feetRowFound();
+        contactFound();
+        anchorAtTheFigureCentre();
         shadowLiesOnTheFloor();
-        shadowFadesOut();
+        maskFollowsTheContact();
         switchesParse();
         allSwitchGoesAndComesBack();
+        debugSwitch();
         shadowWired();
         feetStandOnTheDot();
         feetTrimWired();
@@ -27,78 +29,127 @@ public final class NpcGroundCheck {
         System.exit(failures == 0 ? 0 : 1);
     }
 
-    private static void feetRowFound() {
-        int[][] figure = blank(100, 200);
-        fill(figure, 30, 20, 70, 155);
-        NpcGround.Foot margin = NpcGround.footOf(rows(figure));
-        expect("transparent margin under the feet: 45 rows", 45, margin.marginPx);
-        near("margin as a share of the height", 45 / 200.0, margin.marginShare());
-        near("feet centred", 0.5, margin.centreShare);
-        near("feet as wide as the opaque band", 0.4, margin.widthShare);
-        near("the sprite moves down by the margin when trimmed", 45 / 200.0, margin.downShare(true));
-        near("nothing moves when the trim is off", 0, margin.downShare(false));
+    private static void contactFound() {
+        int[][] standing = blank(200, 200);
+        fill(standing, 80, 20, 120, 150);
+        fill(standing, 70, 150, 90, 180);
+        fill(standing, 110, 150, 130, 180);
+        NpcGround.Contact feet = NpcGround.contactOf(rows(standing));
+        expect("standing: found", true, feet.found);
+        expect("standing: 20 transparent rows under the feet", 20, feet.marginPx);
+        expect("standing: figure 160 rows tall", 160, feet.figureHeightPx);
+        expect("standing: band 6 percent of the figure", 10, feet.bandPx);
+        near("standing: band from the left foot", 0.35, feet.leftShare);
+        near("standing: band to the right foot", 0.65, feet.rightShare);
+        near("standing: band centred", 0.5, feet.bandCentreShare);
+        near("standing: on the floor under a foot", 1, feet.profile[80]);
+        near("standing: nothing between the feet", 0, feet.profile[100]);
 
-        int[][] specks = blank(100, 200);
-        fill(specks, 30, 20, 70, 155);
+        int[][] seated = blank(200, 200);
+        fill(seated, 80, 20, 120, 140);
+        fill(seated, 20, 140, 180, 170);
+        NpcGround.Contact dress = NpcGround.contactOf(rows(seated));
+        expect("seated: the dress touches the floor", 30, dress.marginPx);
+        near("seated: long horizontal contact", 0.8, dress.extentShare());
+        expect("seated: wider than standing", true, dress.extentShare() > 2 * feet.extentShare());
+
+        int[][] specks = blank(200, 200);
+        fill(specks, 80, 20, 120, 150);
+        fill(specks, 70, 150, 90, 180);
+        fill(specks, 110, 150, 130, 180);
         fill(specks, 10, 190, 12, 192);
-        fill(specks, 80, 180, 81, 181);
-        fill(specks, 40, 170, 60, 171);
-        expect("stray specks and a one-pixel line under the feet are ignored", 45, NpcGround.footOf(rows(specks)).marginPx);
+        fill(specks, 180, 185, 181, 186);
+        fill(specks, 40, 188, 160, 189);
+        fill(specks, 5, 2, 7, 4);
+        NpcGround.Contact clean = NpcGround.contactOf(rows(specks));
+        expect("specks and a one-pixel line are ignored (bottom)", 20, clean.marginPx);
+        expect("specks are ignored (top)", 160, clean.figureHeightPx);
+        near("the line does not widen the band", 0.35, clean.leftShare);
 
-        int[][] faint = blank(100, 200);
-        fill(faint, 30, 20, 70, 155);
-        for (int y = 155; y < 175; y++) {
-            for (int x = 30; x < 70; x++) {
-                faint[y][x] = 60;
+        int[][] haze = blank(200, 200);
+        fill(haze, 80, 20, 120, 150);
+        fill(haze, 70, 150, 90, 180);
+        fill(haze, 110, 150, 130, 180);
+        for (int y = 180; y < 196; y++) {
+            for (int x = 30; x < 170; x++) {
+                haze[y][x] = 60;
             }
         }
-        expect("a faint haze under the feet (alpha under half) is not the feet", 45, NpcGround.footOf(rows(faint)).marginPx);
+        NpcGround.Contact hazy = NpcGround.contactOf(rows(haze));
+        expect("a faint haze under the feet (alpha under half) is not the contact", 20, hazy.marginPx);
+        near("nor does it widen the band", 0.3, hazy.extentShare());
 
-        int[][] offCentre = blank(100, 200);
-        fill(offCentre, 10, 20, 70, 100);
-        fill(offCentre, 50, 100, 70, 200);
-        NpcGround.Foot right = NpcGround.footOf(rows(offCentre));
-        expect("feet on the bottom row: no margin", 0, right.marginPx);
-        near("feet centre to the right", 0.6, right.centreShare);
-        near("across offset when trimmed", 0.1, right.acrossShare(true));
-        near("no across offset when not trimmed", 0, right.acrossShare(false));
-
-        NpcGround.Foot empty = NpcGround.footOf(rows(blank(50, 80)));
-        expect("all transparent: no trim", 0, empty.marginPx);
-        near("all transparent: centred", 0.5, empty.centreShare);
+        NpcGround.Contact empty = NpcGround.contactOf(rows(blank(50, 80)));
+        expect("all transparent: nothing found", false, empty.found);
+        near("all transparent: no move down", 0, empty.downShare(true));
+        near("all transparent: no move across", 0, empty.acrossShare(true));
 
         int[][] high = blank(100, 200);
         fill(high, 30, 10, 70, 60);
-        expect("a margin over 40 percent of the height is not trusted", 0, NpcGround.footOf(rows(high)).marginPx);
+        expect("a margin over 40 percent of the height is not trusted", 0.0, NpcGround.contactOf(rows(high)).downShare(true));
 
         int[][] thin = blank(1000, 300);
         fill(thin, 400, 20, 405, 250);
-        expect("a run under 1 percent of a wide picture is a speck", 0, NpcGround.footOf(rows(thin)).marginPx);
+        expect("a run under 1 percent of a wide picture is a speck", false, NpcGround.contactOf(rows(thin)).found);
+
+        expect("contact log line", "npc ground contact=10 px band, width=0.30, anchor=0.50 across 22 px up (id=3)", NpcGround.contactText(3, feet));
+    }
+
+    private static void anchorAtTheFigureCentre() {
+        int[][] leftFeet = blank(200, 200);
+        fill(leftFeet, 40, 20, 160, 150);
+        fill(leftFeet, 40, 150, 80, 180);
+        NpcGround.Contact contact = NpcGround.contactOf(rows(leftFeet));
+        near("band at the left", 0.3, contact.bandCentreShare);
+        near("anchor across: the figure's whole width centre, not the feet", 0.5, contact.figureCentreShare);
+        near("no move across for a centred figure with feet at the left", 0, contact.acrossShare(true));
+        expect("lift 1.5 percent of the figure's height", 2, contact.liftPx());
+        near("moved down by the margin plus the lift (sinks a touch)", (20 + 2) / 200.0, contact.downShare(true));
+        near("nothing moves when the trim is off", 0, contact.downShare(false));
+
+        int[][] offCentre = blank(200, 200);
+        fill(offCentre, 100, 20, 180, 200);
+        NpcGround.Contact right = NpcGround.contactOf(rows(offCentre));
+        near("figure at the right: anchored at its middle", 0.7, right.figureCentreShare);
+        near("across offset when trimmed", 0.2, right.acrossShare(true));
+        near("no across offset when not trimmed", 0, right.acrossShare(false));
+        near("anchor column when not trimmed", 0.5, right.anchorShare(false));
+        expect("lift independent of where the feet are", (int) Math.round(180 * NpcGround.ANCHOR_LIFT_SHARE), right.liftPx());
     }
 
     private static void shadowLiesOnTheFloor() {
+        int[][] standing = blank(200, 200);
+        fill(standing, 80, 20, 120, 150);
+        fill(standing, 70, 150, 90, 180);
+        fill(standing, 110, 150, 130, 180);
+        NpcGround.Contact contact = NpcGround.contactOf(rows(standing));
         float[] feet = {0f, 0f, -2.5f};
         float[] pose = pose(0, 1.4f, 0, 0, -30, 0);
-        NpcGround.Shadow shadow = NpcGround.shadowOnGround(feet, ArMath.translation(pose), 1.7, 0.4, 0);
-        near("shadow on the floor plane through the feet", 0, shadow.at(0.7, -0.4)[1]);
-        near("centred on the feet (x)", 0, shadow.centre[0]);
-        near("centred on the feet (z)", -2.5, shadow.centre[2]);
+        NpcGround.ShadowMask mask = NpcGround.shadowMask(contact, NpcGround.SHADOW_SOFT, false);
+        NpcGround.Shadow shadow = NpcGround.shadowOnGround(feet, ArMath.translation(pose), 1.7, 1.7, contact, true, mask);
+        near("shadow on the floor plane through the anchor", 0, shadow.at(0.7, -0.4)[1]);
+        float[] line = shadow.at(0, NpcGround.MASK_CONTACT_V);
+        near("contact line through the anchor (x)", 0, line[0]);
+        near("contact line through the anchor (z)", -2.5, line[2]);
         double width = 2 * Math.hypot(shadow.halfRight[0], shadow.halfRight[2]);
         double depth = 2 * Math.hypot(shadow.halfForward[0], shadow.halfForward[2]);
-        near("width: the feet times 1.3", 0.52, width);
-        near("depth a third of the width", width / 3, depth);
+        near("width: the band plus its margins", (contact.footprintRight() - contact.footprintLeft()) * 1.7, width);
+        near("depth about a third of the width", NpcGround.SHADOW_DEPTH_PER_WIDTH * width, depth);
         near("depth along the view (z)", depth / 2, Math.abs(shadow.halfForward[2]));
-        NpcGround.Shadow tiny = NpcGround.shadowOnGround(feet, ArMath.translation(pose), 1.7, 0.01, 0);
-        near("never narrower than 12 percent of the height", 0.12 * 1.7, 2 * Math.hypot(tiny.halfRight[0], tiny.halfRight[2]));
-        NpcGround.Shadow moved = NpcGround.shadowOnGround(feet, ArMath.translation(pose), 1.7, 0.4, 0.2);
-        near("moved across the view by the untrimmed feet offset", 0.2, moved.centre[0]);
+        expect("the mask rides along", mask, shadow.mask);
+
+        int[][] leftFeet = blank(200, 200);
+        fill(leftFeet, 40, 20, 160, 150);
+        fill(leftFeet, 40, 150, 80, 180);
+        NpcGround.Contact left = NpcGround.contactOf(rows(leftFeet));
+        NpcGround.Shadow underLeft = NpcGround.shadowOnGround(feet, ArMath.translation(pose), 1.7, 1.7, left, true, null);
+        double footprintMiddle = (left.footprintLeft() + left.footprintRight()) / 2;
+        near("shadow under the feet at the left, not under the anchor", (footprintMiddle - 0.5) * 1.7, underLeft.centre[0]);
+        expect("so it lies left of the anchor", true, underLeft.centre[0] < -0.1);
 
         NpcGround.ProjectedShadow seen = NpcGround.project(shadow, pose, MODEL, 0, NpcGround.SHADOW_CELLS);
         expect("projected", true, seen != null);
-        double[] feetSensor = ArMath.project(feet, MODEL, pose);
-        int middle = (seen.side() / 2) * seen.side() + seen.side() / 2;
-        near("projected centre on the projected feet (x)", feetSensor[0], seen.shares[middle * 2]);
-        near("projected centre on the projected feet (y)", feetSensor[1], seen.shares[middle * 2 + 1]);
+        expect("projected with its mask", mask, seen.mask);
         double[] spread = spread(seen);
         expect("on screen wider than deep", true, spread[0] > spread[1] * 2);
         float[] corners = seen.corners();
@@ -108,30 +159,101 @@ public final class NpcGroundCheck {
         double steep = ratio(NpcGround.project(shadow, aimedAtFeet(2.5f), MODEL, 0, 8));
         expect("foreshortened more when the camera looks along the floor", true, flat < steep);
         expect("the depth grid has one depth per point", seen.side() * seen.side(), seen.depthM.length);
-        near("depth at the centre is the feet's camera depth", ArOcclusion.cameraDepthM(feet, pose), seen.depthM[middle]);
         expect("nothing when part of it is behind the camera", null,
-            NpcGround.project(NpcGround.shadowOnGround(new float[] {0f, 0f, 0.5f}, new float[] {0f, 1.4f, 0f}, 1.7, 0.4, 0), pose(0, 1.4f, 0, 0, 0, 0), MODEL, 0, 8));
+            NpcGround.project(NpcGround.shadowOnGround(new float[] {0f, 0f, 0.5f}, new float[] {0f, 1.4f, 0f}, 1.7, 1.7, contact, true, null), pose(0, 1.4f, 0, 0, 0, 0), MODEL, 0, 8));
     }
 
-    private static void shadowFadesOut() {
-        near("soft: darkest at the centre", NpcGround.SOFT_MAX, NpcGround.shadowAlpha(0, NpcGround.SHADOW_SOFT));
-        expect("soft: about 0.45 at most", true, NpcGround.shadowAlpha(0, NpcGround.SHADOW_SOFT) <= 0.45 + 1e-9);
-        near("core: darker centre", NpcGround.CORE_MAX, NpcGround.shadowAlpha(0, NpcGround.SHADOW_CORE));
-        expect("core is never lighter than soft", true, NpcGround.shadowAlpha(0.2, NpcGround.SHADOW_CORE) >= NpcGround.shadowAlpha(0.2, NpcGround.SHADOW_SOFT));
-        near("core and soft agree near the edge", NpcGround.shadowAlpha(0.9, NpcGround.SHADOW_SOFT), NpcGround.shadowAlpha(0.9, NpcGround.SHADOW_CORE));
-        near("nothing at the edge", 0, NpcGround.shadowAlpha(1, NpcGround.SHADOW_SOFT));
-        near("nothing when off", 0, NpcGround.shadowAlpha(0, NpcGround.SHADOW_OFF));
-        double last = 1;
-        boolean falling = true;
-        for (double r = 0; r <= 1; r += 0.05) {
-            double alpha = NpcGround.shadowAlpha(r, NpcGround.SHADOW_SOFT);
-            falling &= alpha <= last + 1e-12;
-            last = alpha;
+    private static void maskFollowsTheContact() {
+        int[][] standing = blank(200, 200);
+        fill(standing, 80, 20, 120, 150);
+        fill(standing, 70, 150, 90, 180);
+        fill(standing, 110, 150, 130, 180);
+        int[][] seated = blank(200, 200);
+        fill(seated, 80, 20, 120, 140);
+        fill(seated, 20, 140, 180, 170);
+        NpcGround.Contact feet = NpcGround.contactOf(rows(standing));
+        NpcGround.Contact dress = NpcGround.contactOf(rows(seated));
+        expect("seated footprint wider", true, dress.footprintRight() - dress.footprintLeft() > 1.5 * (feet.footprintRight() - feet.footprintLeft()));
+        NpcGround.ShadowMask soft = NpcGround.shadowMask(dress, NpcGround.SHADOW_SOFT, false);
+        NpcGround.ShadowMask core = NpcGround.shadowMask(dress, NpcGround.SHADOW_CORE, false);
+        expect("mask size", NpcGround.MASK_WIDTH * NpcGround.MASK_HEIGHT, soft.alpha.length);
+        int line = (int) Math.floor((NpcGround.MASK_CONTACT_V + 1) / 2 * NpcGround.MASK_HEIGHT);
+        int middle = NpcGround.MASK_WIDTH / 2;
+        expect("soft: about 0.55 on the contact line", true, Math.abs(NpcGround.SOFT_DARK - soft.at(middle, line)) < 0.02);
+        expect("core: about 0.75 on the contact line", true, Math.abs(NpcGround.CORE_DARK - core.at(middle, line)) < 0.02);
+        expect("core darker than soft", true, core.at(middle, line) > soft.at(middle, line) + 0.1);
+        near("centred: left and right halves mirror", soft.at(20, line), soft.at(NpcGround.MASK_WIDTH - 1 - 20, line));
+        near("nothing at the left edge", 0, soft.at(0, line));
+        near("nothing at the near edge", 0, soft.at(middle, 0));
+        near("nothing at the far edge", 0, soft.at(middle, NpcGround.MASK_HEIGHT - 1));
+        expect("core darker than the edge", true, core.at(middle, line) > 3 * core.at(4, line));
+        boolean outward = true;
+        for (int x = middle; x < NpcGround.MASK_WIDTH - 1; x++) {
+            outward &= soft.at(x + 1, line) <= soft.at(x, line) + 1e-9;
         }
-        expect("falls off from the centre outwards", true, falling);
+        expect("soft falloff sideways", true, outward);
+        boolean forward = true;
+        for (int y = line; y > 0; y--) {
+            forward &= soft.at(middle, y - 1) <= soft.at(middle, y) + 1e-9;
+        }
+        boolean back = true;
+        for (int y = line + 1; y < NpcGround.MASK_HEIGHT - 1; y++) {
+            back &= soft.at(middle, y + 1) <= soft.at(middle, y) + 1e-9;
+        }
+        expect("soft falloff towards the near edge", true, forward);
+        expect("soft falloff towards the far edge", true, back);
+        expect("spreads further behind than in front", true, soft.at(middle, line + 6) > soft.at(middle, line - 6));
+        expect("seated: dark along most of the footprint", true, soft.at(NpcGround.MASK_WIDTH / 4, line) > 0.4);
+        NpcGround.ShadowMask standingMask = NpcGround.shadowMask(feet, NpcGround.SHADOW_SOFT, false);
+        int underFoot = (int) ((0.4 - feet.footprintLeft()) / (feet.footprintRight() - feet.footprintLeft()) * NpcGround.MASK_WIDTH);
+        expect("standing: dark under a foot", true, standingMask.at(underFoot, line) > 0.45);
+        expect("standing: lighter beside the feet", true, standingMask.at(4, line) < 0.5 * standingMask.at(underFoot, line));
+        int[][] leftFeet = blank(200, 200);
+        fill(leftFeet, 40, 20, 160, 150);
+        fill(leftFeet, 40, 150, 80, 180);
+        NpcGround.ShadowMask oneSide = NpcGround.shadowMask(NpcGround.contactOf(rows(leftFeet)), NpcGround.SHADOW_SOFT, false);
+        near("the footprint is centred on the band, so the mask is too", oneSide.at(middle - 10, line), oneSide.at(middle + 9, line));
+        NpcGround.ShadowMask debug = NpcGround.shadowMask(dress, NpcGround.SHADOW_SOFT, true);
+        near("debug: fully black on the contact line", 1, debug.at(middle, line));
+        near("debug: still nothing at the edge", 0, debug.at(0, 0));
+        expect("debug mask kept apart", true, debug.debug && !soft.debug);
+        expect("style kept", NpcGround.SHADOW_CORE, core.style);
+
         String renderer = read("src/local/pcphone/ArGlRenderer.java");
-        expect("GL shader uses the same constants", true, renderer.contains("NpcGround.EDGE_FROM, NpcGround.SOFT_MAX, NpcGround.SOFT_FALLOFF, NpcGround.CORE_RADIUS, NpcGround.CORE_MAX"));
-        expect("CPU oval drawn from the same falloff", true, read("src/local/pcphone/DrawingLayer.java").contains("NpcGround.shadowAlpha(Math.hypot(u, v), style)"));
+        expect("GL shader samples the mask", true, renderer.contains("float shade = texture2D(u_mask, v_uv * 0.5 + 0.5).a;"));
+        expect("GL: mask uploaded as an alpha texture", true, body(renderer, "private int maskTexture(").contains("GLES20.GL_ALPHA, mask.width, mask.height, 0, GLES20.GL_ALPHA"));
+        expect("GL: mask bound per figure", true, body(renderer, "private void drawShadows(").contains("maskTexture(figure.shadow.mask)"));
+        expect("GL: unused mask textures freed", true, body(renderer, "private void forgetUnusedTextures()").contains("usedMasks.containsKey"));
+        String layer = read("src/local/pcphone/DrawingLayer.java");
+        expect("CPU: mask picture mapped onto the footprint", true, body(layer, "private void drawShadows(").contains("maskPicture(sprite.shadow.mask)"));
+        expect("CPU: mask picture from the mask's alpha", true, body(layer, "private android.graphics.Bitmap maskPicture(").contains("(mask.alpha[at] & 0xFF) << 24"));
+        String helper = read("src/local/pcphone/NpcShadow.java");
+        expect("mask made per picture and style", true, body(helper, "private static NpcGround.ShadowMask maskFor(").contains("mask.style.equals(style) && mask.debug == debug"));
+        expect("shadow from the contact and the trim", true, helper.contains("NpcGround.shadowOnGround(anchor, ArMath.translation(pose), heightM, widthM, contact, NpcGroundSettings.feetTrim, mask)"));
+    }
+
+    private static void debugSwitch() {
+        expect("debug off by default", false, NpcGround.DEBUG_DEFAULT);
+        String settings = read("src/local/pcphone/NpcGroundSettings.java");
+        expect("debug command", true, settings.contains("DEBUG_COMMAND = \"npc-ground-debug\""));
+        String set = body(settings, "static String set(");
+        expect("debug through the shared on/off parsing", true, set.contains("} else if (DEBUG_COMMAND.equals(command)) {") && set.indexOf("NpcGround.onOff(word)") < set.indexOf("DEBUG_COMMAND"));
+        expect("debug logged", true, set.contains("\"npc ground debug=\" + NpcGround.onOff(on)"));
+        expect("debug not stored", false, body(settings, "static void load(Context context)").contains("debug"));
+        String renderer = read("src/local/pcphone/ArGlRenderer.java");
+        expect("GL: band outline while debugging", true, body(renderer, "private void drawFigures(").contains("showBand(showBand ? NpcFeet.known(figure.picture) : null);"));
+        expect("CPU: band outline while debugging", true, body(read("src/local/pcphone/DrawingLayer.java"), "private void drawNpc(").contains("drawBand(canvas, NpcFeet.known(sprite.picture), w, h);"));
+        int[][] standing = blank(200, 200);
+        fill(standing, 70, 20, 130, 180);
+        float[] band = ArGlRenderer.bandRect(NpcGround.contactOf(rows(standing)));
+        near("band outline left", 0.35, band[0]);
+        near("band outline right", 0.65, band[2]);
+        near("band outline bottom at the lowest opaque row", 0.9, band[3]);
+        near("band outline top 6 percent of the figure higher", 0.9 - 10 / 200.0, band[1]);
+        expect("contact logged once per picture", true, read("src/local/pcphone/NpcFeet.java").contains("AppLog.info(NpcGround.contactText(id, found));"));
+        expect("npc status debug field", true, read("src/local/pcphone/NpcCommand.java").contains(".put(\"npc_ground_debug\", NpcGroundSettings.debug)"));
+        expect("client help: debug", true, read("client/pcphone.js").contains("npc-ground-debug on|off"));
+        expect("README: debug switch", true, read("README.md").contains("`pcphone config npc-ground-debug on|off`"));
     }
 
     private static void switchesParse() {
@@ -147,7 +269,7 @@ public final class NpcGroundCheck {
         expect("cycle core to off", "off", NpcGround.nextShadow("core"));
         expect("defaults: soft shadow", "soft", NpcGround.SHADOW_DEFAULT);
         expect("defaults: feet trim on", true, NpcGround.FEET_TRIM_DEFAULT);
-        expect("defaults: light off", false, NpcGround.LIGHT_DEFAULT);
+        expect("defaults: light on", true, NpcGround.LIGHT_DEFAULT);
         expect("choice round trip", "core,off,on", NpcGround.Choice.decode("core,off,on").encode());
         expect("broken choice refused", null, NpcGround.Choice.decode("core,maybe,on"));
         expect("missing choice refused", null, NpcGround.Choice.decode(null));
@@ -197,7 +319,7 @@ public final class NpcGroundCheck {
         expect("GL: nothing when off", true, draw.contains("if (NpcGround.SHADOW_OFF.equals(style)) {"));
         expect("GL: occluded like the figure", true, draw.contains("useDepth(shadowProgram);"));
         expect("GL: shadow faded while tracking is lost", true, draw.contains("tracking ? 1f : LOST_ALPHA"));
-        expect("GL: shadow program has the occlusion lines", true, renderer.contains("NpcGround.CORE_MAX,\n        ArOcclusion.shaderLines());"));
+        expect("GL: shadow program has the occlusion lines", true, renderer.contains("+ \"  vec4 color = vec4(0.0, 0.0, 0.0, shade * u_alpha);\\n\"\n        + ArOcclusion.shaderLines()"));
         expect("GL: shadow from the figure's own picture", true,
             body(read("src/local/pcphone/ArVision.java"), "private List<ArGlRenderer.Figure> figures(").contains("NpcShadow.under(id, picture, feet, heightM, pose, model, shownTurn)"));
         String layer = read("src/local/pcphone/DrawingLayer.java");
@@ -208,8 +330,6 @@ public final class NpcGroundCheck {
         expect("CPU: perspective mapping onto the floor corners", true, body(layer, "private void drawShadows(").contains("shadowMatrix.setPolyToPoly(from, 0, corners, 0, 4)"));
         expect("CPU: shadow with the sprite", true,
             body(read("src/local/pcphone/NpcStage.java"), "List<Sprite> sprites(ArView view)").contains("NpcShadow.under(id, picture, feet, one.heightM, view.pose, view.model, view.turn)"));
-        String helper = read("src/local/pcphone/NpcShadow.java");
-        expect("shadow as wide as the real feet", true, helper.contains("foot.widthShare * widthM"));
     }
 
     private static void feetStandOnTheDot() {
@@ -242,9 +362,11 @@ public final class NpcGroundCheck {
 
     private static void feetTrimWired() {
         String feet = read("src/local/pcphone/NpcFeet.java");
-        expect("no shift while the trim is off", true, body(feet, "static double[] shift(").contains("if (!NpcGroundSettings.feetTrim) {\n            return NO_SHIFT;"));
-        expect("offset logged once per picture", true, feet.contains("\"npc ground feet-trim=\" + NpcGround.onOff(NpcGroundSettings.feetTrim) + \" (\" + offsetText(id, found) + \")\""));
-        expect("log format", "offset 45 px for id=3", NpcFeet.offsetText(3, new NpcGround.Foot(45, 200, 0.5, 0.4)));
+        String shift = body(feet, "static double[] shift(");
+        expect("measured even while the trim is off", true, shift.indexOf("of(id, picture)") >= 0 && shift.indexOf("of(id, picture)") < shift.indexOf("if (!NpcGroundSettings.feetTrim) {\n            return NO_SHIFT;"));
+        int[][] figure = blank(100, 200);
+        fill(figure, 30, 20, 70, 155);
+        expect("log format: margin plus lift", "offset 47 px for id=3", NpcFeet.offsetText(3, NpcGround.contactOf(rows(figure))));
         String renderer = read("src/local/pcphone/ArGlRenderer.java");
         expect("GL: figure drawn with its feet shift", true, body(renderer, "private void drawFigures(").contains("figure.leanDegrees, figure.footShift, fit);"));
         expect("GL: shift from the figure's picture", true,
@@ -254,7 +376,7 @@ public final class NpcGroundCheck {
         expect("CPU: shift with the sprite", true, body(read("src/local/pcphone/NpcStage.java"), "List<Sprite> sprites(ArView view)").contains("NpcFeet.shift(id, picture)"));
         expect("the placing dot stays on the anchor", true,
             body(read("src/local/pcphone/DrawingLayer.java"), "private void drawContent(").contains("placingDot.draw(canvas, fit.x((float) movable.billboard.feetX), fit.y((float) movable.billboard.feetY), movable.guessed);"));
-        expect("the shadow sits under the untrimmed feet when the trim is off", true, read("src/local/pcphone/NpcShadow.java").contains("foot.acrossShare(!NpcGroundSettings.feetTrim) * widthM"));
+        expect("the shadow follows where the picture stands", true, body(read("src/local/pcphone/NpcGround.java"), "static Shadow shadowOnGround(").contains("- contact.anchorShare(trim)) * pictureWidthM"));
         String settings = read("src/local/pcphone/NpcGroundSettings.java");
         expect("switch logs each placed figure's offset", true, body(settings, "private static void logFeetTrim()").contains("NpcStage.shared.footOffsets()"));
         String page = read("src/local/pcphone/SettingsActivity.java");
@@ -273,8 +395,15 @@ public final class NpcGroundCheck {
         float[] bright = NpcGround.lightFactors(3, new float[] {1, 1, 1, 3});
         near("a bright room never glares", NpcGround.MAX_BRIGHTNESS, bright[1]);
         float[] warm = NpcGround.lightFactors(0.466, new float[] {1.4f, 1, 0.6f, 0.466f});
-        near("warm light: red up half way", 1.2, warm[0]);
-        near("warm light: blue down half way", 0.8, warm[2]);
+        near("warm light: red up at full strength, within the limit", NpcGround.MAX_FACTOR, warm[0]);
+        near("warm light: blue down at full strength", 0.6, warm[2]);
+        float[] mild = NpcGround.lightFactors(0.466, new float[] {1.1f, 1, 0.9f, 0.466f});
+        near("mild warm light: red at full strength", 1.1, mild[0]);
+        near("mild warm light: blue at full strength", 0.9, mild[2]);
+        float[] dim = NpcGround.lightFactors(0.2, new float[] {1, 1, 1, 0.2f});
+        near("brightness down to 0.5 before the factor limit", Math.max(NpcGround.MIN_FACTOR, Math.max(0.5, 0.2 / 0.466)), dim[0]);
+        expect("limits as chosen", true, NpcGround.MIN_BRIGHTNESS == 0.5 && NpcGround.MAX_BRIGHTNESS == 1.2
+            && NpcGround.MIN_FACTOR == 0.6 && NpcGround.MAX_FACTOR == 1.25 && NpcGround.TINT_STRENGTH == 1.0);
         near("warm light: green as it is", 1, warm[1]);
         float[] extreme = NpcGround.lightFactors(1.0, new float[] {3, 1, 0.01f, 1});
         expect("every factor within the limits", true, extreme[0] <= NpcGround.MAX_FACTOR + 1e-6 && extreme[2] >= NpcGround.MIN_FACTOR - 1e-6);
@@ -328,7 +457,7 @@ public final class NpcGroundCheck {
         boolean[] on = NpcGround.chipsOn(defaults);
         expect("defaults: shadow on", true, on[NpcGround.CHIP_SHADOW]);
         expect("defaults: feet on", true, on[NpcGround.CHIP_FEET]);
-        expect("defaults: light off", false, on[NpcGround.CHIP_LIGHT]);
+        expect("defaults: light on", true, on[NpcGround.CHIP_LIGHT]);
         expect("defaults: All on", true, on[NpcGround.CHIP_ALL]);
         boolean[] off = NpcGround.chipsOn(NpcGround.Choice.ALL_OFF);
         expect("all off: every chip grey", true, !off[0] && !off[1] && !off[2] && !off[3]);

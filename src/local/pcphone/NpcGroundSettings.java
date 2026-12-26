@@ -9,7 +9,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 // The switches that make figures touch the ground (shadow, feet trim, room light) and the test chips that flip them,
-// kept in the settings so pcphone config, Settings and the chips stay in step. The drawing threads read the volatile
+// kept in the settings so pcphone config, Settings and the chips stay in step. The debug switch (black shadow, contact
+// band outline) is temporary and kept only until the app restarts. The drawing threads read the volatile
 // copies; set() writes the setting, updates the copy, logs and tells the listeners on the main thread.
 final class NpcGroundSettings {
 
@@ -22,11 +23,13 @@ final class NpcGroundSettings {
     static final String FEET_TRIM_COMMAND = "npc-feet-trim";
     static final String LIGHT_COMMAND = "npc-light";
     static final String CHIPS_COMMAND = "npc-ground-chips";
+    static final String DEBUG_COMMAND = "npc-ground-debug";
 
     static volatile String shadow = NpcGround.SHADOW_DEFAULT;
     static volatile boolean feetTrim = NpcGround.FEET_TRIM_DEFAULT;
     static volatile boolean light = NpcGround.LIGHT_DEFAULT;
     static volatile boolean chips = NpcGround.CHIPS_DEFAULT;
+    static volatile boolean debug = NpcGround.DEBUG_DEFAULT;
     static volatile float lightIntensity = Float.NaN;
     static volatile float[] lightFactors = {1, 1, 1};
 
@@ -80,6 +83,10 @@ final class NpcGroundSettings {
             chips = on;
             stored(context).edit().putBoolean(CHIPS_KEY, on).apply();
             AppLog.info("npc ground chips=" + NpcGround.onOff(on));
+            changed();
+        } else if (DEBUG_COMMAND.equals(command)) {
+            debug = on;
+            AppLog.info("npc ground debug=" + NpcGround.onOff(on));
             changed();
         } else {
             return "unknown setting " + command;

@@ -1980,7 +1980,7 @@ public class VoiceService extends Service {
         broadcast(event("state"));
     }
 
-    // config npc-shadow off|soft|core, npc-feet-trim on|off, npc-light on|off, npc-ground-chips on|off.
+    // config npc-shadow off|soft|core, npc-feet-trim on|off, npc-light on|off, npc-ground-chips on|off, npc-ground-debug on|off.
     private void setNpcGround(String line) {
         int space = line.indexOf(' ');
         String command = space < 0 ? line : line.substring(0, space);

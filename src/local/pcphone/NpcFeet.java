@@ -5,47 +5,52 @@ import android.graphics.Bitmap;
 import java.util.Map;
 import java.util.WeakHashMap;
 
-// Each cut-out's real feet (NpcGround.footOf), found once per picture from its bottom rows up and kept while the
-// picture lives. Any thread.
+// Each cut-out's contact with the floor (NpcGround.contactOf), found once per picture and kept while the picture
+// lives; from it the feet trim: the figure's bottom centre, lifted a touch, stands on the anchor. Any thread.
 final class NpcFeet {
 
     static final double[] NO_SHIFT = {0, 0};
 
-    private static final Map<Bitmap, NpcGround.Foot> known = new WeakHashMap<>();
+    private static final Map<Bitmap, NpcGround.Contact> known = new WeakHashMap<>();
 
     private NpcFeet() {
     }
 
-    static NpcGround.Foot of(long id, Bitmap picture) {
+    static NpcGround.Contact of(long id, Bitmap picture) {
         if (picture == null || picture.isRecycled()) {
-            return NpcGround.Foot.NONE;
+            return NpcGround.Contact.NONE;
         }
-        synchronized (known) {
-            NpcGround.Foot foot = known.get(picture);
-            if (foot != null) {
-                return foot;
-            }
+        NpcGround.Contact contact = known(picture);
+        if (contact != null) {
+            return contact;
         }
-        NpcGround.Foot found = NpcGround.footOf(rows(picture));
+        NpcGround.Contact found = NpcGround.contactOf(rows(picture));
         synchronized (known) {
             known.put(picture, found);
         }
-        AppLog.info("npc ground feet-trim=" + NpcGround.onOff(NpcGroundSettings.feetTrim) + " (" + offsetText(id, found) + ")");
+        AppLog.info(NpcGround.contactText(id, found));
         return found;
     }
 
-    // How far the picture moves so its real feet stand on the anchor: {down share of its height, across share of its
-    // width}; none while the feet trim is off.
+    // The contact already found for this picture; null before it was measured.
+    static NpcGround.Contact known(Bitmap picture) {
+        synchronized (known) {
+            return known.get(picture);
+        }
+    }
+
+    // How far the picture moves so the figure's bottom centre stands on the anchor: {down share of its height, across
+    // share of its width}; none while the feet trim is off. Measures the picture either way, so its contact is logged.
     static double[] shift(long id, Bitmap picture) {
+        NpcGround.Contact contact = of(id, picture);
         if (!NpcGroundSettings.feetTrim) {
             return NO_SHIFT;
         }
-        NpcGround.Foot foot = of(id, picture);
-        return new double[] {foot.downShare(true), foot.acrossShare(true)};
+        return new double[] {contact.downShare(true), contact.acrossShare(true)};
     }
 
-    static String offsetText(long id, NpcGround.Foot foot) {
-        return "offset " + foot.marginPx + " px for id=" + id;
+    static String offsetText(long id, NpcGround.Contact contact) {
+        return "offset " + (contact.marginPx + contact.liftPx()) + " px for id=" + id;
     }
 
     private static NpcGround.AlphaRows rows(Bitmap picture) {

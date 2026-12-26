@@ -93,6 +93,8 @@ final class ArGlRenderer {
         + "uniform vec3 u_light;\n"
         + "uniform float u_soften;\n"
         + "uniform vec2 u_softStep;\n"
+        + "uniform float u_showBand;\n"
+        + "uniform vec4 u_band;\n"
         + "varying vec2 v_uv;\n"
         + "varying vec2 v_depthUv;\n"
         + "varying float v_depth;\n"
@@ -117,16 +119,26 @@ final class ArGlRenderer {
         + "      color = vec4(1.0, 0.831, 0.0, 1.0);\n"
         + "    }\n"
         + "  }\n"
+        + "  if (u_showBand > 0.5) {\n"
+        + "    vec2 at = v_uv * u_size;\n"
+        + "    vec2 low = u_band.xy * u_size;\n"
+        + "    vec2 high = u_band.zw * u_size;\n"
+        + "    bool onBand = all(greaterThan(at, low - u_dash.x)) && all(lessThan(at, high + u_dash.x));\n"
+        + "    bool inBand = all(greaterThan(at, low + u_dash.x)) && all(lessThan(at, high - u_dash.x));\n"
+        + "    if (onBand && !inBand) {\n"
+        + "      color = vec4(0.0, 1.0, 1.0, 1.0);\n"
+        + "    }\n"
+        + "  }\n"
         + "  gl_FragColor = color;\n"
         + "}\n";
-    private static final String SHADOW_FRAGMENT = String.format(java.util.Locale.ROOT,
+    private static final String SHADOW_FRAGMENT =
         "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
         + "precision highp float;\n"
         + "#else\n"
         + "precision mediump float;\n"
         + "#endif\n"
         + "uniform float u_alpha;\n"
-        + "uniform float u_core;\n"
+        + "uniform sampler2D u_mask;\n"
         + "uniform sampler2D u_depth;\n"
         + "uniform float u_occlude;\n"
         + "uniform vec2 u_depthTexel;\n"
@@ -134,21 +146,11 @@ final class ArGlRenderer {
         + "varying vec2 v_depthUv;\n"
         + "varying float v_depth;\n"
         + "void main() {\n"
-        + "  float r = length(v_uv);\n"
-        + "  float edge = 1.0 - smoothstep(%.4f, 1.0, r);\n"
-        + "  float shade = %.4f * exp(-r * r * %.4f) * edge;\n"
-        + "  if (u_core > 0.5) {\n"
-        + "    float inCore = r / %.4f;\n"
-        + "    shade = max(shade, %.4f * exp(-inCore * inCore) * edge);\n"
-        + "  }\n"
-        + "  if (r >= 1.0) {\n"
-        + "    shade = 0.0;\n"
-        + "  }\n"
+        + "  float shade = texture2D(u_mask, v_uv * 0.5 + 0.5).a;\n"
         + "  vec4 color = vec4(0.0, 0.0, 0.0, shade * u_alpha);\n"
-        + "%s"
+        + ArOcclusion.shaderLines()
         + "  gl_FragColor = color;\n"
-        + "}\n", NpcGround.EDGE_FROM, NpcGround.SOFT_MAX, NpcGround.SOFT_FALLOFF, NpcGround.CORE_RADIUS, NpcGround.CORE_MAX,
-        ArOcclusion.shaderLines());
+        + "}\n";
     private static final float[] FIGURE_UV = {0, 1, 1, 1, 0, 0, 1, 0};
     private static final float LOST_ALPHA = 0.5f;
     private static final float[] NO_LIGHT_CHANGE = {1, 1, 1};
@@ -171,6 +173,8 @@ final class ArGlRenderer {
     private final Map<ArScreen.Binding, EGLSurface> bound = new HashMap<>();
     private final Map<Bitmap, Integer> textures = new HashMap<>();
     private final Map<Bitmap, Boolean> usedTextures = new HashMap<>();
+    private final Map<NpcGround.ShadowMask, Integer> maskTextures = new HashMap<>();
+    private final Map<NpcGround.ShadowMask, Boolean> usedMasks = new HashMap<>();
     private int failures;
     private int depthTexture;
     private int depthWidth;
@@ -311,6 +315,10 @@ final class ArGlRenderer {
             GLES20.glDeleteTextures(1, new int[] {texture}, 0);
         }
         textures.clear();
+        for (int texture : maskTextures.values()) {
+            GLES20.glDeleteTextures(1, new int[] {texture}, 0);
+        }
+        maskTextures.clear();
         if (depthTexture != 0) {
             GLES20.glDeleteTextures(1, new int[] {depthTexture}, 0);
             depthTexture = 0;
@@ -385,6 +393,7 @@ final class ArGlRenderer {
         float[] light = matchLight ? NpcGroundSettings.lightFactors : NO_LIGHT_CHANGE;
         GLES20.glUniform3f(GLES20.glGetUniformLocation(figureProgram, "u_light"), light[0], light[1], light[2]);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_soften"), matchLight ? 1f : 0f);
+        boolean showBand = NpcGroundSettings.debug;
         useDepth(figureProgram);
         for (Figure figure : figures) {
             Integer texture = textureOf(figure.picture);
@@ -415,13 +424,31 @@ final class ArGlRenderer {
             GLES20.glUniform2f(GLES20.glGetUniformLocation(figureProgram, "u_size"), across, tall);
             GLES20.glUniform2f(GLES20.glGetUniformLocation(figureProgram, "u_softStep"),
                 NpcGround.SOFTEN_PX / Math.max(1f, across), NpcGround.SOFTEN_PX / Math.max(1f, tall));
+            showBand(showBand ? NpcFeet.known(figure.picture) : null);
             drawFigureStrip();
         }
         GLES20.glDisable(GLES20.GL_BLEND);
     }
 
-    // Every figure's contact shadow, before any figure, so no shadow ever covers a figure: a grid over the ellipse on
-    // the floor, each point where the camera model puts it, so the shape follows the perspective.
+    // The contact band's outline over the figure (debug), as texture coordinates: left, top, right, bottom.
+    private void showBand(NpcGround.Contact contact) {
+        boolean shown = contact != null && contact.found;
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_showBand"), shown ? 1f : 0f);
+        if (shown) {
+            float[] band = bandRect(contact);
+            GLES20.glUniform4f(GLES20.glGetUniformLocation(figureProgram, "u_band"), band[0], band[1], band[2], band[3]);
+        }
+    }
+
+    // The contact band in picture shares from the top left: left, top, right, bottom.
+    static float[] bandRect(NpcGround.Contact contact) {
+        float bottom = (float) (contact.heightPx - contact.marginPx) / contact.heightPx;
+        float top = bottom - (float) contact.bandPx / contact.heightPx;
+        return new float[] {(float) contact.leftShare, top, (float) contact.rightShare, bottom};
+    }
+
+    // Every figure's contact shadow, before any figure, so no shadow ever covers a figure: a grid over the footprint on
+    // the floor, each point where the camera model puts it, so the mask follows the perspective.
     private void drawShadows(PictureFit fit, int width, int height, List<Figure> figures, boolean tracking, int turn) {
         String style = NpcGroundSettings.shadow;
         if (NpcGround.SHADOW_OFF.equals(style)) {
@@ -429,18 +456,19 @@ final class ArGlRenderer {
         }
         GLES20.glUseProgram(shadowProgram);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(shadowProgram, "u_alpha"), tracking ? 1f : LOST_ALPHA);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(shadowProgram, "u_core"), NpcGround.SHADOW_CORE.equals(style) ? 1f : 0f);
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(shadowProgram, "u_mask"), 0);
         useDepth(shadowProgram);
         for (Figure figure : figures) {
-            if (figure.shadow == null) {
+            if (figure.shadow == null || figure.shadow.mask == null) {
                 continue;
             }
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTexture(figure.shadow.mask));
             int count = shadowMesh(figure.shadow, fit, width, height, turn);
             drawTriangles(shadowProgram, shadowVertices, count);
         }
     }
 
-    // The shadow's grid cells as triangles (position, ellipse coordinates, depth image coordinates, camera depth); the
+    // The shadow's grid cells as triangles (position, footprint coordinates, depth image coordinates, camera depth); the
     // number of vertices.
     private int shadowMesh(NpcGround.ProjectedShadow shadow, PictureFit fit, int width, int height, int turn) {
         int side = shadow.side();
@@ -567,6 +595,29 @@ final class ArGlRenderer {
         return names[0];
     }
 
+    // The mask as an alpha texture, row 0 (near) at t = 0, made once per mask.
+    private int maskTexture(NpcGround.ShadowMask mask) {
+        usedMasks.put(mask, Boolean.TRUE);
+        Integer known = maskTextures.get(mask);
+        if (known != null) {
+            return known;
+        }
+        int[] names = new int[1];
+        GLES20.glGenTextures(1, names, 0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, names[0]);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        ByteBuffer alpha = ByteBuffer.allocateDirect(mask.alpha.length).order(ByteOrder.nativeOrder());
+        alpha.put(mask.alpha).flip();
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_ALPHA, mask.width, mask.height, 0, GLES20.GL_ALPHA, GLES20.GL_UNSIGNED_BYTE, alpha);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
+        maskTextures.put(mask, names[0]);
+        return names[0];
+    }
+
     private void forgetUnusedTextures() {
         Iterator<Map.Entry<Bitmap, Integer>> each = textures.entrySet().iterator();
         while (each.hasNext()) {
@@ -577,6 +628,15 @@ final class ArGlRenderer {
             }
         }
         usedTextures.clear();
+        Iterator<Map.Entry<NpcGround.ShadowMask, Integer>> eachMask = maskTextures.entrySet().iterator();
+        while (eachMask.hasNext()) {
+            Map.Entry<NpcGround.ShadowMask, Integer> entry = eachMask.next();
+            if (!usedMasks.containsKey(entry.getKey())) {
+                GLES20.glDeleteTextures(1, new int[] {entry.getValue()}, 0);
+                eachMask.remove();
+            }
+        }
+        usedMasks.clear();
     }
 
     private EGLSurface windowFor(ArScreen.Binding binding) {

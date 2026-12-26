@@ -50,8 +50,8 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     private final Paint npcOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Matrix shadowMatrix = new Matrix();
-    private android.graphics.Bitmap shadowPicture;
-    private String shadowPictureStyle = "";
+    private final java.util.Map<NpcGround.ShadowMask, android.graphics.Bitmap> maskPictures = new java.util.WeakHashMap<>();
+    private final Paint bandOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float[] shownLight;
     private android.graphics.ColorFilter lightFilter;
     private final PlacingDot placingDot;
@@ -69,6 +69,9 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         npcOutline.setColor(VISION_YELLOW);
         npcOutline.setStrokeWidth(1.5f * density);
         npcOutline.setPathEffect(new DashPathEffect(new float[] {6 * density, 4 * density}, 0));
+        bandOutline.setStyle(Paint.Style.STROKE);
+        bandOutline.setColor(android.graphics.Color.CYAN);
+        bandOutline.setStrokeWidth(1.5f * density);
         placingDot = new PlacingDot(density);
         setClickable(false);
         setFocusable(false);
@@ -170,20 +173,20 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         }
     }
 
-    // Every figure's contact shadow before any figure: one soft oval picture mapped onto the shadow's four corners on the
-    // floor, a perspective mapping, so the oval follows the camera model as GL's grid does.
+    // Every figure's contact shadow before any figure: its mask picture mapped onto the footprint's four corners on the
+    // floor, a perspective mapping, so the mask follows the camera model as GL's grid does.
     private void drawShadows(Canvas canvas, List<NpcStage.Sprite> sprites, PictureFit fit) {
-        String style = NpcGroundSettings.shadow;
-        if (NpcGround.SHADOW_OFF.equals(style)) {
+        if (NpcGround.SHADOW_OFF.equals(NpcGroundSettings.shadow)) {
             return;
         }
-        android.graphics.Bitmap oval = shadowPicture(style);
-        float size = oval.getWidth();
-        float[] from = {0, size, size, size, 0, 0, size, 0};
         for (NpcStage.Sprite sprite : sprites) {
-            if (sprite.shadow == null) {
+            if (sprite.shadow == null || sprite.shadow.mask == null) {
                 continue;
             }
+            android.graphics.Bitmap mask = maskPicture(sprite.shadow.mask);
+            float maskWidth = mask.getWidth();
+            float maskHeight = mask.getHeight();
+            float[] from = {0, maskHeight, maskWidth, maskHeight, 0, 0, maskWidth, 0};
             float[] shares = sprite.shadow.corners();
             float[] corners = new float[8];
             for (int at = 0; at < 8; at += 2) {
@@ -194,26 +197,42 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
                 continue;
             }
             shadowPaint.setAlpha(sprite.tracking ? 255 : 128);
-            canvas.drawBitmap(oval, shadowMatrix, shadowPaint);
+            canvas.drawBitmap(mask, shadowMatrix, shadowPaint);
         }
     }
 
-    private android.graphics.Bitmap shadowPicture(String style) {
-        if (shadowPicture == null || !style.equals(shadowPictureStyle)) {
-            int size = 64;
-            int[] pixels = new int[size * size];
-            for (int y = 0; y < size; y++) {
-                for (int x = 0; x < size; x++) {
-                    double u = (x + 0.5) / (size / 2.0) - 1;
-                    double v = (y + 0.5) / (size / 2.0) - 1;
-                    int alpha = (int) Math.round(NpcGround.shadowAlpha(Math.hypot(u, v), style) * 255);
-                    pixels[y * size + x] = alpha << 24;
-                }
+    // The mask as an alpha picture, row 0 (near) at the top, made once per mask.
+    private android.graphics.Bitmap maskPicture(NpcGround.ShadowMask mask) {
+        android.graphics.Bitmap picture = maskPictures.get(mask);
+        if (picture == null) {
+            int[] pixels = new int[mask.width * mask.height];
+            for (int at = 0; at < pixels.length; at++) {
+                pixels[at] = (mask.alpha[at] & 0xFF) << 24;
             }
-            shadowPicture = android.graphics.Bitmap.createBitmap(pixels, size, size, android.graphics.Bitmap.Config.ARGB_8888);
-            shadowPictureStyle = style;
+            picture = android.graphics.Bitmap.createBitmap(pixels, mask.width, mask.height, android.graphics.Bitmap.Config.ARGB_8888);
+            maskPictures.put(mask, picture);
         }
-        return shadowPicture;
+        return picture;
+    }
+
+    // The contact band's outline over the figure (debug), through the figure's own mapping.
+    private void drawBand(Canvas canvas, NpcGround.Contact contact, float pictureWidth, float pictureHeight) {
+        if (contact == null || !contact.found) {
+            return;
+        }
+        float[] band = ArGlRenderer.bandRect(contact);
+        float[] points = {
+            band[0] * pictureWidth, band[1] * pictureHeight, band[2] * pictureWidth, band[1] * pictureHeight,
+            band[2] * pictureWidth, band[3] * pictureHeight, band[0] * pictureWidth, band[3] * pictureHeight
+        };
+        npcMatrix.mapPoints(points);
+        path.reset();
+        path.moveTo(points[0], points[1]);
+        path.lineTo(points[2], points[3]);
+        path.lineTo(points[4], points[5]);
+        path.lineTo(points[6], points[7]);
+        path.close();
+        canvas.drawPath(path, bandOutline);
     }
 
     // An NPC is a flat sprite facing the screen (NpcMath.spriteCorners, the rectangle long press tests and GL draws):
@@ -231,6 +250,9 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         npcPaint.setAlpha(sprite.tracking ? 255 : 128);
         npcPaint.setColorFilter(lightFilter());
         canvas.drawBitmap(sprite.picture, npcMatrix, npcPaint);
+        if (NpcGroundSettings.debug) {
+            drawBand(canvas, NpcFeet.known(sprite.picture), w, h);
+        }
         if (sprite.movable) {
             path.reset();
             path.moveTo(corners[0], corners[1]);

@@ -188,7 +188,7 @@ final class NpcMath {
     }
 
     // As above, with the picture moved so a point above its bottom centre stands on the feet: footDown of its height up
-    // and footAcross of its width to the right (NpcGround.Foot, the real feet in a cut-out with a margin under them).
+    // and footAcross of its width to the right (NpcGround.Contact: the figure's bottom centre in a cut-out with a margin under it).
     // The lean turns around that point.
     static float[] spriteCorners(double feetX, double feetY, double headX, double headY, double upX, double upY, double widthPerHeight,
                                  double leanDegrees, double footDown, double footAcross) {

@@ -41,8 +41,8 @@ public class SettingsActivity extends Activity {
     static final String NPC_SHADOW_TITLE = "Figure shadow on the floor";
     static final String[] NPC_SHADOW_CHOICES = {NpcGround.SHADOW_OFF, NpcGround.SHADOW_SOFT, NpcGround.SHADOW_CORE};
     static final String NPC_FEET_TRIM_TITLE = "Figures stand on their real feet";
-    static final String NPC_FEET_TRIM_NOTE = "Moves each figure down by the empty rows under its feet in the cut-out, so its feet stand on the placing dot. Nothing is cropped.";
-    static final String NPC_LIGHT_TITLE = "Match figures to the room's light (test)";
+    static final String NPC_FEET_TRIM_NOTE = "Stands each figure on the placing dot by the bottom centre of its cut-out, sunk a touch into the floor. Nothing is cropped.";
+    static final String NPC_LIGHT_TITLE = "Match figures to the room's light";
     static final String NPC_LIGHT_NOTE = "Brightness and tint from ARCore's light estimate, never very dark. With the graphics chip the figure is also softened a little.";
     static final String NPC_CHIPS_TITLE = "Test buttons for the figure effects";
     static final String NPC_CHIPS_NOTE = "A row of chips at the top of the camera pane while a figure stands: Shadow, Feet, Light and All (before and after).";

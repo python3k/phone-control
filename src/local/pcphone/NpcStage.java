@@ -343,7 +343,7 @@ final class NpcStage {
         return placedNow.size();
     }
 
-    // For the feet trim's log line, any thread: each placed figure's transparent rows under its feet, by id.
+    // For the feet trim's log line, any thread: each placed figure's shift up from its picture's bottom, by id.
     List<String> footOffsets() {
         List<String> offsets = new ArrayList<>();
         Map<Long, Placed> now = placedNow;
