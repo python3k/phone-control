@@ -846,11 +846,11 @@ size), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fil
 Two kinds of figure, each with its own button in the pane's column. The attach button (unchanged) makes a 2D figure
 from one picture: cut out, it stays flat. The 3D+ button right under it builds a 3D figure once, which is then placed
 and walked around like any figure. It takes one of two inputs: a tap picks several pictures of the same person or
-object (up to 24); a long press picks one 3D file (an OBJ or PLY mesh, see 3D file below). A 2D figure is never
+object (up to 48); a long press picks one 3D file (an OBJ or PLY mesh, see 3D file below). A 2D figure is never
 turned into a 3D one inside the app.
 
 - Pick: 3D+ opens Android's document picker with several pictures, because it browses folders and shows file names
-  (the photo picker has neither). The first 24 picked are used, in pick order.
+  (the photo picker has neither). The first 48 picked are used, in pick order.
 - Angles: a sheet lists every picture, numbered, with where it was taken from: around the figure in 15 degree steps (0
   the front, 90 its left, 180 its back, 270 its right; the camera moved counterclockwise seen from above) and its
   height, -30 to +60 degrees in 15 degree steps (+ from above, - from below). A file name with `view-DDD` sets the

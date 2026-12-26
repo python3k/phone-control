@@ -109,7 +109,7 @@ final class NpcStage {
     static final int MAX_SIDE = 1600;
     static final int VIEW_MAX_HEIGHT = ViewFrame.MAX_HEIGHT_PX;
     static final int VIEW_MAX_WIDTH = 2 * ViewFrame.MAX_HEIGHT_PX;
-    static final int MAX_VIEWS = 24;
+    static final int MAX_VIEWS = 48;
     static final String CUTTING_TEXT = "Cutting out\u2026";
     static final String BUILDING_TEXT = "Building 3D\u2026";
     static final String BUILD_FAILED_TEXT = "3D build failed: ";

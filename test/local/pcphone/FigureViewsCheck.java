@@ -230,7 +230,7 @@ public final class FigureViewsCheck {
         expect("pictures with a cut-out skip U2-Net", true, body(views, "static Bitmap cutOut(").contains("ViewFrame.hasTransparency(alpha)"));
         expect("cut-outs freed once framed", true, views.contains("cuts.get(i).recycle();"));
         expect("views capped at 1024 px", 1024, ViewFrame.MAX_HEIGHT_PX);
-        expect("up to 24 pictures", 24, NpcStage.MAX_VIEWS);
+        expect("up to 48 pictures", 48, NpcStage.MAX_VIEWS);
     }
 
     private static void flowIsWired() {
