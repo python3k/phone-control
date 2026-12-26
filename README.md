@@ -698,8 +698,8 @@ How it works:
   log has `ar gpu off, CPU picture path: <why>` and AR feeds the panes as before: each frame's CPU image turned upright
   (with the display rotation) as a bitmap, fitted whole in the pane, and the overlay draws each figure as the same flat sprite on the
   Canvas. Faded while tracking is lost in both paths.
-- Views: each figure keeps a list of pictures by angle around it (0 degrees: the side seen when it was placed); the
-  overlay picks the one nearest the camera's current angle. There is one view for now; more can be made ahead of time.
+- Views: each figure keeps a list of pictures by direction around it (0 degrees: the side seen when it was placed);
+  a 2D figure has one, a 3D figure one per picture it was built from (see 3D figures below).
 - AR without vision: a figure cutting, waiting or placed asks the camera service for AR (`NpcStage.wantsAr`,
   `CameraService.arAsked`); it never switches Scan frame on and adds nothing to the vision queue. With Scan frame off
   the overlay shows only the AR chip ("AR starting", "AR tracking", "AR lost ...") and the figures. With Scan frame on
@@ -715,50 +715,62 @@ height of the figure being placed, else of the latest placed one, else the start
 (the starting height), `npc_lean_deg` (the lean of the same figure, degrees, clockwise positive), `npc_state`, `npc_message`, `npc_movable` (a placed figure that drags and pinches still move and
 size), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fills the screen) in `pcphone npc status`.
 
-### 360 figures (3D, on the device)
+### 3D figures (several pictures, on the device)
 
-Each figure can get a 3D shape, built on the phone with TripoSR (MIT; see `docs/npc-360.md` for the trial and
-`licenses/triposr.txt`), so it can be seen from every side as you walk around it.
+Two kinds of figure, each with its own button in the pane's column. The attach button (unchanged) makes a 2D figure
+from one picture: cut out, it stays flat. The 3D+ button right under it builds a 3D figure once from several pictures
+of the same person or object (up to 24), which is then placed and walked around like any figure. A 2D figure is never
+turned into a 3D one inside the app.
+
+- Pick: 3D+ opens Android's photo picker with several pictures (older systems: the document picker with multiple
+  selection). The pictures keep their pick order.
+- Angles: a sheet lists every picture, numbered, with where it was taken from: around the figure in 15 degree steps (0
+  the front, 90 its left, 180 its back, 270 its right; the camera moved counterclockwise seen from above) and its
+  height, -30 to +60 degrees in 15 degree steps (+ from above, - from below). A file name with `view-DDD` sets the
+  angle around (for example `view-090.png`, `x_view-090.png`), `view-DDD-eEE` or `view-DDD-e-EE` the height too
+  (`view-090-e30`, `view-000-e-15`); other pictures are spread evenly around in pick order (the first is the front),
+  level. Cancel drops the pictures; Build 3D starts the build.
+- Build: off the main thread, with a thin yellow bar and its percent on the new thumbnail. Each picture is decoded no
+  taller than 1024 px and cut out with the same U2-Net cut-out as the attach button (a picture that already has real
+  transparency keeps its own cut-out), then all views share one frame: the same figure height, the feet (lowest
+  opaque row) on the bottom row and the centre of the opaque area in the middle. The sources are freed as they are
+  cut. A finished 3D figure's thumbnail reads "3D · N", N its views; 2D figures look as before.
+- Seen in AR: from the camera's direction around the figure (angle around and height over its eye line), the two
+  nearest views on the sphere around it are cross-faded, weighted by distance, in both the graphics-chip and the
+  processor drawing, so walking around or looking from above never jumps. Where no picture is near the camera's
+  height, the nearest ones show as they are (no warp). One picture shows alone from every side.
+- Plug-in point: `FigureBuilder` gets every picture with its angle around and its height and returns the figure's
+  views; a future multi-view 3D model plugs in there. `pcphone config figure-builder views|triposr` picks it: `views`
+  (the default) is the above; `triposr` builds a TripoSR mesh from the picture nearest the front instead (see below).
+- A figure's X, a new picture or the eraser cancels a build still running. Nothing goes to disk or to the AI.
+- Log lines: `npc 3d pictures chosen: N`, `npc 3d build id= pictures= builder=`, `npc views built id= views= size=`,
+  `npc 3d built id= views= ms=`, `npc 3d build failed id=`, `figure builder views|triposr`.
+- Status fields: `figure_builder`, `npc_views` (the views of every figure in attach order, for example `1,8`) and
+  `npc_build_pct` (-1 when no build runs), in `pcphone status` and `pcphone npc status`.
+
+TripoSR builder (`figure-builder triposr`, MIT; see `docs/npc-360.md` for the trial and `licenses/triposr.txt`):
 
 - Model files: `triposr_encoder_int8.onnx` (436 MB) and `triposr_decoder.onnx`, never bundled in the APK and never
   downloaded by the app. The app reads them from the folder set with `pcphone config mesh-model FOLDER` (default
   `/sdcard/models/triposr/onnx-fernandotonon`), else from its own folder
   `/sdcard/Android/data/local.pcphone/files/triposr`. The app has no storage permission, so on Android 11 and later the
-  default folder may not be readable; its own folder always is (copy the two files there, for example over adb or
-  Shizuku). Without readable files the 360 circles are greyed and a tap explains where to put them.
-- Every thumbnail in the figure list has a small "360" circle at its top left, as big as the X at its top right. A tap
-  queues that figure's build; one build runs at a time, in tap order. Queued figures read "waiting" (or "waiting for
-  memory"), the one being built shows a thin yellow bar with its share and stage: loading, reading photo, shape,
-  finishing (weighted from the measured run: loading 10%, reading the photo 60%, moved by the time the last run took and
-  held at 95% of its share until it returns, shape 25% exact per slice, surface and colours 3%, views 2%). When done
-  the circle turns yellow (3D ready); tapping it again builds nothing. A failed build reads "failed, tap 360 to retry".
-- The 360 button in the pane's column (after the figure button) switches every figure with 3D at once between the 3D
-  view (the pre-drawn view nearest the camera's angle around the figure) and its flat cut-out. It is greyed out and
-  does nothing until a figure has its 3D; the 3D view is on by default. Figures without 3D are flat in both. Both the
-  cut-out and the views stay in memory (about 9 MB per figure), so switching is instant.
-- Views: 24 around the figure, 15 degrees apart, drawn once on the processor from the mesh at 384 px high (all the same
-  size, the figure's axis at the centre); the three nearest the front (within 15 degrees) show the real photo, so the
-  face stays sharp. The mesh itself is dropped once its views are drawn.
+  default folder may not be readable; its own folder always is. Without readable files the build fails and says where
+  to put them.
+- Views: 24 around the figure, 15 degrees apart, drawn once from the mesh at 384 px high; the three nearest the front
+  show the real photo. The mesh is dropped once its views are drawn.
 - Where it runs: in a process of its own (`MeshService`, `:mesh`, a short foreground service with a progress
   notification), so the low-memory killer takes the build, not the camera and AR. The picture goes there and the mesh
-  comes back in one message each, the data in one shared memory region (Android 8.1 and up; only its handle passes
-  through the binder, nothing goes to disk); the process ends after each build, which gives the model's memory back. The encoder session is
-  closed right after its one run, the density grid is asked slice by slice, and the build runs at a lower thread
-  priority.
+  comes back in one shared memory region each way (Android 8.1 and up); the process ends after each build.
 - Memory guard: a build starts only when the system has at least `mesh-min-mb` free (2200 MB by default), else it
-  waits ("waiting for memory") and is tried again every 3 s. It stops, marked failed, when free memory falls under 600
-  MB (checked every second) and at the short service's time limit (3 minutes). Android's trim warnings are only
-  logged: they come early and often while the camera and AR run.
+  waits and is tried again every 3 s. It stops when free memory falls under 600 MB and at the short service's time
+  limit (3 minutes).
 - Settings: `pcphone config mesh-grid auto|64..256` (auto: 128 while AR runs, 192 otherwise), `mesh-threads 1..4`
-  (2 by default, so AR stays smooth), `mesh-min-mb 800..6000`, `mesh-model FOLDER`.
-- A figure's X removes its build (stopped if running), views and queue place; the eraser and closing the camera wipe
-  all of them. Nothing goes to disk or to the AI.
+  (2 by default), `mesh-min-mb 800..6000`, `mesh-model FOLDER`.
 - Log lines: `mesh queued id=`, `mesh waiting for memory id= avail_mb= needed_mb=`, `mesh start id= grid= threads=
   avail_mb=`, `mesh stage id= name= pct=`, `mesh done id= s= verts= peak_mb=`, `mesh failed id= why=`, `mesh 360 id=
-  views=`, `mesh cancelled id=`, `mesh view 3d|2d`.
-- Status fields (`pcphone status`): `npc_360` (figures with 3D), `npc_view` (`3d` or `2d`), `mesh_queue` (builds
-  waiting), `mesh_building` (`id/percent`, empty when none), `mesh_grid`, `mesh_threads`, `mesh_min_mb`, `mesh_model`,
-  `mesh_model_found`; `pcphone npc status` also has the first four.
+  views=`, `mesh cancelled id=`.
+- Status fields: `mesh_queue`, `mesh_building` (`id/percent`, empty when none), `mesh_grid`, `mesh_threads`,
+  `mesh_min_mb`, `mesh_model`, `mesh_model_found`.
 
 Performance: every 10 s while AR runs, beside the `ar heap MB` line, the app log has
 `ar perf fps shown=S updates=U frames=F ms avg/max update=A/M picture=A/M (n=N) draw=A/M (n=N) gl=A/M (n=N) occl=A/M (n=N) cpu=P% of one core (C cores)`:
