@@ -86,7 +86,7 @@ public final class NpcLeanCheck {
                 && placed.contains("new Placed(figure, feet, NpcMath.azimuthDegrees(feet, camera), guessed, height, lean)"));
         expect("picking a figure again keeps its lean", false, body(stage, "boolean select(long id)").contains("leanDegrees"));
         expect("a new picture starts upright", true, body(stage, "void upload(Uri picture)").contains("pendingLeanDegrees = 0;"));
-        expect("drawn with its own lean", true, body(stage, "List<Sprite> sprites(ArView view)").contains("one.leanDegrees, one.guessed));"));
+        expect("drawn with its own lean", true, body(stage, "List<Sprite> sprites(ArView view)").contains("one.leanDegrees, one.guessed,"));
     }
 
     private static void noTwistAfterFix() {

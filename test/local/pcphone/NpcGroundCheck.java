@@ -1,0 +1,348 @@
+package local.pcphone;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+
+public final class NpcGroundCheck {
+
+    private static final ArCameraModel MODEL = new ArCameraModel(0.8, 1.07, 0.5, 0.5, 640, 480);
+    private static int checks;
+    private static int failures;
+
+    public static void main(String[] args) {
+        feetRowFound();
+        shadowLiesOnTheFloor();
+        shadowFadesOut();
+        switchesParse();
+        allSwitchGoesAndComesBack();
+        shadowWired();
+        System.out.println("checks " + checks + ", failures " + failures);
+        System.exit(failures == 0 ? 0 : 1);
+    }
+
+    private static void feetRowFound() {
+        int[][] figure = blank(100, 200);
+        fill(figure, 30, 20, 70, 155);
+        NpcGround.Foot margin = NpcGround.footOf(rows(figure));
+        expect("transparent margin under the feet: 45 rows", 45, margin.marginPx);
+        near("margin as a share of the height", 45 / 200.0, margin.marginShare());
+        near("feet centred", 0.5, margin.centreShare);
+        near("feet as wide as the opaque band", 0.4, margin.widthShare);
+        near("the sprite moves down by the margin when trimmed", 45 / 200.0, margin.downShare(true));
+        near("nothing moves when the trim is off", 0, margin.downShare(false));
+
+        int[][] specks = blank(100, 200);
+        fill(specks, 30, 20, 70, 155);
+        fill(specks, 10, 190, 12, 192);
+        fill(specks, 80, 180, 81, 181);
+        fill(specks, 40, 170, 60, 171);
+        expect("stray specks and a one-pixel line under the feet are ignored", 45, NpcGround.footOf(rows(specks)).marginPx);
+
+        int[][] faint = blank(100, 200);
+        fill(faint, 30, 20, 70, 155);
+        for (int y = 155; y < 175; y++) {
+            for (int x = 30; x < 70; x++) {
+                faint[y][x] = 60;
+            }
+        }
+        expect("a faint haze under the feet (alpha under half) is not the feet", 45, NpcGround.footOf(rows(faint)).marginPx);
+
+        int[][] offCentre = blank(100, 200);
+        fill(offCentre, 10, 20, 70, 100);
+        fill(offCentre, 50, 100, 70, 200);
+        NpcGround.Foot right = NpcGround.footOf(rows(offCentre));
+        expect("feet on the bottom row: no margin", 0, right.marginPx);
+        near("feet centre to the right", 0.6, right.centreShare);
+        near("across offset when trimmed", 0.1, right.acrossShare(true));
+        near("no across offset when not trimmed", 0, right.acrossShare(false));
+
+        NpcGround.Foot empty = NpcGround.footOf(rows(blank(50, 80)));
+        expect("all transparent: no trim", 0, empty.marginPx);
+        near("all transparent: centred", 0.5, empty.centreShare);
+
+        int[][] high = blank(100, 200);
+        fill(high, 30, 10, 70, 60);
+        expect("a margin over 40 percent of the height is not trusted", 0, NpcGround.footOf(rows(high)).marginPx);
+
+        int[][] thin = blank(1000, 300);
+        fill(thin, 400, 20, 405, 250);
+        expect("a run under 1 percent of a wide picture is a speck", 0, NpcGround.footOf(rows(thin)).marginPx);
+    }
+
+    private static void shadowLiesOnTheFloor() {
+        float[] feet = {0f, 0f, -2.5f};
+        float[] pose = pose(0, 1.4f, 0, 0, -30, 0);
+        NpcGround.Shadow shadow = NpcGround.shadowOnGround(feet, ArMath.translation(pose), 1.7, 0.4, 0);
+        near("shadow on the floor plane through the feet", 0, shadow.at(0.7, -0.4)[1]);
+        near("centred on the feet (x)", 0, shadow.centre[0]);
+        near("centred on the feet (z)", -2.5, shadow.centre[2]);
+        double width = 2 * Math.hypot(shadow.halfRight[0], shadow.halfRight[2]);
+        double depth = 2 * Math.hypot(shadow.halfForward[0], shadow.halfForward[2]);
+        near("width: the feet times 1.3", 0.52, width);
+        near("depth a third of the width", width / 3, depth);
+        near("depth along the view (z)", depth / 2, Math.abs(shadow.halfForward[2]));
+        NpcGround.Shadow tiny = NpcGround.shadowOnGround(feet, ArMath.translation(pose), 1.7, 0.01, 0);
+        near("never narrower than 12 percent of the height", 0.12 * 1.7, 2 * Math.hypot(tiny.halfRight[0], tiny.halfRight[2]));
+        NpcGround.Shadow moved = NpcGround.shadowOnGround(feet, ArMath.translation(pose), 1.7, 0.4, 0.2);
+        near("moved across the view by the untrimmed feet offset", 0.2, moved.centre[0]);
+
+        NpcGround.ProjectedShadow seen = NpcGround.project(shadow, pose, MODEL, 0, NpcGround.SHADOW_CELLS);
+        expect("projected", true, seen != null);
+        double[] feetSensor = ArMath.project(feet, MODEL, pose);
+        int middle = (seen.side() / 2) * seen.side() + seen.side() / 2;
+        near("projected centre on the projected feet (x)", feetSensor[0], seen.shares[middle * 2]);
+        near("projected centre on the projected feet (y)", feetSensor[1], seen.shares[middle * 2 + 1]);
+        double[] spread = spread(seen);
+        expect("on screen wider than deep", true, spread[0] > spread[1] * 2);
+        float[] corners = seen.corners();
+        expect("near edge lower on screen than the far edge", true, corners[5] > corners[1]);
+        expect("near edge wider than the far edge (perspective)", true, corners[6] - corners[4] > corners[2] - corners[0]);
+        double flat = ratio(NpcGround.project(shadow, aimedAtFeet(0.5f), MODEL, 0, 8));
+        double steep = ratio(NpcGround.project(shadow, aimedAtFeet(2.5f), MODEL, 0, 8));
+        expect("foreshortened more when the camera looks along the floor", true, flat < steep);
+        expect("the depth grid has one depth per point", seen.side() * seen.side(), seen.depthM.length);
+        near("depth at the centre is the feet's camera depth", ArOcclusion.cameraDepthM(feet, pose), seen.depthM[middle]);
+        expect("nothing when part of it is behind the camera", null,
+            NpcGround.project(NpcGround.shadowOnGround(new float[] {0f, 0f, 0.5f}, new float[] {0f, 1.4f, 0f}, 1.7, 0.4, 0), pose(0, 1.4f, 0, 0, 0, 0), MODEL, 0, 8));
+    }
+
+    private static void shadowFadesOut() {
+        near("soft: darkest at the centre", NpcGround.SOFT_MAX, NpcGround.shadowAlpha(0, NpcGround.SHADOW_SOFT));
+        expect("soft: about 0.45 at most", true, NpcGround.shadowAlpha(0, NpcGround.SHADOW_SOFT) <= 0.45 + 1e-9);
+        near("core: darker centre", NpcGround.CORE_MAX, NpcGround.shadowAlpha(0, NpcGround.SHADOW_CORE));
+        expect("core is never lighter than soft", true, NpcGround.shadowAlpha(0.2, NpcGround.SHADOW_CORE) >= NpcGround.shadowAlpha(0.2, NpcGround.SHADOW_SOFT));
+        near("core and soft agree near the edge", NpcGround.shadowAlpha(0.9, NpcGround.SHADOW_SOFT), NpcGround.shadowAlpha(0.9, NpcGround.SHADOW_CORE));
+        near("nothing at the edge", 0, NpcGround.shadowAlpha(1, NpcGround.SHADOW_SOFT));
+        near("nothing when off", 0, NpcGround.shadowAlpha(0, NpcGround.SHADOW_OFF));
+        double last = 1;
+        boolean falling = true;
+        for (double r = 0; r <= 1; r += 0.05) {
+            double alpha = NpcGround.shadowAlpha(r, NpcGround.SHADOW_SOFT);
+            falling &= alpha <= last + 1e-12;
+            last = alpha;
+        }
+        expect("falls off from the centre outwards", true, falling);
+        String renderer = read("src/local/pcphone/ArGlRenderer.java");
+        expect("GL shader uses the same constants", true, renderer.contains("NpcGround.EDGE_FROM, NpcGround.SOFT_MAX, NpcGround.SOFT_FALLOFF, NpcGround.CORE_RADIUS, NpcGround.CORE_MAX"));
+        expect("CPU oval drawn from the same falloff", true, read("src/local/pcphone/DrawingLayer.java").contains("NpcGround.shadowAlpha(Math.hypot(u, v), style)"));
+    }
+
+    private static void switchesParse() {
+        expect("shadow soft", "soft", NpcGround.shadowStyle("soft"));
+        expect("shadow any case and spaces", "core", NpcGround.shadowStyle(" CORE "));
+        expect("shadow off", "off", NpcGround.shadowStyle("off"));
+        expect("shadow other words refused", null, NpcGround.shadowStyle("hard"));
+        expect("on", Boolean.TRUE, NpcGround.onOff("on"));
+        expect("off", Boolean.FALSE, NpcGround.onOff("Off"));
+        expect("other words refused", null, NpcGround.onOff("yes"));
+        expect("cycle off to soft", "soft", NpcGround.nextShadow("off"));
+        expect("cycle soft to core", "core", NpcGround.nextShadow("soft"));
+        expect("cycle core to off", "off", NpcGround.nextShadow("core"));
+        expect("defaults: soft shadow", "soft", NpcGround.SHADOW_DEFAULT);
+        expect("defaults: feet trim on", true, NpcGround.FEET_TRIM_DEFAULT);
+        expect("defaults: light off", false, NpcGround.LIGHT_DEFAULT);
+        expect("choice round trip", "core,off,on", NpcGround.Choice.decode("core,off,on").encode());
+        expect("broken choice refused", null, NpcGround.Choice.decode("core,maybe,on"));
+        expect("missing choice refused", null, NpcGround.Choice.decode(null));
+        String settings = read("src/local/pcphone/NpcGroundSettings.java");
+        expect("stored keys", true, settings.contains("SHADOW_KEY = \"npc_shadow\"") && settings.contains("FEET_TRIM_KEY = \"npc_feet_trim\"")
+            && settings.contains("LIGHT_KEY = \"npc_light\"") && settings.contains("CHIPS_KEY = \"npc_ground_chips\""));
+        expect("shadow refused with the choices", true, settings.contains("npc-shadow must be off, soft or core"));
+        expect("shadow logged", true, settings.contains("\"npc ground shadow=\" + wanted.shadow"));
+        String voice = read("src/local/pcphone/VoiceService.java");
+        expect("config command", true, voice.contains("} else if (trimmed.startsWith(\"config npc-\")) {"));
+        expect("config goes through the shared setter", true, body(voice, "private void setNpcGround(").contains("NpcGroundSettings.set(this, command, value)"));
+        expect("status fields", true, voice.contains("builder.put(\"npc_shadow\", NpcGroundSettings.shadow);")
+            && voice.contains("builder.put(\"npc_feet_trim\", NpcGroundSettings.feetTrim);") && voice.contains("builder.put(\"npc_light\", NpcGroundSettings.light);"));
+        String npc = read("src/local/pcphone/NpcCommand.java");
+        expect("npc status fields", true, npc.contains(".put(\"npc_shadow\", NpcGroundSettings.shadow)") && npc.contains(".put(\"npc_light\", NpcGroundSettings.light)"));
+        expect("loaded with the stage", true, body(read("src/local/pcphone/NpcStage.java"), "void start(Context appContext)").contains("NpcGroundSettings.load(context);"));
+        String page = read("src/local/pcphone/SettingsActivity.java");
+        expect("Settings shadow row", true, page.contains("choiceRow(NPC_SHADOW_TITLE, stored.getString(NpcGroundSettings.SHADOW_KEY, NpcGround.SHADOW_DEFAULT), NPC_SHADOW_CHOICES, \"config npc-shadow \")"));
+        String client = read("client/pcphone.js");
+        expect("client help: shadow", true, client.contains("npc-shadow off|soft|core"));
+        String readme = read("README.md");
+        expect("README: shadow switch", true, readme.contains("`pcphone config npc-shadow off|soft|core`"));
+        expect("README: status field", true, readme.contains("`npc_shadow`"));
+    }
+
+    private static void allSwitchGoesAndComesBack() {
+        NpcGround.Choice mine = new NpcGround.Choice("core", true, true);
+        NpcGround.Choice[] off = NpcGround.allToggled(mine, null);
+        expect("all off", NpcGround.Choice.ALL_OFF, off[0]);
+        expect("the choice is kept", mine, off[1]);
+        NpcGround.Choice[] back = NpcGround.allToggled(off[0], off[1]);
+        expect("back to the kept choice", mine, back[0]);
+        expect("with nothing kept, back to the defaults", NpcGround.Choice.DEFAULTS, NpcGround.allToggled(NpcGround.Choice.ALL_OFF, null)[0]);
+        expect("a kept all-off choice gives the defaults", NpcGround.Choice.DEFAULTS, NpcGround.allToggled(NpcGround.Choice.ALL_OFF, NpcGround.Choice.ALL_OFF)[0]);
+        NpcGround.Choice onlyLight = new NpcGround.Choice("off", false, true);
+        expect("one effect on counts as on", NpcGround.Choice.ALL_OFF, NpcGround.allToggled(onlyLight, mine)[0]);
+        expect("and replaces the kept choice", onlyLight, NpcGround.allToggled(onlyLight, mine)[1]);
+    }
+
+    private static void shadowWired() {
+        String renderer = read("src/local/pcphone/ArGlRenderer.java");
+        String figures = body(renderer, "private void drawFigures(");
+        int shadows = figures.indexOf("drawShadows(fit, width, height, figures, tracking, turn);");
+        int sprites = figures.indexOf("GLES20.glUseProgram(figureProgram);");
+        expect("GL: shadows before the figures", true, shadows >= 0 && sprites > shadows);
+        String draw = body(renderer, "private void drawShadows(");
+        expect("GL: nothing when off", true, draw.contains("if (NpcGround.SHADOW_OFF.equals(style)) {"));
+        expect("GL: occluded like the figure", true, draw.contains("useDepth(shadowProgram);"));
+        expect("GL: shadow faded while tracking is lost", true, draw.contains("tracking ? 1f : LOST_ALPHA"));
+        expect("GL: shadow program has the occlusion lines", true, renderer.contains("NpcGround.CORE_MAX,\n        ArOcclusion.shaderLines());"));
+        expect("GL: shadow from the figure's own picture", true,
+            body(read("src/local/pcphone/ArVision.java"), "private List<ArGlRenderer.Figure> figures(").contains("NpcShadow.under(id, picture, feet, heightM, pose, model, shownTurn)"));
+        String layer = read("src/local/pcphone/DrawingLayer.java");
+        String content = body(layer, "private void drawContent(");
+        int cpuShadows = content.indexOf("drawShadows(canvas, sprites, fit);");
+        int cpuFigures = content.indexOf("drawNpc(canvas, sprite, fit);");
+        expect("CPU: shadows before the figures", true, cpuShadows >= 0 && cpuFigures > cpuShadows);
+        expect("CPU: perspective mapping onto the floor corners", true, body(layer, "private void drawShadows(").contains("shadowMatrix.setPolyToPoly(from, 0, corners, 0, 4)"));
+        expect("CPU: shadow with the sprite", true,
+            body(read("src/local/pcphone/NpcStage.java"), "List<Sprite> sprites(ArView view)").contains("NpcShadow.under(id, picture, feet, one.heightM, view.pose, view.model, view.turn)"));
+        String helper = read("src/local/pcphone/NpcShadow.java");
+        expect("shadow as wide as the real feet", true, helper.contains("foot.widthShare * widthM"));
+    }
+
+    private static double[] spread(NpcGround.ProjectedShadow shadow) {
+        double left = Double.MAX_VALUE;
+        double right = -Double.MAX_VALUE;
+        double top = Double.MAX_VALUE;
+        double bottom = -Double.MAX_VALUE;
+        for (int at = 0; at < shadow.shares.length; at += 2) {
+            double x = shadow.shares[at] * MODEL.width;
+            double y = shadow.shares[at + 1] * MODEL.height;
+            left = Math.min(left, x);
+            right = Math.max(right, x);
+            top = Math.min(top, y);
+            bottom = Math.max(bottom, y);
+        }
+        return new double[] {right - left, bottom - top};
+    }
+
+    // A camera heightM above the floor looking straight at feet 2.5 m ahead.
+    private static float[] aimedAtFeet(float heightM) {
+        return pose(0, heightM, 0, 0, -Math.toDegrees(Math.atan2(heightM, 2.5)), 0);
+    }
+
+    private static double ratio(NpcGround.ProjectedShadow shadow) {
+        double[] spread = spread(shadow);
+        return spread[1] / spread[0];
+    }
+
+    private static int[][] blank(int width, int height) {
+        return new int[height][width];
+    }
+
+    // Opaque from (left, top) to (right, bottom), exclusive.
+    private static void fill(int[][] alpha, int left, int top, int right, int bottom) {
+        for (int y = top; y < bottom; y++) {
+            for (int x = left; x < right; x++) {
+                alpha[y][x] = 255;
+            }
+        }
+    }
+
+    private static NpcGround.AlphaRows rows(int[][] alpha) {
+        return new NpcGround.AlphaRows() {
+            @Override
+            public int width() {
+                return alpha[0].length;
+            }
+
+            @Override
+            public int height() {
+                return alpha.length;
+            }
+
+            @Override
+            public void row(int y, int[] into) {
+                System.arraycopy(alpha[y], 0, into, 0, alpha[y].length);
+            }
+        };
+    }
+
+    private static float[] pose(float x, float y, float z, double yawDegrees, double pitchDegrees, double rollDegrees) {
+        double[][] r = times(times(rotation(1, yawDegrees), rotation(0, pitchDegrees)), rotation(2, rollDegrees));
+        return new float[] {
+            (float) r[0][0], (float) r[1][0], (float) r[2][0], 0,
+            (float) r[0][1], (float) r[1][1], (float) r[2][1], 0,
+            (float) r[0][2], (float) r[1][2], (float) r[2][2], 0,
+            x, y, z, 1
+        };
+    }
+
+    private static double[][] rotation(int axis, double degrees) {
+        double c = Math.cos(Math.toRadians(degrees));
+        double s = Math.sin(Math.toRadians(degrees));
+        switch (axis) {
+            case 0:
+                return new double[][] {{1, 0, 0}, {0, c, -s}, {0, s, c}};
+            case 1:
+                return new double[][] {{c, 0, s}, {0, 1, 0}, {-s, 0, c}};
+            default:
+                return new double[][] {{c, -s, 0}, {s, c, 0}, {0, 0, 1}};
+        }
+    }
+
+    private static double[][] times(double[][] a, double[][] b) {
+        double[][] out = new double[3][3];
+        for (int i = 0; i < 3; i++) {
+            for (int j = 0; j < 3; j++) {
+                for (int k = 0; k < 3; k++) {
+                    out[i][j] += a[i][k] * b[k][j];
+                }
+            }
+        }
+        return out;
+    }
+
+    private static String body(String source, String signature) {
+        int start = source.indexOf(signature);
+        if (start < 0) {
+            return "";
+        }
+        int open = source.indexOf('{', start);
+        int depth = 0;
+        for (int at = open; at < source.length(); at++) {
+            char c = source.charAt(at);
+            if (c == '{') {
+                depth++;
+            } else if (c == '}') {
+                depth--;
+                if (depth == 0) {
+                    return source.substring(open, at + 1);
+                }
+            }
+        }
+        return "";
+    }
+
+    private static String read(String path) {
+        try {
+            return new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void near(String name, double wanted, double got) {
+        checks++;
+        if (Math.abs(wanted - got) > 1e-3) {
+            failures++;
+            System.out.println("FAIL " + name + ": wanted " + wanted + ", got " + got);
+        }
+    }
+
+    private static void expect(String name, Object wanted, Object got) {
+        checks++;
+        boolean same = wanted == null ? got == null : wanted.equals(got);
+        if (!same) {
+            failures++;
+            System.out.println("FAIL " + name + ": wanted " + wanted + ", got " + got);
+        }
+    }
+}

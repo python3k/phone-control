@@ -694,6 +694,18 @@ How it works:
   picture and a tap places where the finger is. The pane's overlay and taps get the shift with each pane frame (about
   15 a second), GL with every camera frame. While tracking is lost the crop stays and the shift is 0. The log has
   `ar steady on|off`; `pcphone status` shows `ar_steady` (the switch), `pcphone npc status` also `ar_steadying`.
+- Touching the ground: figures are flat pictures, so without help they seem to float above the floor. Each effect has
+  its own switch, so they can be compared in the app. They act at once, in both drawing paths.
+  - Contact shadow: Settings, Camera, "Figure shadow on the floor" (`pcphone config npc-shadow off|soft|core`, soft by
+    default). A soft dark oval lies on the floor plane through each figure's feet point, drawn before every figure (so
+    it never covers one), in world space: about 1.3 times as wide as the figure's opaque pixels at foot level (12 to 60
+    percent of its height) and a third as deep, along the view, so the camera model gives it its perspective (wider than
+    deep, flatter the lower the camera looks along the floor). Soft is a gaussian at most 0.45 dark that fades to
+    nothing at its edge; core adds a small darker centre (0.65). The GPU path draws it as an 8 x 8 grid of the ellipse,
+    each point through the camera model, with the figures' occlusion (`ArGlRenderer.drawShadows`); the CPU path maps a
+    64 px soft oval onto the ellipse's four projected corners with a perspective matrix (`DrawingLayer.drawShadows`).
+    A figure's lean turns it around its feet, so the shadow stays where it is. Faded while tracking is lost. The log has
+    `npc ground shadow=off|soft|core` on every change; `pcphone status` and `pcphone npc status` show `npc_shadow`.
 - Fallback: when the GL context cannot draw on screen or its programs fail, or screens keep failing while AR runs, the
   log has `ar gpu off, CPU picture path: <why>` and AR feeds the panes as before: each frame's CPU image turned upright
   (with the display rotation) as a bitmap, fitted whole in the pane, and the overlay draws each figure as the same flat sprite on the
@@ -731,7 +743,7 @@ interval as `ar_fps`, `ar_update_fps`, `ar_frame_fps`, `ar_cpu_pct`, `ar_ms_upda
 picture reaches the panes now).
 
 Known limits: one figure per upload; only the latest placed figure can be moved, sized or leaned, and only until it is fixed; the cut-out keeps every salient thing in
-busy pictures; feet go where you tap or drag, so aim at the floor; the figure is flat (a billboard), with no shadow; occlusion only with GPU drawing, per sprite height (no
+busy pictures; feet go where you tap or drag, so aim at the floor; the figure is flat (a billboard), its shadow a soft oval, not its shape; occlusion only with GPU drawing, per sprite height (no
 lean, no shape in depth), and only as good as ARCore's depth (soft, noisy edges, unknown on blank or shiny surfaces);
 the APK grows by about 176 MB (model) plus the runtime, and the model takes about as much again in the app's files.
 

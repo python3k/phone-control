@@ -931,7 +931,8 @@ final class ArVision implements Runnable {
             }
             float[] head = {feet[0], (float) (feet[1] + heightM), feet[2]};
             figures.add(new ArGlRenderer.Figure(billboard, picture, outlined, NpcStage.shared.leanFor(id),
-                ArOcclusion.cameraDepthM(feet, pose), ArOcclusion.cameraDepthM(head, pose)));
+                ArOcclusion.cameraDepthM(feet, pose), ArOcclusion.cameraDepthM(head, pose),
+                NpcShadow.under(id, picture, feet, heightM, pose, model, shownTurn)));
         }
         if (outlinedId != outlinedShown) {
             outlinedShown = outlinedId;

@@ -256,10 +256,12 @@ public final class ArOcclusionCheck {
         expect("depth on texture unit 1", true, depth.contains("GLES20.GL_TEXTURE1"));
         expect("rows with padding are packed", true, depth.contains("if (rowStride != width * 2) {"));
         String figures = body(renderer, "private void drawFigures(");
-        expect("occlusion only with a depth image this frame", true, figures.contains("\"u_occlude\"), depthReady ? 1f : 0f)"));
-        expect("depth sampler on unit 1", true, figures.contains("\"u_depth\"), 1)"));
+        String depthUniforms = body(renderer, "private void useDepth(int program)");
+        expect("figures use the depth uniforms", true, figures.contains("useDepth(figureProgram);"));
+        expect("occlusion only with a depth image this frame", true, depthUniforms.contains("\"u_occlude\"), depthReady ? 1f : 0f)"));
+        expect("depth sampler on unit 1", true, depthUniforms.contains("\"u_depth\"), 1)"));
         expect("depth uv through the same fit and turn, then the crop", true, figures.contains("ArOcclusion.depthUv(sprite, fit, turn, depthCrop)"));
-        expect("texel size for the blur", true, figures.contains("\"u_depthTexel\"), 1f / depthWidth, 1f / depthHeight)"));
+        expect("texel size for the blur", true, depthUniforms.contains("\"u_depthTexel\"), 1f / depthWidth, 1f / depthHeight)"));
         expect("crop handed over", true, body(renderer, "void depthCrop(ArDepthCrop crop)").contains("depthCrop = crop;"));
         expect("feet depth at the bottom, head depth at the top", true, figures.contains("corner < 2 ? figure.feetDepthM : figure.headDepthM"));
         expect("released with the renderer", true, body(renderer, "void release()").contains("depthTexture"));

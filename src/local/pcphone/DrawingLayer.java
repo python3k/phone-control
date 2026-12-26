@@ -48,6 +48,10 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     private final Paint npcPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Matrix npcMatrix = new Matrix();
     private final Paint npcOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Matrix shadowMatrix = new Matrix();
+    private android.graphics.Bitmap shadowPicture;
+    private String shadowPictureStyle = "";
     private final PlacingDot placingDot;
 
     DrawingLayer(Context context, Area area) {
@@ -106,6 +110,9 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         canvas.save();
         canvas.clipRect(visible.left, visible.top, visible.left + visible.width, visible.top + visible.height);
         NpcStage.Sprite movable = null;
+        if (figuresOnCanvas) {
+            drawShadows(canvas, sprites, fit);
+        }
         for (NpcStage.Sprite sprite : sprites) {
             if (figuresOnCanvas) {
                 drawNpc(canvas, sprite, fit);
@@ -159,6 +166,52 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         if (shape.label != null) {
             drawLabel(canvas, shape.label, at[0], at[1], 14f, shape.color, alpha, true);
         }
+    }
+
+    // Every figure's contact shadow before any figure: one soft oval picture mapped onto the shadow's four corners on the
+    // floor, a perspective mapping, so the oval follows the camera model as GL's grid does.
+    private void drawShadows(Canvas canvas, List<NpcStage.Sprite> sprites, PictureFit fit) {
+        String style = NpcGroundSettings.shadow;
+        if (NpcGround.SHADOW_OFF.equals(style)) {
+            return;
+        }
+        android.graphics.Bitmap oval = shadowPicture(style);
+        float size = oval.getWidth();
+        float[] from = {0, size, size, size, 0, 0, size, 0};
+        for (NpcStage.Sprite sprite : sprites) {
+            if (sprite.shadow == null) {
+                continue;
+            }
+            float[] shares = sprite.shadow.corners();
+            float[] corners = new float[8];
+            for (int at = 0; at < 8; at += 2) {
+                corners[at] = fit.x(shares[at]);
+                corners[at + 1] = fit.y(shares[at + 1]);
+            }
+            if (!shadowMatrix.setPolyToPoly(from, 0, corners, 0, 4)) {
+                continue;
+            }
+            shadowPaint.setAlpha(sprite.tracking ? 255 : 128);
+            canvas.drawBitmap(oval, shadowMatrix, shadowPaint);
+        }
+    }
+
+    private android.graphics.Bitmap shadowPicture(String style) {
+        if (shadowPicture == null || !style.equals(shadowPictureStyle)) {
+            int size = 64;
+            int[] pixels = new int[size * size];
+            for (int y = 0; y < size; y++) {
+                for (int x = 0; x < size; x++) {
+                    double u = (x + 0.5) / (size / 2.0) - 1;
+                    double v = (y + 0.5) / (size / 2.0) - 1;
+                    int alpha = (int) Math.round(NpcGround.shadowAlpha(Math.hypot(u, v), style) * 255);
+                    pixels[y * size + x] = alpha << 24;
+                }
+            }
+            shadowPicture = android.graphics.Bitmap.createBitmap(pixels, size, size, android.graphics.Bitmap.Config.ARGB_8888);
+            shadowPictureStyle = style;
+        }
+        return shadowPicture;
     }
 
     // An NPC is a flat sprite facing the screen (NpcMath.spriteCorners, the rectangle long press tests and GL draws):

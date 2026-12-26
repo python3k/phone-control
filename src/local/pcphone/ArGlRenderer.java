@@ -30,14 +30,17 @@ final class ArGlRenderer {
         final double leanDegrees;
         final double feetDepthM;
         final double headDepthM;
+        final NpcGround.ProjectedShadow shadow;
 
-        Figure(NpcMath.Billboard billboard, Bitmap picture, boolean outlined, double leanDegrees, double feetDepthM, double headDepthM) {
+        Figure(NpcMath.Billboard billboard, Bitmap picture, boolean outlined, double leanDegrees, double feetDepthM, double headDepthM,
+               NpcGround.ProjectedShadow shadow) {
             this.billboard = billboard;
             this.picture = picture;
             this.outlined = outlined;
             this.leanDegrees = leanDegrees;
             this.feetDepthM = feetDepthM;
             this.headDepthM = headDepthM;
+            this.shadow = shadow;
         }
     }
 
@@ -103,6 +106,36 @@ final class ArGlRenderer {
         + "  }\n"
         + "  gl_FragColor = color;\n"
         + "}\n";
+    private static final String SHADOW_FRAGMENT = String.format(java.util.Locale.ROOT,
+        "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+        + "precision highp float;\n"
+        + "#else\n"
+        + "precision mediump float;\n"
+        + "#endif\n"
+        + "uniform float u_alpha;\n"
+        + "uniform float u_core;\n"
+        + "uniform sampler2D u_depth;\n"
+        + "uniform float u_occlude;\n"
+        + "uniform vec2 u_depthTexel;\n"
+        + "varying vec2 v_uv;\n"
+        + "varying vec2 v_depthUv;\n"
+        + "varying float v_depth;\n"
+        + "void main() {\n"
+        + "  float r = length(v_uv);\n"
+        + "  float edge = 1.0 - smoothstep(%.4f, 1.0, r);\n"
+        + "  float shade = %.4f * exp(-r * r * %.4f) * edge;\n"
+        + "  if (u_core > 0.5) {\n"
+        + "    float inCore = r / %.4f;\n"
+        + "    shade = max(shade, %.4f * exp(-inCore * inCore) * edge);\n"
+        + "  }\n"
+        + "  if (r >= 1.0) {\n"
+        + "    shade = 0.0;\n"
+        + "  }\n"
+        + "  vec4 color = vec4(0.0, 0.0, 0.0, shade * u_alpha);\n"
+        + "%s"
+        + "  gl_FragColor = color;\n"
+        + "}\n", NpcGround.EDGE_FROM, NpcGround.SOFT_MAX, NpcGround.SOFT_FALLOFF, NpcGround.CORE_RADIUS, NpcGround.CORE_MAX,
+        ArOcclusion.shaderLines());
     private static final float[] FIGURE_UV = {0, 1, 1, 1, 0, 0, 1, 0};
     private static final float LOST_ALPHA = 0.5f;
     private static final float OUTLINE_DP = 1.5f;
@@ -115,9 +148,11 @@ final class ArGlRenderer {
     private final int cameraTexture;
     private final int cameraProgram;
     private final int figureProgram;
+    private final int shadowProgram;
     private final float[] dash;
     private final FloatBuffer cameraVertices = floats(16);
     private final FloatBuffer figureVertices = floats(4 * FIGURE_STRIDE);
+    private final FloatBuffer shadowVertices = floats(NpcGround.SHADOW_CELLS * NpcGround.SHADOW_CELLS * 6 * FIGURE_STRIDE);
     private final float[] cameraUv = {0, 1, 1, 1, 0, 0, 1, 0};
     private final Map<ArScreen.Binding, EGLSurface> bound = new HashMap<>();
     private final Map<Bitmap, Integer> textures = new HashMap<>();
@@ -132,11 +167,12 @@ final class ArGlRenderer {
     private float lastFitWidth;
     private float lastFitHeight;
 
-    private ArGlRenderer(OffscreenGl gl, int cameraTexture, int cameraProgram, int figureProgram, float density) {
+    private ArGlRenderer(OffscreenGl gl, int cameraTexture, int cameraProgram, int figureProgram, int shadowProgram, float density) {
         this.gl = gl;
         this.cameraTexture = cameraTexture;
         this.cameraProgram = cameraProgram;
         this.figureProgram = figureProgram;
+        this.shadowProgram = shadowProgram;
         this.dash = new float[] {OUTLINE_DP * density, DASH_DP * density, (DASH_DP + GAP_DP) * density};
     }
 
@@ -147,7 +183,8 @@ final class ArGlRenderer {
         }
         int camera = program(CAMERA_VERTEX, CAMERA_FRAGMENT);
         int figure = program(FIGURE_VERTEX, FIGURE_FRAGMENT);
-        return new ArGlRenderer(gl, cameraTexture, camera, figure, density);
+        int shadow = program(FIGURE_VERTEX, SHADOW_FRAGMENT);
+        return new ArGlRenderer(gl, cameraTexture, camera, figure, shadow, density);
     }
 
     // ARCore's 16-bit depth image (little-endian millimetres, rowStride bytes per row) as the depth texture for this
@@ -266,6 +303,7 @@ final class ArGlRenderer {
         }
         GLES20.glDeleteProgram(cameraProgram);
         GLES20.glDeleteProgram(figureProgram);
+        GLES20.glDeleteProgram(shadowProgram);
     }
 
     private boolean drawInto(ArScreen screen, List<Figure> figures, boolean tracking, int pictureWidth, int pictureHeight, float[] shown, int turn, float[] steady) {
@@ -324,18 +362,12 @@ final class ArGlRenderer {
         }
         GLES20.glEnable(GLES20.GL_BLEND);
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        drawShadows(fit, width, height, figures, tracking, turn);
         GLES20.glUseProgram(figureProgram);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_alpha"), tracking ? 1f : LOST_ALPHA);
         GLES20.glUniform3f(GLES20.glGetUniformLocation(figureProgram, "u_dash"), dash[0], dash[1], dash[2]);
         GLES20.glUniform1i(GLES20.glGetUniformLocation(figureProgram, "u_picture"), 0);
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(figureProgram, "u_depth"), 1);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_occlude"), depthReady ? 1f : 0f);
-        if (depthReady) {
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(figureProgram, "u_depthTexel"), 1f / depthWidth, 1f / depthHeight);
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture);
-        }
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        useDepth(figureProgram);
         for (Figure figure : figures) {
             Integer texture = textureOf(figure.picture);
             if (texture == null) {
@@ -367,6 +399,68 @@ final class ArGlRenderer {
         GLES20.glDisable(GLES20.GL_BLEND);
     }
 
+    // Every figure's contact shadow, before any figure, so no shadow ever covers a figure: a grid over the ellipse on
+    // the floor, each point where the camera model puts it, so the shape follows the perspective.
+    private void drawShadows(PictureFit fit, int width, int height, List<Figure> figures, boolean tracking, int turn) {
+        String style = NpcGroundSettings.shadow;
+        if (NpcGround.SHADOW_OFF.equals(style)) {
+            return;
+        }
+        GLES20.glUseProgram(shadowProgram);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(shadowProgram, "u_alpha"), tracking ? 1f : LOST_ALPHA);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(shadowProgram, "u_core"), NpcGround.SHADOW_CORE.equals(style) ? 1f : 0f);
+        useDepth(shadowProgram);
+        for (Figure figure : figures) {
+            if (figure.shadow == null) {
+                continue;
+            }
+            int count = shadowMesh(figure.shadow, fit, width, height, turn);
+            drawTriangles(shadowProgram, shadowVertices, count);
+        }
+    }
+
+    // The shadow's grid cells as triangles (position, ellipse coordinates, depth image coordinates, camera depth); the
+    // number of vertices.
+    private int shadowMesh(NpcGround.ProjectedShadow shadow, PictureFit fit, int width, int height, int turn) {
+        int side = shadow.side();
+        float[] pixels = new float[side * side * 2];
+        for (int at = 0; at < side * side; at++) {
+            pixels[at * 2] = fit.x(shadow.shares[at * 2]);
+            pixels[at * 2 + 1] = fit.y(shadow.shares[at * 2 + 1]);
+        }
+        float[] ndc = GlGeometry.pixelsToNdc(pixels, width, height);
+        float[] depthUv = ArOcclusion.depthUv(pixels, fit, turn, depthCrop);
+        shadowVertices.clear();
+        int[] cell = {0, 1, side, 1, side + 1, side};
+        for (int row = 0; row < shadow.cells; row++) {
+            for (int column = 0; column < shadow.cells; column++) {
+                int origin = row * side + column;
+                for (int step : cell) {
+                    int at = origin + step;
+                    shadowVertices.put(ndc[at * 2]);
+                    shadowVertices.put(ndc[at * 2 + 1]);
+                    shadowVertices.put(-1f + 2f * (at % side) / shadow.cells);
+                    shadowVertices.put(-1f + 2f * (at / side) / shadow.cells);
+                    shadowVertices.put(depthUv[at * 2]);
+                    shadowVertices.put(depthUv[at * 2 + 1]);
+                    shadowVertices.put(shadow.depthM[at]);
+                }
+            }
+        }
+        return shadow.cells * shadow.cells * 6;
+    }
+
+    private void useDepth(int program) {
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "u_depth"), 1);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "u_occlude"), depthReady ? 1f : 0f);
+        if (depthReady) {
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "u_depthTexel"), 1f / depthWidth, 1f / depthHeight);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture);
+        }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+    }
+
     // The figure's sprite corners in surface pixels (bottom left, bottom right, top left, top right), leaned around the
     // feet; null when it is under a pixel tall.
     static float[] spriteOnSurface(NpcMath.Billboard b, double widthPerHeight, double leanDegrees, PictureFit fit) {
@@ -395,22 +489,30 @@ final class ArGlRenderer {
     }
 
     private void drawFigureStrip() {
-        int position = GLES20.glGetAttribLocation(figureProgram, "a_position");
-        int uv = GLES20.glGetAttribLocation(figureProgram, "a_uv");
-        int depthUv = GLES20.glGetAttribLocation(figureProgram, "a_depthUv");
-        int depth = GLES20.glGetAttribLocation(figureProgram, "a_depth");
+        drawFigureVertices(figureProgram, figureVertices, GLES20.GL_TRIANGLE_STRIP, 4);
+    }
+
+    private static void drawTriangles(int program, FloatBuffer vertices, int count) {
+        drawFigureVertices(program, vertices, GLES20.GL_TRIANGLES, count);
+    }
+
+    private static void drawFigureVertices(int program, FloatBuffer vertices, int mode, int count) {
+        int position = GLES20.glGetAttribLocation(program, "a_position");
+        int uv = GLES20.glGetAttribLocation(program, "a_uv");
+        int depthUv = GLES20.glGetAttribLocation(program, "a_depthUv");
+        int depth = GLES20.glGetAttribLocation(program, "a_depth");
         int[] attributes = {position, uv, depthUv, depth};
         int[] sizes = {2, 2, 2, 1};
         int offset = 0;
         for (int at = 0; at < attributes.length; at++) {
             if (attributes[at] >= 0) {
-                figureVertices.position(offset);
-                GLES20.glVertexAttribPointer(attributes[at], sizes[at], GLES20.GL_FLOAT, false, FIGURE_STRIDE * 4, figureVertices);
+                vertices.position(offset);
+                GLES20.glVertexAttribPointer(attributes[at], sizes[at], GLES20.GL_FLOAT, false, FIGURE_STRIDE * 4, vertices);
                 GLES20.glEnableVertexAttribArray(attributes[at]);
             }
             offset += sizes[at];
         }
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        GLES20.glDrawArrays(mode, 0, count);
         for (int attribute : attributes) {
             if (attribute >= 0) {
                 GLES20.glDisableVertexAttribArray(attribute);

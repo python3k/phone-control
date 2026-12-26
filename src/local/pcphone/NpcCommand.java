@@ -73,7 +73,9 @@ final class NpcCommand {
                 .put("ar_occlusion", context != null && ArDrawSettings.occlusionOn(context))
                 .put("ar_occluding", CameraService.arOccluding()).put("ar_ms_occl", ArMeter.rounded(ArMeter.occlMs))
                 .put("ar_steady", context != null && ArDrawSettings.steadyOn(context)).put("ar_steadying", CameraService.arSteadying())
-                .put("ar_shake_raw_px", ArMeter.rounded(ArMeter.shakeRawPx)).put("ar_shake_steady_px", ArMeter.rounded(ArMeter.shakeSteadyPx));
+                .put("ar_shake_raw_px", ArMeter.rounded(ArMeter.shakeRawPx)).put("ar_shake_steady_px", ArMeter.rounded(ArMeter.shakeSteadyPx))
+                .put("npc_shadow", NpcGroundSettings.shadow).put("npc_feet_trim", NpcGroundSettings.feetTrim)
+                .put("npc_light", NpcGroundSettings.light).put("npc_ground_chips", NpcGroundSettings.chips);
             if (error != null) {
                 status.put("error", error);
             }

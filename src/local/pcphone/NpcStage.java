@@ -47,8 +47,10 @@ final class NpcStage {
         final boolean movable;
         final double leanDegrees;
         final boolean guessed;
+        final NpcGround.ProjectedShadow shadow;
 
-        Sprite(long id, NpcMath.Billboard billboard, Bitmap picture, boolean tracking, boolean movable, double leanDegrees, boolean guessed) {
+        Sprite(long id, NpcMath.Billboard billboard, Bitmap picture, boolean tracking, boolean movable, double leanDegrees, boolean guessed,
+               NpcGround.ProjectedShadow shadow) {
             this.id = id;
             this.billboard = billboard;
             this.picture = picture;
@@ -56,6 +58,7 @@ final class NpcStage {
             this.movable = movable;
             this.leanDegrees = leanDegrees;
             this.guessed = guessed;
+            this.shadow = shadow;
         }
 
         double widthPerHeight() {
@@ -149,6 +152,7 @@ final class NpcStage {
         worker.execute(() -> deleteOldCache(oldCache));
         heightM = context.getSharedPreferences(VoiceService.SETTINGS, Context.MODE_PRIVATE)
             .getFloat(HEIGHT_KEY, (float) DEFAULT_HEIGHT_M);
+        NpcGroundSettings.load(context);
         currentHeightNow = heightM;
     }
 
@@ -335,6 +339,16 @@ final class NpcStage {
 
     int placedCount() {
         return placedNow.size();
+    }
+
+    // For the feet trim's log line, any thread: each placed figure's transparent rows under its feet, by id.
+    List<String> footOffsets() {
+        List<String> offsets = new ArrayList<>();
+        Map<Long, Placed> now = placedNow;
+        for (Long id : NpcMath.attachOrder(now.keySet())) {
+            offsets.add(NpcFeet.offsetText(id, NpcFeet.of(id, now.get(id).figure.front().picture)));
+        }
+        return offsets;
     }
 
     // A placed figure follows drags and pinches: the pane shows "Fix here".
@@ -653,8 +667,9 @@ final class NpcStage {
                 continue;
             }
             double angle = NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth;
-            sprites.add(new Sprite(id, billboard, one.figure.facing(angle).picture, view.tracking, id == outlinedNow,
-                one.leanDegrees, one.guessed));
+            Bitmap picture = one.figure.facing(angle).picture;
+            sprites.add(new Sprite(id, billboard, picture, view.tracking, id == outlinedNow, one.leanDegrees, one.guessed,
+                NpcShadow.under(id, picture, feet, one.heightM, view.pose, view.model, view.turn)));
         }
         return sprites;
     }

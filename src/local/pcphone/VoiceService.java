@@ -1565,6 +1565,8 @@ public class VoiceService extends Service {
             setArSteady(trimmed.substring("config ar-steady ".length()).trim());
         } else if (trimmed.startsWith("config debug-log ")) {
             setDebugLog(trimmed.substring("config debug-log ".length()).trim());
+        } else if (trimmed.startsWith("config npc-")) {
+            setNpcGround(trimmed.substring("config ".length()).trim());
         } else if (trimmed.startsWith("say ")) {
             mainHandler.post(this::markClaudeSeen);
             speak(trimmed.substring(4));
@@ -1978,6 +1980,19 @@ public class VoiceService extends Service {
         broadcast(event("state"));
     }
 
+    // config npc-shadow off|soft|core, npc-feet-trim on|off, npc-light on|off, npc-ground-chips on|off.
+    private void setNpcGround(String line) {
+        int space = line.indexOf(' ');
+        String command = space < 0 ? line : line.substring(0, space);
+        String value = space < 0 ? "" : line.substring(space + 1).trim();
+        String error = NpcGroundSettings.set(this, command, value);
+        if (error != null) {
+            broadcast(event("error").put("where", "config").put("message", error));
+            return;
+        }
+        broadcast(event("state"));
+    }
+
     private void setCameraSteady(String value) {
         if (!value.equals("on") && !value.equals("off")) {
             broadcast(event("error").put("where", "config").put("message", "camera-steady must be on or off"));
@@ -2366,6 +2381,10 @@ public class VoiceService extends Service {
         builder.put("ar_preview", CameraService.arPreviewPath());
         builder.put("ar_occlusion", ArDrawSettings.occlusionOn(this));
         builder.put("ar_steady", ArDrawSettings.steadyOn(this));
+        builder.put("npc_shadow", NpcGroundSettings.shadow);
+        builder.put("npc_feet_trim", NpcGroundSettings.feetTrim);
+        builder.put("npc_light", NpcGroundSettings.light);
+        builder.put("npc_ground_chips", NpcGroundSettings.chips);
         builder.put("camera_steady", CameraSteady.on(this));
         builder.put("debug_log", AppLog.debugLinesOn());
         builder.put("camera_stabilization", CameraSteady.applied);
