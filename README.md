@@ -715,11 +715,12 @@ height of the figure being placed, else of the latest placed one, else the start
 (the starting height), `npc_lean_deg` (the lean of the same figure, degrees, clockwise positive), `npc_state`, `npc_message`, `npc_movable` (a placed figure that drags and pinches still move and
 size), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fills the screen) in `pcphone npc status`.
 
-### 3D figures (several pictures, on the device)
+### 3D figures (several pictures or one 3D file, on the device)
 
 Two kinds of figure, each with its own button in the pane's column. The attach button (unchanged) makes a 2D figure
-from one picture: cut out, it stays flat. The 3D+ button right under it builds a 3D figure once from several pictures
-of the same person or object (up to 24), which is then placed and walked around like any figure. A 2D figure is never
+from one picture: cut out, it stays flat. The 3D+ button right under it builds a 3D figure once, which is then placed
+and walked around like any figure. It takes one of two inputs: a tap picks several pictures of the same person or
+object (up to 24); a long press picks one 3D file (an OBJ or PLY mesh, see 3D file below). A 2D figure is never
 turned into a 3D one inside the app.
 
 - Pick: 3D+ opens Android's photo picker with several pictures (older systems: the document picker with multiple
@@ -742,11 +743,35 @@ turned into a 3D one inside the app.
 - Plug-in point: `FigureBuilder` gets every picture with its angle around and its height and returns the figure's
   views; a future multi-view 3D model plugs in there. `pcphone config figure-builder views|triposr` picks it: `views`
   (the default) is the above; `triposr` builds a TripoSR mesh from the picture nearest the front instead (see below).
+- 3D file (long press on 3D+): the document picker opens (the photo picker shows only pictures) for one OBJ or PLY
+  file; a file that starts with `ply` is read as PLY whatever its name, others need a `.obj` or `.ply` name.
+  - OBJ: `v x y z` with optional vertex colours `r g b` (0 to 1, or 0 to 255), faces of three or more corners
+    (split into triangles) in the forms `i`, `i/t`, `i//n`, `i/t/n`, negative indices too. Textures (`mtllib`,
+    `usemtl`, `vt`, `map_Kd`) are not supported yet: they are ignored (logged) and the vertex colours, else light
+    grey, are used.
+  - PLY: ascii, binary little endian and binary big endian; vertices with x, y, z and optional red, green, blue
+    (uchar, ushort or float); faces with a `vertex_indices` or `vertex_index` list. A Gaussian splat PLY (f_dc_0,
+    opacity, scale_0, rot_0 and no faces) is refused: "This PLY is a Gaussian splat; splats are not supported yet".
+    A point cloud (no faces) is refused too.
+  - Limits: at most 64 MB, 1.5 million triangles and 3 million vertices (larger files are refused, not thinned);
+    empty or broken files are refused with the reason on the thumbnail line ("3D build failed: ...").
+  - Placed upright: up is +y (most files); `pcphone config figure-file-up z` for files that are z-up (some scanners).
+    The front (+z, as in glTF; -y in a z-up file) faces the camera at angle 0. The model is centred on its vertical
+    axis, its lowest point is the feet, and it is scaled to the figure's height like any figure (pinch still sizes it).
+  - Drawn: the mesh is drawn once on the processor (z-buffer, vertex colours, soft light, transparent background)
+    from every 15 degrees around at the heights -15, 0, +30 and +60 degrees, 96 views of one size, as tall as fits 48
+    MB (at most 512 px high, at most 1024 px wide), then the mesh is dropped. A figure whose widest turn is a third of
+    its height gets 512 px (512x171, 32 MB); a cube 304 px (304x430, 48 MB). AR blends them like any 3D figure. Off the main
+    thread with the same progress bar and cancel as pictures (reading is the first 20%).
 - A figure's X, a new picture or the eraser cancels a build still running. Nothing goes to disk or to the AI.
-- Log lines: `npc 3d pictures chosen: N`, `npc 3d build id= pictures= builder=`, `npc views built id= views= size=`,
+- Log lines: `npc 3d pictures chosen: N`, `npc 3d file chosen`, `npc 3d build id= pictures=|file bytes= builder=`,
+  `npc mesh file read id= format= vertices= triangles= colours=`, `npc mesh file: texture ignored ...`,
+  `npc mesh file views id= views= size= mb=`, `figure file up y|z`, `npc views built id= views= size=`,
   `npc 3d built id= views= ms=`, `npc 3d build failed id=`, `figure builder views|triposr`.
-- Status fields: `figure_builder`, `npc_views` (the views of every figure in attach order, for example `1,8`) and
-  `npc_build_pct` (-1 when no build runs), in `pcphone status` and `pcphone npc status`.
+- Status fields: `figure_builder`, `npc_views` (the views of every figure in attach order, for example `1,8`),
+  `npc_build_pct` (-1 when no build runs), `npc_3d_source` (`pictures` or `file`: what the latest 3D build was made
+  from, empty before any), `npc_3d_triangles` (the triangles of its 3D file, 0 for pictures) and `npc_3d_views` (its
+  views once built), in `pcphone status` and `pcphone npc status`; `figure_file_up` in `pcphone status`.
 
 TripoSR builder (`figure-builder triposr`, MIT; see `docs/npc-360.md` for the trial and `licenses/triposr.txt`):
 
