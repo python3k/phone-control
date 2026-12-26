@@ -612,7 +612,7 @@ final class NpcStage {
         buildTrianglesNow = 0;
         buildViewsNow = 0;
         show(State.CUTTING, BUILDING_TEXT);
-        FigureBuilder builder = FigureBuilders.create(kind, cutout, input, MeshFit.stored(context), HullSettings.stored(context));
+        FigureBuilder builder = FigureBuilders.create(kind, cutout, input, MeshFit.stored(context), HullSettings.stored(context), DepthSettings.stored(context));
         AppLog.info("npc 3d build id=" + id + " " + what + " builder=" + buildBuilderNow);
         FigureBuilder.Progress progress = new FigureBuilder.Progress() {
             @Override

@@ -297,9 +297,9 @@ public final class HullCheck {
             && body(voice, "private void setHull(").contains("HullSettings.store(this, HullSettings.TOLERANCE_KEY, tolerance)"));
         expect("status fields", true, voice.contains("builder.put(\"hull_grid\", hull.grid)") && voice.contains("builder.put(\"hull_tolerance\", hull.tolerance)")
             && voice.contains("builder.put(\"npc_3d_builder\", NpcStage.shared.buildBuilder())"));
-        expect("figure-builder accepts hull", true, voice.contains("figure-builder must be views, hull or triposr"));
+        expect("figure-builder accepts hull", true, voice.contains("figure-builder must be views, hull, depth or triposr"));
         String client = read("client/pcphone.js");
-        expect("client help names the hull", true, client.contains("figure-builder views|hull|triposr") && client.contains("hull-grid 64..192")
+        expect("client help names the hull", true, client.contains("figure-builder views|hull|depth|triposr") && client.contains("hull-grid 64..192")
             && client.contains("hull-tolerance 1..4"));
     }
 
@@ -309,11 +309,11 @@ public final class HullCheck {
         List<AngledPicture> pictures = new ArrayList<>();
         pictures.add(new AngledPicture(null, 0, 0));
         FigureInput input = FigureInput.pictures(pictures);
-        expect("hull makes the hull builder", true, FigureBuilders.create(FigureBuilders.Kind.HULL, null, input, MeshFit.Up.Y, HullSettings.defaults()) instanceof HullBuilder);
-        expect("views still the view set", true, FigureBuilders.create(FigureBuilders.Kind.VIEWS, null, input, MeshFit.Up.Y, HullSettings.defaults()) instanceof ViewSetBuilder);
-        expect("triposr still reachable", true, FigureBuilders.create(FigureBuilders.Kind.TRIPOSR, null, input, MeshFit.Up.Y, HullSettings.defaults()) instanceof TriposrBuilder);
+        expect("hull makes the hull builder", true, FigureBuilders.create(FigureBuilders.Kind.HULL, null, input, MeshFit.Up.Y, HullSettings.defaults(), DepthSettings.defaults()) instanceof HullBuilder);
+        expect("views still the view set", true, FigureBuilders.create(FigureBuilders.Kind.VIEWS, null, input, MeshFit.Up.Y, HullSettings.defaults(), DepthSettings.defaults()) instanceof ViewSetBuilder);
+        expect("triposr still reachable", true, FigureBuilders.create(FigureBuilders.Kind.TRIPOSR, null, input, MeshFit.Up.Y, HullSettings.defaults(), DepthSettings.defaults()) instanceof TriposrBuilder);
         expect("a file still goes to the mesh file builder", true, FigureBuilders.create(FigureBuilders.Kind.HULL, null,
-            FigureInput.file("a.obj", 1, () -> null), MeshFit.Up.Y, HullSettings.defaults()) instanceof MeshFileBuilder);
+            FigureInput.file("a.obj", 1, () -> null), MeshFit.Up.Y, HullSettings.defaults(), DepthSettings.defaults()) instanceof MeshFileBuilder);
         String hull = read("src/local/pcphone/HullBuilder.java");
         expect("the hull builder is a builder that cuts out as the views builder", true, hull.contains("implements FigureBuilder")
             && hull.contains("ViewSetBuilder.cutOut(cutout, picture.source.open())") && hull.contains("cutout.release();"));
@@ -323,15 +323,15 @@ public final class HullCheck {
         String stage = read("src/local/pcphone/NpcStage.java");
         expect("the stage builds with the chosen kind and the hull settings", true,
             body(stage, "private void build(FigureInput input, String what, FigureBuilders.Kind kind)")
-                .contains("FigureBuilders.create(kind, cutout, input, MeshFit.stored(context), HullSettings.stored(context))")
+                .contains("FigureBuilders.create(kind, cutout, input, MeshFit.stored(context), HullSettings.stored(context), DepthSettings.stored(context))")
             && body(stage, "void uploadViews(").contains("kind == null ? FigureBuilders.stored(context) : kind"));
     }
 
     private static void sheetChoiceRow() {
         String sheet = read("src/local/pcphone/FigureAnglesSheet.java");
         expect("the row and its choices", true, sheet.contains("static final String BUILD_AS = \"Build as\";")
-            && sheet.contains("{\"Views\", \"Visual hull\", \"Depth fusion (coming)\", \"Brush splats (coming)\"}")
-            && sheet.contains("{FigureBuilders.Kind.VIEWS, FigureBuilders.Kind.HULL, null, null}"));
+            && sheet.contains("{\"Views\", \"Visual hull\", \"Depth fusion\", \"Brush splats (coming)\"}")
+            && sheet.contains("{FigureBuilders.Kind.VIEWS, FigureBuilders.Kind.HULL, FigureBuilders.Kind.DEPTH, null}"));
         String choices = body(sheet, "private static HorizontalScrollView choices(");
         expect("coming choices cannot be picked", true, choices.contains("pill.setEnabled(false);"));
         expect("Build 3D hands on the chosen builder", true, sheet.contains("build.accept(angles, chosen[0]);")

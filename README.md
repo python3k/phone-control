@@ -853,8 +853,8 @@ turned into a 3D one inside the app.
   height, -30 to +60 degrees in 15 degree steps (+ from above, - from below). A file name with `view-DDD` sets the
   angle around (for example `view-090.png`, `x_view-090.png`), `view-DDD-eEE` or `view-DDD-e-EE` the height too
   (`view-090-e30`, `view-000-e-15`); other pictures are spread evenly around in pick order (the first is the front),
-  level. Under the list a "Build as" row picks the builder for this build: Views (the default) or Visual hull (both
-  below); "Depth fusion (coming)" and "Brush splats (coming)" are shown greyed out and cannot be chosen yet. The row
+  level. Under the list a "Build as" row picks the builder for this build: Views (the default), Visual hull or Depth
+  fusion (all below); "Brush splats (coming)" is shown greyed out and cannot be chosen yet. The row
   starts at the stored builder (`figure-builder`); a choice there is for that build only. The sheet always opens after
   picking, also when every angle comes from the file names, so the choice is never skipped. Cancel drops the
   pictures; Build 3D starts the build with the chosen builder.
@@ -868,8 +868,8 @@ turned into a 3D one inside the app.
   processor drawing, so walking around or looking from above never jumps. Where no picture is near the camera's
   height, the nearest ones show as they are (no warp). One picture shows alone from every side.
 - Plug-in point: `FigureBuilder` gets every picture with its angle around and its height and returns the figure's
-  views; a future multi-view 3D model plugs in there. `pcphone config figure-builder views|hull|triposr` sets the
-  stored default: `views` is the above; `hull` the visual hull (below); `triposr` builds a TripoSR mesh from the picture
+  views; a future multi-view 3D model plugs in there. `pcphone config figure-builder views|hull|depth|triposr` sets
+  the stored default: `views` is the above; `hull` the visual hull (below); `depth` the depth fusion (below); `triposr` builds a TripoSR mesh from the picture
   nearest the front instead (see below; reachable only through this setting, not in the sheet).
 - Visual hull (`hull`, "Visual hull" in the sheet): a real 3D shape from all pictures, drawn like a 3D file.
   - Each picture is cut out as for Views and kept at most 512 px on its long side. Level pictures (height 0) are
@@ -896,6 +896,41 @@ turned into a 3D one inside the app.
     written to storage.
   - Measured on this phone in Termux (desktop Java, synthetic 26 views, grid 128): carving 1.4 s, surface 0.4 s,
     drawing the 96 views 5 s, about 100 MB extra at the peak; the cut-outs come on top, as for Views.
+- Depth fusion (`depth`, "Depth fusion" in the sheet): the visual hull refined with the depth a model estimates in
+  every picture, so hollows no outline shows (between an arm and the body, under a bent knee, a seat) are carved too.
+  - Cut-out and carving exactly as for the visual hull (same `hull-grid` and `hull-tolerance`); the hull is the cage
+    the depth must stay in.
+  - Depth per picture: Depth Anything V2 Small (ONNX) on every picture the hull used. The cut-out is laid on a
+    background of the ImageNet mean colour, framed by a 6% margin, resized to 518 px on its long side with both sides
+    multiples of 14, normalised with the ImageNet mean and deviation; the output (relative inverse depth) is sampled
+    back onto the picture. The model is loaded once per build and released right after the last picture.
+  - Making it usable: the model's depth has an unknown scale and shift per picture. The hull is drawn from the same
+    direction (straight on, as the carving), giving where each ray enters it and where it leaves its first solid
+    part; scale and shift are fitted to the entry depth by robust least squares (Tukey weights) inside the silhouette,
+    1.5 voxels away from its edge, so the hollows count as outliers. The fitted depth is then kept between that entry
+    and exit; at the edge, or when the fit fails (a picture with no depth variation, or depth that runs the wrong
+    way), the hull's own entry is used.
+  - Fusion: a truncated signed distance field on the hull's voxel grid. Every picture's depth is integrated along its
+    rays: a voxel in front of the surface counts as outside, one up to 3 voxels behind it as the surface band, deeper
+    ones are hidden and not counted; each count is weighted by how squarely the picture sees that surface (from the
+    slope of its depth). Voxels no picture sees keep the hull; nothing outside the hull is ever added. The field is
+    blurred once and turned into a mesh by the hull's marching tetrahedra; only the largest part is kept.
+  - Colour and views exactly as for the visual hull (the two photos that see each point best, the 96 views), so
+    grounding, AR and both drawing paths work unchanged.
+  - Settings: `pcphone config depth-model FOLDER` (default `/sdcard/models/depth-anything-v2-small`, else the app's
+    own folder `/sdcard/Android/data/local.pcphone/files/depth-anything-v2-small`; the app has no storage permission,
+    so on Android 11 and later the default folder may not be readable while its own folder always is),
+    `depth-precision int8|fp32`: `model_int8.onnx` (27 MB, the default) or `model.onnx` (fp32, 99 MB) is tried first,
+    the other one when it is missing, does not load or fails its first run. Without a readable file the build fails
+    at once with "depth model not found: ..." naming the folders.
+  - Model and license: Depth Anything V2 Small, Apache-2.0, from the upstream Depth-Anything-V2 project
+    (https://github.com/DepthAnything/Depth-Anything-V2), in the onnx-community ONNX export. It is not bundled in the
+    APK and never downloaded by the app: it is read from the folder above. Only the Small model is Apache-2.0; the
+    larger Depth Anything V2 models are under a non-commercial license and are not supported.
+  - Expected on the phone for 26 pictures (not yet measured): about 0.5 to 1.5 s per picture for the model at 518 px
+    on 4 threads, so 15 to 40 s for the depth, plus the visual hull's own time (carving, surface, the 96 views); the
+    fusion itself adds about a second. Memory on top of the hull: the model session (roughly 60 to 150 MB native
+    while it runs, released after) and two float arrays the size of the grid (about 10 MB at grid 128).
 - 3D file (long press on 3D+): the document picker opens (the photo picker shows only pictures) for one OBJ or PLY
   file; a file that starts with `ply` is read as PLY whatever its name, others need a `.obj` or `.ply` name.
   - OBJ: `v x y z` with optional vertex colours `r g b` (0 to 1, or 0 to 255), faces of three or more corners
@@ -920,12 +955,16 @@ turned into a 3D one inside the app.
 - Log lines: `npc 3d pictures chosen: N`, `npc 3d file chosen`, `npc 3d build id= pictures=|file bytes= builder=`,
   `npc mesh file read id= format= vertices= triangles= colours=`, `npc mesh file: texture ignored ...`,
   `npc mesh file views id= views= size= mb=`, `figure file up y|z`, `npc views built id= views= size=`,
-  `npc 3d built id= views= ms=`, `npc 3d build failed id=`, `figure builder views|hull|triposr`,
+  `npc 3d built id= views= ms=`, `npc 3d build failed id=`, `figure builder views|hull|depth|triposr`,
   `npc hull grid=NXxNYxNZ voxels kept= triangles= views used= of tolerance= ms=`,
   `npc hull stages ms cut= carve= surface= draw= size= mb=`, `npc hull fitted|left out azimuth elevation turn fit`,
-  `npc hull: no subject in picture N`, `hull setting grid|tolerance N`.
-- Status fields: `figure_builder` (the stored default), `hull_grid`, `hull_tolerance`, `npc_3d_builder` (the builder of
-  the latest 3D build: `views`, `hull`, `triposr` or `file`), `npc_views` (the views of every figure in attach order, for example `1,8`),
+  `npc hull: no subject in picture N`, `hull setting grid|tolerance N`,
+  `npc depth model loaded int8|fp32 FILE ms= input=`, `npc depth view azimuth= elevation= ms= fit=ok|failed scale=
+  rms_voxels= deeper_px= native_mb= java_mb=`, `npc depth views= of model=int8|fp32 ms_per_view= fit_rms= fitted= carved_voxels= triangles=
+  grid= ms=`, `npc depth stages ms cut= carve= depth= surface= draw= size= mb= native_mb=`, `npc depth model released`,
+  `depth setting model|precision VALUE`.
+- Status fields: `figure_builder` (the stored default), `hull_grid`, `hull_tolerance`, `depth_model`, `depth_precision`,
+  `npc_3d_builder` (the builder of the latest 3D build: `views`, `hull`, `depth`, `triposr` or `file`), `npc_views` (the views of every figure in attach order, for example `1,8`),
   `npc_build_pct` (-1 when no build runs), `npc_3d_source` (`pictures` or `file`: what the latest 3D build was made
   from, empty before any), `npc_3d_triangles` (the triangles of its 3D file, 0 for pictures) and `npc_3d_views` (its
   views once built), in `pcphone status` and `pcphone npc status`; `figure_file_up` in `pcphone status`.

@@ -21,8 +21,8 @@ import java.util.function.BiConsumer;
 
 // The 3D+ angle sheet (layout C1): one row per picked picture, numbered in pick order, with where it was taken from
 // around the figure (15 degree steps) and its height (-30 to +60), prefilled from the file names or spread evenly
-// (ViewAngles). A "Build as" row under it picks the builder for this build (Views, Visual hull; Depth fusion and Brush
-// splats are shown as coming and cannot be chosen), starting at the stored one. Build 3D hands the angles and the
+// (ViewAngles). A "Build as" row under it picks the builder for this build (Views, Visual hull, Depth fusion; Brush
+// splats is shown as coming and cannot be chosen), starting at the stored one. Build 3D hands the angles and the
 // builder on; Cancel drops the pictures.
 final class FigureAnglesSheet {
 
@@ -30,8 +30,8 @@ final class FigureAnglesSheet {
     static final String HINT = "around: 0 = front, 90 = its left, 180 = back. height: + = from above, - = from below.";
     static final String BUILD = "Build 3D";
     static final String BUILD_AS = "Build as";
-    static final String[] CHOICES = {"Views", "Visual hull", "Depth fusion (coming)", "Brush splats (coming)"};
-    static final FigureBuilders.Kind[] CHOICE_KINDS = {FigureBuilders.Kind.VIEWS, FigureBuilders.Kind.HULL, null, null};
+    static final String[] CHOICES = {"Views", "Visual hull", "Depth fusion", "Brush splats (coming)"};
+    static final FigureBuilders.Kind[] CHOICE_KINDS = {FigureBuilders.Kind.VIEWS, FigureBuilders.Kind.HULL, FigureBuilders.Kind.DEPTH, null};
     private static final int SHEET = Color.parseColor("#1E1E2C");
     private static final int TEXT = Color.WHITE;
     private static final int HINT_COLOUR = Color.parseColor("#8A8AA8");

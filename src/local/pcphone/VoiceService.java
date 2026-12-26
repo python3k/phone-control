@@ -1621,6 +1621,8 @@ public class VoiceService extends Service {
             setViewFade(trimmed.substring("config npc-view-fade ".length()).trim());
         } else if (trimmed.startsWith("config figure-file-up ")) {
             setFigureFileUp(trimmed.substring("config figure-file-up ".length()).trim());
+        } else if (trimmed.startsWith("config depth-")) {
+            setDepth(trimmed.substring("config depth-".length()).trim());
         } else if (trimmed.startsWith("config hull-")) {
             setHull(trimmed.substring("config hull-".length()).trim());
         } else if (trimmed.startsWith("config mesh-")) {
@@ -2020,11 +2022,11 @@ public class VoiceService extends Service {
         broadcast(event("state"));
     }
 
-    // config figure-builder views|hull|triposr: how the 3D+ button turns pictures into a 3D figure by default.
+    // config figure-builder views|hull|depth|triposr: how the 3D+ button turns pictures into a 3D figure by default.
     private void setFigureBuilder(String value) {
         FigureBuilders.Kind kind = FigureBuilders.Kind.of(value);
         if (kind == null) {
-            broadcast(event("error").put("where", "config").put("message", "figure-builder must be views, hull or triposr"));
+            broadcast(event("error").put("where", "config").put("message", "figure-builder must be views, hull, depth or triposr"));
             return;
         }
         FigureBuilders.store(this, kind);
@@ -2106,6 +2108,36 @@ public class VoiceService extends Service {
             return;
         }
         AppLog.info("mesh setting " + parts[0] + " " + value);
+        broadcast(event("state"));
+    }
+
+    // config depth-model FOLDER | depth-precision int8|fp32: where the depth fusion builder reads Depth Anything V2 Small
+    // and which of its files it tries first.
+    private void setDepth(String rest) {
+        String[] parts = rest.split("\\s+", 2);
+        String value = parts.length > 1 ? parts[1].trim() : "";
+        String error = null;
+        if (parts[0].equals("model")) {
+            if (value.isEmpty()) {
+                error = "depth-model needs a folder";
+            } else {
+                DepthSettings.store(this, DepthSettings.MODEL_KEY, value);
+            }
+        } else if (parts[0].equals("precision")) {
+            DepthSettings.Precision precision = DepthSettings.Precision.of(value);
+            if (precision == null) {
+                error = "depth-precision must be int8 or fp32";
+            } else {
+                DepthSettings.store(this, DepthSettings.PRECISION_KEY, precision.code());
+            }
+        } else {
+            error = "say config depth-model or depth-precision";
+        }
+        if (error != null) {
+            broadcast(event("error").put("where", "config").put("message", error));
+            return;
+        }
+        AppLog.info("depth setting " + parts[0] + " " + value);
         broadcast(event("state"));
     }
 
@@ -2576,6 +2608,9 @@ public class VoiceService extends Service {
         HullSettings hull = HullSettings.stored(this);
         builder.put("hull_grid", hull.grid);
         builder.put("hull_tolerance", hull.tolerance);
+        DepthSettings depth = DepthSettings.stored(this);
+        builder.put("depth_model", depth.folder);
+        builder.put("depth_precision", depth.precision.code());
         builder.put("npc_view_fade", ViewBlend.fade);
         builder.put("npc_views", NpcStage.shared.viewCountsText());
         builder.put("npc_build_pct", NpcStage.shared.buildPercent());

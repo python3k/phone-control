@@ -32,39 +32,78 @@ final class HullBuilder implements FigureBuilder {
     public NpcFigure build(long id, FigureInput input, Progress progress) throws Exception {
         long started = SystemClock.elapsedRealtime();
         List<AngledPicture> pictures = input.pictures;
-        List<HullView> views = new ArrayList<>();
-        for (int i = 0; i < pictures.size(); i++) {
-            stopIfCancelled(progress);
-            AngledPicture picture = pictures.get(i);
-            Bitmap cut = ViewSetBuilder.cutOut(cutout, picture.source.open());
-            if (cut == null) {
-                AppLog.info("npc hull: no subject in picture " + (i + 1));
-            } else {
-                views.add(small(cut, picture.azimuthDegrees, picture.elevationDegrees));
-            }
-            progress.at((i + 1) * CUT_PERCENT / pictures.size(), 100);
-        }
-        cutout.release();
-        if (views.isEmpty()) {
-            throw new IOException("no subject found in the pictures");
-        }
+        List<HullView> views = cutViews(cutout, pictures, progress, CUT_PERCENT, "npc hull");
         long cutAt = SystemClock.elapsedRealtime();
-        HullCarver.Result carved = HullCarver.carve(views, settings.grid, settings.tolerance, (done, total) -> {
-            stopIfCancelled(progress);
-            progress.at(CUT_PERCENT + done * (CARVE_PERCENT - CUT_PERCENT) / total, 100);
-        });
+        HullCarver.Result carved = carve(views, settings, progress, CUT_PERCENT, CARVE_PERCENT, "npc hull");
         HullGrid grid = carved.grid;
         int kept = grid.keptCount(carved.tolerance);
-        for (String note : carved.notes) {
-            AppLog.info("npc hull " + note);
-        }
         long carvedAt = SystemClock.elapsedRealtime();
         float[] field = grid.smoothed(carved.tolerance);
         Mesh mesh = HullSurface.extract(field, grid);
         field = null;
         progress.at(SURFACE_PERCENT, 100);
         long surfaceAt = SystemClock.elapsedRealtime();
-        HullPaint paint = new HullPaint(mesh, carved.views, grid.voxel);
+        Drawn drawn = drawViews(mesh, carved.views, grid.voxel, progress, SURFACE_PERCENT);
+        long drawnAt = SystemClock.elapsedRealtime();
+        AppLog.info(String.format(Locale.ROOT, "npc hull grid=%dx%dx%d voxels kept=%d triangles=%d views used=%d of %d tolerance=%d ms=%d",
+            grid.nx, grid.ny, grid.nz, kept, mesh.triangleCount(), carved.views.size(), pictures.size(), carved.tolerance, drawnAt - started));
+        AppLog.info(String.format(Locale.ROOT, "npc hull stages ms cut=%d carve=%d surface=%d draw=%d size=%dx%d mb=%d",
+            cutAt - started, carvedAt - cutAt, surfaceAt - carvedAt, drawnAt - surfaceAt, drawn.width, drawn.height,
+            MeshFileBuilder.viewBytes(drawn.width, drawn.height, drawn.views.size()) >> 20));
+        return new NpcFigure(id, drawn.views);
+    }
+
+    // The 3D file's views drawn from a painted mesh, with their size.
+    static final class Drawn {
+        final List<NpcFigure.View> views;
+        final int width;
+        final int height;
+
+        Drawn(List<NpcFigure.View> views, int width, int height) {
+            this.views = views;
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    // Every picture cut out and made small (the progress runs to toPercent); the cut-out model is released after.
+    static List<HullView> cutViews(NpcCutout cutout, List<AngledPicture> pictures, Progress progress, int toPercent, String log)
+        throws Exception {
+        List<HullView> views = new ArrayList<>();
+        for (int i = 0; i < pictures.size(); i++) {
+            stopIfCancelled(progress);
+            AngledPicture picture = pictures.get(i);
+            Bitmap cut = ViewSetBuilder.cutOut(cutout, picture.source.open());
+            if (cut == null) {
+                AppLog.info(log + ": no subject in picture " + (i + 1));
+            } else {
+                views.add(small(cut, picture.azimuthDegrees, picture.elevationDegrees));
+            }
+            progress.at((i + 1) * toPercent / pictures.size(), 100);
+        }
+        cutout.release();
+        if (views.isEmpty()) {
+            throw new IOException("no subject found in the pictures");
+        }
+        return views;
+    }
+
+    static HullCarver.Result carve(List<HullView> views, HullSettings settings, Progress progress, int fromPercent, int toPercent, String log)
+        throws IOException {
+        HullCarver.Result carved = HullCarver.carve(views, settings.grid, settings.tolerance, (done, total) -> {
+            stopIfCancelled(progress);
+            progress.at(fromPercent + done * (toPercent - fromPercent) / total, 100);
+        });
+        for (String note : carved.notes) {
+            AppLog.info(log + " " + note);
+        }
+        return carved;
+    }
+
+    // The mesh painted from the views (HullPaint) and drawn at the 3D file's angles and sizes; the progress runs from
+    // fromPercent to 100.
+    static Drawn drawViews(Mesh mesh, List<HullView> views, double voxel, Progress progress, int fromPercent) throws IOException {
+        HullPaint paint = new HullPaint(mesh, views, voxel);
         MeshRaster raster = new MeshRaster(mesh);
         double[][] angles = MeshFileBuilder.viewAngles();
         int[] frame = MeshFileBuilder.viewSize(height -> raster.widthFor(height, MeshFileBuilder.ELEVATIONS), angles.length);
@@ -78,7 +117,7 @@ final class HullBuilder implements FigureBuilder {
                 MeshRaster.Picture picture = raster.draw(angles[i][0], angles[i][1], height, width, paint);
                 drawn.add(new NpcFigure.View(angles[i][0], angles[i][1],
                     Bitmap.createBitmap(picture.argb, picture.width, picture.height, Bitmap.Config.ARGB_8888)));
-                progress.at(SURFACE_PERCENT + (i + 1) * (100 - SURFACE_PERCENT) / angles.length, 100);
+                progress.at(fromPercent + (i + 1) * (100 - fromPercent) / angles.length, 100);
             }
             done = true;
         } finally {
@@ -88,16 +127,10 @@ final class HullBuilder implements FigureBuilder {
                 }
             }
         }
-        long drawnAt = SystemClock.elapsedRealtime();
-        AppLog.info(String.format(Locale.ROOT, "npc hull grid=%dx%dx%d voxels kept=%d triangles=%d views used=%d of %d tolerance=%d ms=%d",
-            grid.nx, grid.ny, grid.nz, kept, mesh.triangleCount(), carved.views.size(), pictures.size(), carved.tolerance, drawnAt - started));
-        AppLog.info(String.format(Locale.ROOT, "npc hull stages ms cut=%d carve=%d surface=%d draw=%d size=%dx%d mb=%d",
-            cutAt - started, carvedAt - cutAt, surfaceAt - carvedAt, drawnAt - surfaceAt, width, height,
-            MeshFileBuilder.viewBytes(width, height, drawn.size()) >> 20));
-        return new NpcFigure(id, drawn);
+        return new Drawn(drawn, width, height);
     }
 
-    private static void stopIfCancelled(Progress progress) throws IOException {
+    static void stopIfCancelled(Progress progress) throws IOException {
         if (progress.cancelled()) {
             throw new IOException("cancelled");
         }

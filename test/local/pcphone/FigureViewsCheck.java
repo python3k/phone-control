@@ -220,7 +220,7 @@ public final class FigureViewsCheck {
         String builders = read("src/local/pcphone/FigureBuilders.java");
         expect("stored default is views", true, body(builders, "static Kind stored(").contains("getString(KEY, Kind.VIEWS.code())"));
         expect("triposr makes the TripoSR builder, else the view set", true,
-            body(builders, "static FigureBuilder create(Kind kind, NpcCutout cutout, FigureInput input, MeshFit.Up up, HullSettings hull)").contains("case TRIPOSR:\n                return new TriposrBuilder(cutout);\n            default:\n                return new ViewSetBuilder(cutout);"));
+            body(builders, "static FigureBuilder create(Kind kind, NpcCutout cutout, FigureInput input, MeshFit.Up up, HullSettings hull, DepthSettings depth)").contains("case TRIPOSR:\n                return new TriposrBuilder(cutout);\n            default:\n                return new ViewSetBuilder(cutout);"));
         expect("both are builders", true, read("src/local/pcphone/TriposrBuilder.java").contains("implements FigureBuilder")
             && read("src/local/pcphone/ViewSetBuilder.java").contains("implements FigureBuilder"));
         expect("the interface gets every picture with its angles", true, read("src/local/pcphone/FigureBuilder.java")
@@ -241,7 +241,7 @@ public final class FigureViewsCheck {
         String upload = body(stage, "void uploadViews(");
         String build = body(stage, "private void build(FigureInput input, String what, FigureBuilders.Kind kind)");
         expect("built by the chosen builder on the worker", true, upload.contains("build(FigureInput.pictures(angled)")
-            && build.contains("FigureBuilders.create(kind, cutout, input, MeshFit.stored(context), HullSettings.stored(context))")
+            && build.contains("FigureBuilders.create(kind, cutout, input, MeshFit.stored(context), HullSettings.stored(context), DepthSettings.stored(context))")
             && build.contains("builder.build(id, input, progress)") && build.contains("worker.execute("));
         expect("pictures decoded no taller than the view cap", true, upload.contains("decode(resolver, picture, VIEW_MAX_WIDTH, VIEW_MAX_HEIGHT)"));
         expect("the U2-Net model is released after the build", true, build.contains("} finally {\n                cutout.release();"));

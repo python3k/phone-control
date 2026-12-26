@@ -5,17 +5,18 @@ import android.content.Context;
 import java.util.List;
 import java.util.Locale;
 
-// Which FigureBuilder makes 3D figures (pcphone config figure-builder views|hull|triposr, the stored default; the
-// angle sheet's "Build as" row picks one for a single build): views (the default) keeps the pictures as views around
-// the figure; hull carves a visual hull from their silhouettes and paints it from them (HullBuilder); triposr builds
-// a TripoSR mesh from the picture nearest the front. A 3D file (OBJ or PLY) is not a choice: it always goes to
+// Which FigureBuilder makes 3D figures (pcphone config figure-builder views|hull|depth|triposr, the stored default;
+// the angle sheet's "Build as" row picks one for a single build): views (the default) keeps the pictures as views
+// around the figure; hull carves a visual hull from their silhouettes and paints it from them (HullBuilder); depth
+// refines that hull with each picture's estimated depth (DepthFusionBuilder); triposr builds a TripoSR mesh from the
+// picture nearest the front. A 3D file (OBJ or PLY) is not a choice: it always goes to
 // MeshFileBuilder.
 final class FigureBuilders {
 
     static final String KEY = "figure_builder";
 
     enum Kind {
-        VIEWS, HULL, TRIPOSR;
+        VIEWS, HULL, DEPTH, TRIPOSR;
 
         String code() {
             return name().toLowerCase(Locale.ROOT);
@@ -48,17 +49,19 @@ final class FigureBuilders {
     }
 
     static FigureBuilder create(Kind kind, NpcCutout cutout, FigureInput input, MeshFit.Up up) {
-        return create(kind, cutout, input, up, HullSettings.defaults());
+        return create(kind, cutout, input, up, HullSettings.defaults(), DepthSettings.defaults());
     }
 
     // A 3D file always goes to MeshFileBuilder (up: its up axis); pictures to the chosen kind.
-    static FigureBuilder create(Kind kind, NpcCutout cutout, FigureInput input, MeshFit.Up up, HullSettings hull) {
+    static FigureBuilder create(Kind kind, NpcCutout cutout, FigureInput input, MeshFit.Up up, HullSettings hull, DepthSettings depth) {
         if (input.isFile()) {
             return new MeshFileBuilder(up);
         }
         switch (kind) {
             case HULL:
                 return new HullBuilder(cutout, hull);
+            case DEPTH:
+                return new DepthFusionBuilder(cutout, hull, depth);
             case TRIPOSR:
                 return new TriposrBuilder(cutout);
             default:

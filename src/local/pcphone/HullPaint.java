@@ -154,52 +154,6 @@ final class HullPaint implements MeshRaster.Surface {
 
     // The nearest depth of the hull at every pixel of the view (-Float.MAX_VALUE where it shows nothing).
     static float[] depthMap(Mesh mesh, HullView view) {
-        int width = view.width;
-        int height = view.height;
-        float[] map = new float[width * height];
-        java.util.Arrays.fill(map, -Float.MAX_VALUE);
-        float[] p = mesh.positions;
-        int count = mesh.vertexCount();
-        float[] sx = new float[count];
-        float[] sy = new float[count];
-        float[] sd = new float[count];
-        for (int v = 0; v < count; v++) {
-            double toward = view.toward(p[v * 3], p[v * 3 + 2]);
-            sx[v] = (float) view.pixelX(view.u(p[v * 3], p[v * 3 + 2]));
-            sy[v] = (float) view.pixelY(view.v(p[v * 3 + 1], toward));
-            sd[v] = (float) view.depth(p[v * 3 + 1], toward);
-        }
-        int[] t = mesh.triangles;
-        for (int i = 0; i < t.length; i += 3) {
-            int a = t[i];
-            int b = t[i + 1];
-            int c = t[i + 2];
-            float area = (sy[b] - sy[c]) * (sx[a] - sx[c]) + (sx[c] - sx[b]) * (sy[a] - sy[c]);
-            if (Math.abs(area) < 1e-9f) {
-                continue;
-            }
-            int left = Math.max(0, (int) Math.floor(Math.min(sx[a], Math.min(sx[b], sx[c]))));
-            int right = Math.min(width - 1, (int) Math.ceil(Math.max(sx[a], Math.max(sx[b], sx[c]))));
-            int up = Math.max(0, (int) Math.floor(Math.min(sy[a], Math.min(sy[b], sy[c]))));
-            int down = Math.min(height - 1, (int) Math.ceil(Math.max(sy[a], Math.max(sy[b], sy[c]))));
-            for (int y = up; y <= down; y++) {
-                float py = y + 0.5f;
-                for (int x = left; x <= right; x++) {
-                    float px = x + 0.5f;
-                    float w0 = ((sy[b] - sy[c]) * (px - sx[c]) + (sx[c] - sx[b]) * (py - sy[c])) / area;
-                    float w1 = ((sy[c] - sy[a]) * (px - sx[c]) + (sx[a] - sx[c]) * (py - sy[c])) / area;
-                    float w2 = 1 - w0 - w1;
-                    if (w0 < -1e-5f || w1 < -1e-5f || w2 < -1e-5f) {
-                        continue;
-                    }
-                    float depth = w0 * sd[a] + w1 * sd[b] + w2 * sd[c];
-                    int at = y * width + x;
-                    if (depth > map[at]) {
-                        map[at] = depth;
-                    }
-                }
-            }
-        }
-        return map;
+        return HullDepthMaps.nearest(mesh, view, HullDepthMaps.Facing.ANY);
     }
 }
