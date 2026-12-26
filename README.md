@@ -439,9 +439,17 @@ How to use it:
 8. Long press on a placed figure removes it, fixed or not.
 9. Pinch with two fingers on the picture to zoom (1x to 4x); a small "2.0x" label shows while pinching and fades. A
    pinch never counts as a tap, so it never places or moves a figure. There are no zoom buttons.
-10. The last button in the pane's column (a phone with a curved arrow) turns the conversation page to landscape; tap
+10. The button with a phone and a curved arrow turns the conversation page to landscape; tap
     it again for portrait. While one is chosen, auto-rotate is ignored. The camera, AR and the figure stay through the
     turn. In a low landscape pane the buttons wrap into two or three columns.
+11. The last button in the pane's column (four corners pointing out) makes the camera pane fill the whole screen,
+    edge to edge: the title bar, the chat list, the input row and Android's status and navigation bars go (a swipe
+    from an edge shows the bars briefly). The pane's buttons, the AR chip and corner symbol, the tray, "Fix here", the
+    zoom label, vision boxes and draw API shapes stay, laid out for the bigger pane, and taps, pinch and long press
+    work as before. The button then shows four corners pointing in; tap it, or use Back, to return to the page (Back
+    in full screen only does that). The camera starts inside the page as before. Full screen ends by itself when the
+    camera turns off, the conversation changes or the keyboard shows. It is only a layout change: the camera, AR and
+    the figures carry on, and the rotate button works in both views.
 
 One figure is movable at a time: the latest placed one. Picking a new photo while it is still movable replaces it (it
 goes at once); a fixed figure stays where it is, for good, and the new one becomes the movable one once placed.
@@ -491,7 +499,8 @@ How it works:
 
 Commands: `pcphone npc status|clear|height M`. Status fields: `npc_pending`, `npc_placed`, `npc_cutout_ms` (also in
 `pcphone status`), plus `npc_height_m`, `npc_state`, `npc_message`, `npc_movable` (a placed figure that taps can move
-or unlock), `npc_locked` (it is fixed) and `camera_zoom` (the pane's pinch zoom) in `pcphone npc status`.
+or unlock), `npc_locked` (it is fixed), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fills the screen) in
+`pcphone npc status`.
 
 Known limits: one figure per upload; only the latest placed figure can be moved; the cut-out keeps every salient thing in
 busy pictures; feet go where you tap, so tap the floor; the figure is flat (a billboard), with no shadow or occlusion;

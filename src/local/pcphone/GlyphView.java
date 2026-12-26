@@ -9,7 +9,7 @@ import android.view.View;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ROTATE }
+    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ROTATE, FULLSCREEN, FULLSCREEN_EXIT }
 
     private static final float GRID = 24f;
     private static final float LIT_BULB_RADIUS = 2.1f;
@@ -152,6 +152,10 @@ final class GlyphView extends View {
             drawPersonAdd(canvas);
         } else if (glyph == Glyph.ROTATE) {
             drawRotate(canvas);
+        } else if (glyph == Glyph.FULLSCREEN) {
+            drawFullscreen(canvas, false);
+        } else if (glyph == Glyph.FULLSCREEN_EXIT) {
+            drawFullscreen(canvas, true);
         } else if (glyph == Glyph.TRANSLATE) {
             drawTranslate(canvas, true);
         } else if (glyph == Glyph.TRANSLATE_OFF) {
@@ -457,6 +461,34 @@ final class GlyphView extends View {
         head.lineTo(17.01f, 11.02f);
         head.close();
         canvas.drawPath(head, fill);
+    }
+
+    // Camera full screen (mockup P1_IN_COLUMN): four corners pointing out; leaving it, the same corners pointing in.
+    private void drawFullscreen(Canvas canvas, boolean leaving) {
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        stroke.setStrokeWidth(2.2f);
+        float edgeNear = 4f;
+        float edgeFar = 20f;
+        float innerNear = 9.5f;
+        float innerFar = 14.5f;
+        float cornerNear = leaving ? innerNear : edgeNear;
+        float cornerFar = leaving ? innerFar : edgeFar;
+        float armNear = leaving ? edgeNear : innerNear;
+        float armFar = leaving ? edgeFar : innerFar;
+        Path corners = new Path();
+        corners.moveTo(armNear, cornerNear);
+        corners.lineTo(cornerNear, cornerNear);
+        corners.lineTo(cornerNear, armNear);
+        corners.moveTo(armFar, cornerNear);
+        corners.lineTo(cornerFar, cornerNear);
+        corners.lineTo(cornerFar, armNear);
+        corners.moveTo(cornerFar, armFar);
+        corners.lineTo(cornerFar, cornerFar);
+        corners.lineTo(armFar, cornerFar);
+        corners.moveTo(armNear, cornerFar);
+        corners.lineTo(cornerNear, cornerFar);
+        corners.lineTo(cornerNear, armFar);
+        canvas.drawPath(corners, stroke);
     }
 
     // Vision transcription (mockup V1_SCAN): a small picture, a sun and mountains, inside four scan-corner brackets.

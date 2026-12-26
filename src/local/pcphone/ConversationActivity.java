@@ -110,6 +110,9 @@ public class ConversationActivity extends Activity {
     private View npcButton;
     private PaneButtonColumn paneButtons;
     private View rotateButton;
+    private View fullscreenButton;
+    private GlyphView fullscreenIcon;
+    private final PaneFullscreen fullscreen = new PaneFullscreen();
     private TextView npcFix;
     private TextView zoomLabel;
     private final PaneZoom paneZoom = new PaneZoom();
@@ -232,17 +235,33 @@ public class ConversationActivity extends Activity {
             menu.setTranslationX(-menuWidth);
         }
         showRotateButton();
+        if (fullscreen.on()) {
+            ImmersiveWindow.apply(getWindow(), true);
+        }
         AppLog.info("conversation page turned " + (changed.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ? "landscape" : "portrait"));
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && fullscreen.on()) {
+            ImmersiveWindow.apply(getWindow(), true);
+        }
     }
 
     @Override
     protected void onDestroy() {
         AppLog.info("conversation page closed");
+        fullscreen.leave(PaneFullscreen.Leave.PAGE_CLOSED);
         super.onDestroy();
     }
 
     @Override
     public void onBackPressed() {
+        if (fullscreen.backTaken()) {
+            showFullscreen(PaneFullscreen.Leave.BACK);
+            return;
+        }
         if (menuOpen) {
             slideMenu(false);
             return;
@@ -290,7 +309,7 @@ public class ConversationActivity extends Activity {
         bubbleActions.touched(event);
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                dragging = !menuOpen && event.getX() < dp(EDGE_DP);
+                dragging = !menuOpen && !fullscreen.on() && event.getX() < dp(EDGE_DP);
                 dragStartX = event.getX();
                 if (dragging) {
                     scrim.setVisibility(View.VISIBLE);
@@ -321,6 +340,7 @@ public class ConversationActivity extends Activity {
 
     private void keyboardShown(boolean shown) {
         if (shown) {
+            leaveFullscreen(PaneFullscreen.Leave.KEYBOARD);
             keepLatestInView();
         }
         page.fold(shown, () -> {
@@ -707,6 +727,11 @@ public class ConversationActivity extends Activity {
         rotateButton = roundButton(rotateIcon, "Turn the page to landscape");
         rotateButton.setOnClickListener(view -> toggleOrientation());
         buttons.addButton(rotateButton);
+        fullscreenIcon = new GlyphView(this);
+        fullscreenIcon.setGlyph(GlyphView.Glyph.FULLSCREEN);
+        fullscreenButton = roundButton(fullscreenIcon, "Camera full screen");
+        fullscreenButton.setOnClickListener(view -> toggleFullscreen());
+        buttons.addButton(fullscreenButton);
         FrameLayout.LayoutParams right = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         right.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
         right.setMarginEnd(dp(12));
@@ -889,6 +914,45 @@ public class ConversationActivity extends Activity {
         }
         boolean landscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         rotateButton.setContentDescription(landscape ? "Turn the page to portrait" : "Turn the page to landscape");
+    }
+
+    // Full screen is only a layout change: the same pane, camera feed, AR session and figures, at the whole screen's size.
+    private void toggleFullscreen() {
+        if (fullscreen.toggle(cameraPane.getVisibility() == View.VISIBLE)) {
+            showFullscreen(PaneFullscreen.Leave.BUTTON);
+        }
+    }
+
+    private void leaveFullscreen(PaneFullscreen.Leave why) {
+        if (fullscreen.leave(why)) {
+            showFullscreen(why);
+        }
+    }
+
+    private void showFullscreen(PaneFullscreen.Leave why) {
+        boolean on = fullscreen.on();
+        if (on) {
+            if (menuOpen) {
+                slideMenu(false);
+            }
+            hideKeyboard();
+        }
+        page.fillWithPane(on);
+        ImmersiveWindow.apply(getWindow(), on);
+        fullscreenIcon.setGlyph(on ? GlyphView.Glyph.FULLSCREEN_EXIT : GlyphView.Glyph.FULLSCREEN);
+        fullscreenButton.setContentDescription(on ? "Leave camera full screen" : "Camera full screen");
+        AppLog.info("camera pane " + (on ? "full screen" : "back in the page") + " (" + PaneFullscreen.reason(why) + ")");
+    }
+
+    private void hideKeyboard() {
+        View focused = getCurrentFocus();
+        InputMethodManager keyboard = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (keyboard != null) {
+            keyboard.hideSoftInputFromWindow(root.getWindowToken(), 0);
+        }
+        if (focused != null) {
+            focused.clearFocus();
+        }
     }
 
     // The cut-out waiting to be placed (with an X to discard it) and its state, at the pane's bottom left.
@@ -1076,6 +1140,7 @@ public class ConversationActivity extends Activity {
             CameraService.previewSinks.add(cameraSink);
             DrawingBoard.shared.attach(DrawTarget.CAMERA_CHAT, cameraDrawing);
         } else {
+            leaveFullscreen(PaneFullscreen.Leave.CAMERA_OFF);
             CameraService.previewSinks.remove(cameraSink);
             DrawingBoard.shared.detach(DrawTarget.CAMERA_CHAT, cameraDrawing);
             cameraView.setImageDrawable(null);
@@ -1143,7 +1208,7 @@ public class ConversationActivity extends Activity {
     // Puts the cursor back in the main message box when the user was working there (after sending, after a re-render),
     // unless a thread reply box has the cursor.
     private void keepMainInputFocus() {
-        if (mainInputActive && input.isEnabled() && focusedThreadInput() == null && !input.hasFocus()) {
+        if (mainInputActive && !fullscreen.on() && input.isEnabled() && focusedThreadInput() == null && !input.hasFocus()) {
             input.requestFocus();
         }
     }
@@ -1295,6 +1360,9 @@ public class ConversationActivity extends Activity {
             unseenMessages = false;
         }
         boolean switching = shownSession == null || session == null || !shownSession.id.equals(session.id);
+        if (PaneFullscreen.conversationChanged(shownSession == null ? null : shownSession.id, session == null ? null : session.id)) {
+            leaveFullscreen(PaneFullscreen.Leave.CONVERSATION_CHANGED);
+        }
         if (switching) {
             saveDrafts();
             history = null;

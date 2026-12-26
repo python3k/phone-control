@@ -57,7 +57,8 @@ final class NpcCommand {
                 .put("npc_pending", stage.pendingNow()).put("npc_placed", stage.placedCount())
                 .put("npc_cutout_ms", stage.cutoutMs()).put("npc_height_m", stage.heightM())
                 .put("npc_state", stage.state().name().toLowerCase(java.util.Locale.ROOT)).put("npc_message", stage.message())
-                .put("npc_movable", stage.movableNow()).put("npc_locked", stage.lockedNow()).put("camera_zoom", CameraService.pinchZoom);
+                .put("npc_movable", stage.movableNow()).put("npc_locked", stage.lockedNow()).put("camera_zoom", CameraService.pinchZoom)
+                .put("pane_fullscreen", PaneFullscreen.shown);
             if (error != null) {
                 status.put("error", error);
             }

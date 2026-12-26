@@ -146,7 +146,7 @@ public final class NpcCheck {
         expect("result goes to the cut-out", true, body(page, "protected void onActivityResult(").contains("NpcStage.shared.upload(data.getData())"));
         String pane = body(page, "private View cameraPane()");
         expect("button in the pane column", true, pane.contains("buttons.addButton(npcButton);"));
-        expect("seven buttons in the column", 7, count(pane, "buttons.addButton("));
+        expect("eight buttons in the column", 8, count(pane, "buttons.addButton("));
         expect("the column counts its own buttons", false, page.contains("PANE_BUTTONS"));
         expect("thumbnail tray in the pane", true, pane.contains("cameraPane.addView(npcTray()"));
         expect("X discards the waiting figure", true, body(page, "private View npcTray()").contains("NpcStage.shared.discardPending()"));
