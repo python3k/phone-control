@@ -60,6 +60,12 @@ final class PictureFit {
         return fit == null ? null : fit.zoomed(zoom, viewWidth, viewHeight);
     }
 
+    // As above, then steadied (ArSteady): steady is the shift (across, down shares) and the crop zoom, or null.
+    static PictureFit shown(int viewWidth, int viewHeight, int border, int pictureWidth, int pictureHeight, float[] window, float zoom, float[] steady) {
+        PictureFit fit = shown(viewWidth, viewHeight, border, pictureWidth, pictureHeight, window, zoom);
+        return fit == null ? null : fit.steadied(steady, viewWidth, viewHeight);
+    }
+
     static PictureFit shown(int viewWidth, int viewHeight, int border, int pictureWidth, int pictureHeight, float zoom) {
         return shown(viewWidth, viewHeight, border, pictureWidth, pictureHeight, null, zoom);
     }
@@ -72,6 +78,16 @@ final class PictureFit {
         float centreX = viewWidth / 2f;
         float centreY = viewHeight / 2f;
         return new PictureFit(centreX + (left - centreX) * zoom, centreY + (top - centreY) * zoom, width * zoom, height * zoom);
+    }
+
+    // The fit zoomed by the steady crop around the view's centre, then shifted by the steady shift in picture shares; the
+    // same fit when steady is null.
+    PictureFit steadied(float[] steady, int viewWidth, int viewHeight) {
+        if (steady == null) {
+            return this;
+        }
+        PictureFit cropped = zoomed(steady[2], viewWidth, viewHeight);
+        return new PictureFit(cropped.left + steady[0] * cropped.width, cropped.top + steady[1] * cropped.height, cropped.width, cropped.height);
     }
 
     // The part of the fit inside the view: a zoomed picture is cut at the view's edges.

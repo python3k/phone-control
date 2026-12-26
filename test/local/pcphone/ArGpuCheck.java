@@ -228,7 +228,7 @@ public final class ArGpuCheck {
         expect("taps use the pane's fit", true, body(page, "private void tapOnPicture(").contains("shownFit(cameraView.getWidth(), cameraView.getHeight())"));
         expect("the pane's fit is the frame's (window for GL)", true, body(page, "private PictureFit shownFit(").contains("frame.fitIn(width, height, 0, digitalZoom(frame))"));
         expect("floating box overlay uses the frame's fit", true, read("src/local/pcphone/CameraPreview.java").contains("shown.fitIn(width, height, border, 1f)"));
-        expect("GL uses the same fit with the window", true, read("src/local/pcphone/ArGlRenderer.java").contains("PictureFit.shown(width, height, 0, pictureWidth, pictureHeight, shown, screen.zoom)"));
+        expect("GL uses the same fit with the window", true, read("src/local/pcphone/ArGlRenderer.java").contains("PictureFit.shown(width, height, 0, pictureWidth, pictureHeight, shown, screen.zoom, steady)"));
         expect("ARCore's view holds the whole texture for the hit test", true, body(read("src/local/pcphone/ArVision.java"), "private void followDisplay(").contains("GlGeometry.uprightSize(textureWidth, textureHeight,"));
     }
 
@@ -264,7 +264,7 @@ public final class ArGpuCheck {
         expect("GL preview takes no CPU image", false, draw.contains("acquireCameraImage") || body(vision, "private void publishGpu(").contains("acquireCameraImage"));
         expect("CPU image only for pictures and the CPU fallback", 2, count(vision, "frame.acquireCameraImage()"));
         expect("loop uses the GL publish when GL draws", true, body(vision, "private void loop(").contains("publishGpu(camera, tracking)"));
-        expect("pane frames carry the window", true, body(vision, "private void publishGpu(").contains("PreviewFrame.drawnByGpu(size[0], size[1], shownTurn, window)"));
+        expect("pane frames carry the window", true, body(vision, "private void publishGpu(").contains("PreviewFrame.drawnByGpu(size[0], size[1], shownTurn, window, steadyNow)"));
         expect("figures blended", true, gl.contains("GL_ONE_MINUS_SRC_ALPHA"));
         expect("window-capable EGL config", true, read("src/local/pcphone/OffscreenGl.java").contains("EGL14.EGL_WINDOW_BIT"));
         expect("depth stays on", true, vision.contains("config.setDepthMode(Config.DepthMode.AUTOMATIC)"));

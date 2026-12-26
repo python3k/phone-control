@@ -277,6 +277,17 @@ assistant can look through the back camera in three ways:
 - **Snapshot** (the camera button): always a full-resolution still, kept in the app until the user deletes it.
 - **`pcphone photo`**: always a full-resolution still, for reading small text; `more` sends the same photo heavier.
 
+Stabilization: the normal camera (Camera2, not AR) asks Android for its own stabilization when it opens: preview
+stabilization (`CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION`, API 33+) when the camera lists it, else video
+stabilization (`..._ON`), else optical (`LENS_OPTICAL_STABILIZATION_MODE_ON`). Optical is not added on top of a digital
+mode, as Android advises against both at once. The same mode is set on the preview and on full stills: with preview
+stabilization Android keeps one field of view across the preview, the interval frames and stills (at most 10% cropped
+at each side), so the overlay, the draw API and spots found in pictures still match the shown picture. Video
+stabilization (the fallback) makes no such promise. `pcphone config camera-steady on|off` (on by default) switches the
+request; it applies when the camera opens next. The log has `camera stabilization MODE (video modes [...], optical
+[...], switch on|off)`; `pcphone status` shows `camera_steady` (the switch) and `camera_stabilization` (`preview`,
+`video`, `optical` or `off`: what the last opened camera got).
+
 `pcphone camera-watch` prints one JSON line per new picture and saves it as a file, for example
 `{"frame":12,"kind":"interval","file":"/tmp/pcphone-camera/frame-12.jpg","width":960,"height":1280,"source":"preview"}`;
 snapshots carry `"source":"photo"`. Interval frames never push a full still out of `pcphone photo`'s slot: for a minute
@@ -621,6 +632,18 @@ How it works:
   The log has `ar occlusion depth WxH row R pixel P` once, then `ar occlusion on|off (...)` on every change.
   `pcphone status` shows `ar_occlusion` (the switch); `pcphone npc status` also `ar_occluding` (depth is in use now)
   and `ar_ms_occl` (time per frame to take and upload the depth image).
+- Steady picture (GPU path only): Settings, Camera, "Steady picture in AR" (`pcphone config ar-steady on|off`, on by
+  default; small print: only while AR is drawn with the graphics chip, cropped a little at the edges). A virtual
+  stabilizer (`ArSteady`): a smoothed camera orientation follows ARCore's real one through a one-euro filter on the
+  rotation (cutoff 0.5 Hz while held still, rising by 3 Hz per rad/s of turning, so pans follow quickly), never more
+  than 0.06 rad behind (a sudden turn is followed at once). The picture is zoomed in by 1/(1 - 2 x 6%) about 1.14x and
+  shifted by where the real camera's optical axis lies in the smoothed camera's view, cut to 6% of the shown window
+  each way, so no edge shows. Only that shift (pitch and yaw) is corrected, not the roll; walking (translation) is not
+  smoothed. The shift goes into the picture's fit (`PictureFit.steadied`), which the GL picture, the figures, the
+  Canvas overlay, taps, drags, the eraser and the occlusion depth all use, so figures stay glued to the shifted
+  picture and a tap places where the finger is. The pane's overlay and taps get the shift with each pane frame (about
+  15 a second), GL with every camera frame. While tracking is lost the crop stays and the shift is 0. The log has
+  `ar steady on|off`; `pcphone status` shows `ar_steady` (the switch), `pcphone npc status` also `ar_steadying`.
 - Fallback: when the GL context cannot draw on screen or its programs fail, or screens keep failing while AR runs, the
   log has `ar gpu off, CPU picture path: <why>` and AR feeds the panes as before: each frame's CPU image turned upright
   (with the display rotation) as a bitmap, fitted whole in the pane, and the overlay draws each figure as the same flat sprite on the

@@ -85,6 +85,7 @@ final class LiveCamera {
     private Runnable stillTimeout;
     private boolean stillWaitsForScan;
     private volatile TapFocus tapFocus;
+    private CameraSteady steady = CameraSteady.none();
     private FocusScan scan;
     private volatile Runnable whenClosed;
     private float maxZoom = 1f;
@@ -232,6 +233,10 @@ final class LiveCamera {
             tapFocus = new TapFocus(characteristics);
             maxZoom = maxZoomOf(characteristics);
             activeArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+            steady = CameraSteady.of(characteristics, CameraSteady.on(context));
+            CameraSteady.applied = steady.describe();
+            AppLog.info("camera stabilization " + steady.describe() + " (video modes " + Arrays.toString(characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES))
+                + ", optical " + Arrays.toString(characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)) + ", switch " + (CameraSteady.on(context) ? "on" : "off") + ")");
             StreamConfigurationMap map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
             jpegSize = largestFourByThree(map.getOutputSizes(ImageFormat.JPEG));
             Size[] yuvSizes = map.getOutputSizes(ImageFormat.YUV_420_888);
@@ -311,6 +316,7 @@ final class LiveCamera {
         preview.addTarget(previewReader.getSurface());
         applyZoom(preview);
         tapFocus.applyTo(preview);
+        steady.applyTo(preview);
         return preview;
     }
 
@@ -371,6 +377,7 @@ final class LiveCamera {
             still.addTarget(jpegReader.getSurface());
             applyZoom(still);
             tapFocus.applyTo(still);
+            steady.applyTo(still);
             still.set(CaptureRequest.JPEG_QUALITY, CAPTURE_JPEG_QUALITY);
             session.capture(still.build(), null, handler);
         } catch (CameraAccessException | IllegalStateException e) {

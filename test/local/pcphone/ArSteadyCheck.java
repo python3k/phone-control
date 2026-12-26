@@ -1,0 +1,336 @@
+package local.pcphone;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.Random;
+
+public final class ArSteadyCheck {
+
+    private static int checks;
+    private static int failures;
+    private static final double CLOSE = 1e-4;
+    private static final int[] TURNS = {0, 90, 180, 270};
+    private static final ArCameraModel MODEL = ArCameraModel.fromPixels(500, 500, 320, 240, 640, 480);
+    private static final long FRAME_NS = 33_333_333L;
+
+    public static void main(String[] args) {
+        quaternionBasics();
+        firstSampleAndGapsTakeTheRealOrientation();
+        shakeIsSmoothed();
+        pansAndJumpsBypassQuickly();
+        shiftFollowsTheRotationForEveryTurn();
+        steadiedWorldPointStaysPut();
+        cropMarginCoversThePane();
+        tapPlaceDrawRoundTrip();
+        settingsAndWiring();
+        cameraTwoStabilization();
+        System.out.println("checks " + checks + ", failures " + failures);
+        System.exit(failures == 0 ? 0 : 1);
+    }
+
+    private static double[] yawPitch(double yaw, double pitch) {
+        double[] aroundY = {0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)};
+        double[] aroundX = {Math.sin(pitch / 2), 0, 0, Math.cos(pitch / 2)};
+        return ArSteady.multiply(aroundY, aroundX);
+    }
+
+    private static void quaternionBasics() {
+        double[] a = yawPitch(0.2, 0.1);
+        double[] b = yawPitch(-0.3, 0.05);
+        double[] start = ArSteady.slerp(a, b, 0);
+        double[] end = ArSteady.slerp(a, b, 1);
+        near("slerp at 0", 0, ArSteady.angle(a, start));
+        near("slerp at 1", 0, ArSteady.angle(b, end));
+        near("slerp half way halves the angle", ArSteady.angle(a, b) / 2, ArSteady.angle(a, ArSteady.slerp(a, b, 0.5)));
+        near("q and -q are the same turn", 0, ArSteady.angle(a, new double[] {-a[0], -a[1], -a[2], -a[3]}));
+        double[] left = ArSteady.rotate(yawPitch(Math.PI / 2, 0), new double[] {0, 0, -1});
+        near("a quarter turn left looks down -x, x", -1, left[0]);
+        near("a quarter turn left looks down -x, z", 0, left[2]);
+        near("alpha at a 1 Hz cutoff and 30 fps", 1 / (1 + (1 / (2 * Math.PI)) / (1 / 30.0)), ArSteady.alpha(1, 1 / 30.0));
+    }
+
+    private static void firstSampleAndGapsTakeTheRealOrientation() {
+        ArSteady steady = new ArSteady();
+        double[] first = yawPitch(0.4, -0.2);
+        near("first sample is taken as it is", 0, ArSteady.angle(first, steady.update(first, 1_000_000_000L)));
+        double[] later = yawPitch(0.41, -0.2);
+        steady.update(later, 1_000_000_000L + FRAME_NS);
+        double[] afterGap = yawPitch(1.2, 0.3);
+        near("after a gap over " + ArSteady.RESET_AFTER_S + " s it starts again", 0,
+            ArSteady.angle(afterGap, steady.update(afterGap, 1_000_000_000L + FRAME_NS + 700_000_000L)));
+        steady.reset();
+        double[] afterReset = yawPitch(-0.7, 0);
+        near("after reset it starts again", 0, ArSteady.angle(afterReset, steady.update(afterReset, 3_000_000_000L)));
+    }
+
+    // Hand shake: half a degree of random jitter at 30 fps around a still direction.
+    private static void shakeIsSmoothed() {
+        ArSteady steady = new ArSteady();
+        Random random = new Random(7);
+        double jitter = Math.toRadians(0.5);
+        double realMoves = 0;
+        double smoothMoves = 0;
+        double[] lastReal = null;
+        double[] lastSmooth = null;
+        double worstOff = 0;
+        for (int at = 0; at < 300; at++) {
+            double[] real = yawPitch(0.3 + (random.nextDouble() * 2 - 1) * jitter, -0.1 + (random.nextDouble() * 2 - 1) * jitter);
+            double[] smooth = steady.update(real, at * FRAME_NS + 1);
+            if (lastReal != null && at > 30) {
+                realMoves += ArSteady.angle(lastReal, real);
+                smoothMoves += ArSteady.angle(lastSmooth, smooth);
+                worstOff = Math.max(worstOff, ArSteady.angle(smooth, yawPitch(0.3, -0.1)));
+            }
+            lastReal = real;
+            lastSmooth = smooth;
+        }
+        expect("shake: the smoothed picture moves under a fifth as much (" + smoothMoves / realMoves + ")", true, smoothMoves < realMoves / 5);
+        expect("shake: the smoothed direction stays near the held one", true, worstOff < jitter);
+    }
+
+    private static void pansAndJumpsBypassQuickly() {
+        for (double speed : new double[] {0.5, 1.0, 3.0}) {
+            ArSteady steady = new ArSteady();
+            double worstLag = 0;
+            double lastLag = 0;
+            for (int at = 0; at < 90; at++) {
+                double[] real = yawPitch(speed * at / 30.0, 0);
+                double[] smooth = steady.update(real, at * FRAME_NS + 1);
+                lastLag = ArSteady.angle(real, smooth);
+                worstLag = Math.max(worstLag, lastLag);
+            }
+            expect("pan at " + speed + " rad/s: the lag never passes the limit", true, worstLag <= ArSteady.MAX_LAG_RAD + 1e-9);
+            expect("pan at " + speed + " rad/s: the lag stays within the crop", true, MODEL.fx * Math.tan(lastLag) <= ArSteady.MARGIN + 1e-9);
+        }
+        ArSteady steady = new ArSteady();
+        for (int at = 0; at < 30; at++) {
+            steady.update(yawPitch(0, 0), at * FRAME_NS + 1);
+        }
+        double[] jumped = yawPitch(Math.toRadians(30), 0);
+        double lag = ArSteady.angle(jumped, steady.update(jumped, 30 * FRAME_NS + 1));
+        expect("a sudden 30 degree turn is followed within the limit at once", true, lag <= ArSteady.MAX_LAG_RAD + 1e-9);
+    }
+
+    private static void shiftFollowsTheRotationForEveryTurn() {
+        double[] still = yawPitch(0.2, 0.1);
+        for (int turn : TURNS) {
+            double[] none = ArSteady.shift(still, still, MODEL, turn);
+            near("turn " + turn + " no difference, no shift across", 0, none[0]);
+            near("turn " + turn + " no difference, no shift down", 0, none[1]);
+            double angle = Math.toRadians(1);
+            double[] real = ArSteady.multiply(still, yawPitch(-angle, 0));
+            double[] shift = ArSteady.shift(real, still, MODEL, turn);
+            double[] moved = ArMath.sensorToUpright(MODEL.cx + MODEL.fx * Math.tan(angle), MODEL.cy, turn);
+            double[] centre = ArMath.sensorToUpright(MODEL.cx, MODEL.cy, turn);
+            near("turn " + turn + " yawed right: shift across", moved[0] - centre[0], shift[0]);
+            near("turn " + turn + " yawed right: shift down", moved[1] - centre[1], shift[1]);
+        }
+        double[] shift = ArSteady.shift(ArSteady.multiply(still, yawPitch(-0.01, 0)), still, MODEL, 0);
+        expect("yawed right, the picture is drawn further right (sensor turn 0)", true, shift[0] > 0);
+    }
+
+    // A world point drawn through the steadied fit lands where it would without the shake (to first order).
+    private static void steadiedWorldPointStaysPut() {
+        double[] still = yawPitch(0, 0);
+        int turn = 90;
+        int[] picture = GlGeometry.uprightSize(640, 480, turn);
+        float[] window = {0f, 0f, 1f, 1f};
+        double[][] worldPoints = {{0, 0, -3}, {0.6, 0.4, -3}};
+        for (double[] w : worldPoints) {
+            float[] world = {(float) w[0], (float) w[1], (float) w[2]};
+            float[] calm = screenOf(world, still, still, turn, picture, window);
+            double[] shaken = ArSteady.multiply(still, yawPitch(Math.toRadians(0.8), Math.toRadians(-0.6)));
+            float[] steadied = screenOf(world, shaken, still, turn, picture, window);
+            float[] unsteadied = screenOf(world, shaken, shaken, turn, picture, window);
+            double error = Math.hypot(steadied[0] - calm[0], steadied[1] - calm[1]);
+            double without = Math.hypot(unsteadied[0] - calm[0], unsteadied[1] - calm[1]);
+            expect("point " + w[0] + "," + w[1] + ": steadied it moves under a tenth of the shake (" + error + " of " + without + " px)", true, error < without / 10);
+        }
+    }
+
+    private static float[] screenOf(float[] world, double[] real, double[] smooth, int turn, int[] picture, float[] window) {
+        float[] pose = poseOf(real);
+        double[] sensor = ArMath.project(world, MODEL, pose);
+        double[] upright = ArMath.sensorToUpright(sensor[0], sensor[1], turn);
+        float[] steady = ArSteady.steady(ArSteady.shift(real, smooth, MODEL, turn), window);
+        PictureFit fit = PictureFit.shown(1080, 1440, 0, picture[0], picture[1], window, 1f, steady);
+        return new float[] {fit.x((float) upright[0]), fit.y((float) upright[1])};
+    }
+
+    private static float[] poseOf(double[] q) {
+        double[] x = ArSteady.rotate(q, new double[] {1, 0, 0});
+        double[] y = ArSteady.rotate(q, new double[] {0, 1, 0});
+        double[] z = ArSteady.rotate(q, new double[] {0, 0, 1});
+        return new float[] {(float) x[0], (float) x[1], (float) x[2], 0, (float) y[0], (float) y[1], (float) y[2], 0,
+            (float) z[0], (float) z[1], (float) z[2], 0, 0, 0, 0, 1};
+    }
+
+    private static void cropMarginCoversThePane() {
+        near("crop zoom from the margin", 1 / (1 - 2 * ArSteady.MARGIN), ArSteady.CROP_ZOOM);
+        expect("margin about 5 to 10 percent a side", true, ArSteady.MARGIN >= 0.05 && ArSteady.MARGIN <= 0.10);
+        float[][] windows = {{0f, 0f, 1f, 1f}, {0f, 0.125f, 1f, 0.875f}, {0.125f, 0f, 0.875f, 1f}};
+        int[][] views = {{1080, 1440}, {2400, 1080}, {1080, 2400}};
+        for (int turn : TURNS) {
+            int[] picture = GlGeometry.uprightSize(640, 480, turn);
+            for (float[] window : windows) {
+                float[] clamped = ArSteady.steady(new double[] {1, -1}, window);
+                near("turn " + turn + " shift cut to the margin across", ArSteady.MARGIN * (window[2] - window[0]), clamped[0]);
+                near("turn " + turn + " shift cut to the margin down", -ArSteady.MARGIN * (window[3] - window[1]), clamped[1]);
+                for (int[] view : views) {
+                    for (double[] corner : new double[][] {{1, 1}, {-1, -1}, {1, -1}, {-1, 1}}) {
+                        float[] steady = ArSteady.steady(corner, window);
+                        PictureFit fit = PictureFit.shown(view[0], view[1], 0, picture[0], picture[1], window, 1f, steady);
+                        boolean covers = fit.x(window[0]) <= 0.5f && fit.y(window[1]) <= 0.5f && fit.x(window[2]) >= view[0] - 0.5f && fit.y(window[3]) >= view[1] - 0.5f;
+                        expect("turn " + turn + " view " + view[0] + "x" + view[1] + " window " + window[1] + " shift " + corner[0] + "," + corner[1] + ": no edge shows", true, covers);
+                    }
+                }
+            }
+        }
+    }
+
+    // A tap at a screen point, through the steadied fit, places a world point that is drawn at the same screen point;
+    // its depth image share is the tapped sensor point.
+    private static void tapPlaceDrawRoundTrip() {
+        float[] window = {0f, 0.125f, 1f, 0.875f};
+        double[] real = yawPitch(0.25, -0.15);
+        double[] smooth = yawPitch(0.255, -0.147);
+        float[] pose = poseOf(real);
+        for (int turn : TURNS) {
+            int[] picture = GlGeometry.uprightSize(640, 480, turn);
+            for (float zoom : new float[] {1f, 2f}) {
+                float[] steady = ArSteady.steady(ArSteady.shift(real, smooth, MODEL, turn), window);
+                PictureFit fit = PictureFit.shown(1080, 2000, 0, picture[0], picture[1], window, zoom, steady);
+                float tapX = 700;
+                float tapY = 1300;
+                double[] sensor = ArMath.uprightToSensor(fit.across(tapX), fit.down(tapY), turn);
+                float[] feet = ArMath.unproject(sensor[0], sensor[1], 2.0, MODEL, pose);
+                double[] back = ArMath.project(feet, MODEL, pose);
+                double[] upright = ArMath.sensorToUpright(back[0], back[1], turn);
+                String name = "turn " + turn + " zoom " + zoom;
+                near(name + " drawn at the tap x", tapX, fit.x((float) upright[0]));
+                near(name + " drawn at the tap y", tapY, fit.y((float) upright[1]));
+                float[] depthUv = ArOcclusion.depthUv(new float[] {tapX, tapY}, fit, turn);
+                near(name + " depth share x", sensor[0], depthUv[0]);
+                near(name + " depth share y", sensor[1], depthUv[1]);
+            }
+        }
+        PreviewFrame frame = PreviewFrame.drawnByGpu(480, 640, 90, window, new float[] {0.01f, -0.02f, (float) ArSteady.CROP_ZOOM});
+        PictureFit paneFit = frame.fitIn(1080, 1440, 0, 1.5f);
+        PictureFit glFit = PictureFit.shown(1080, 1440, 0, 480, 640, window, 1.5f, new float[] {0.01f, -0.02f, (float) ArSteady.CROP_ZOOM});
+        near("pane and GL use one steadied fit, left", glFit.left, paneFit.left);
+        near("pane and GL use one steadied fit, top", glFit.top, paneFit.top);
+        near("pane and GL use one steadied fit, width", glFit.width, paneFit.width);
+        expect("a new shift is not a new shape (draw shapes stay)", true,
+            frame.sameShape(PreviewFrame.drawnByGpu(480, 640, 90, window, new float[] {-0.03f, 0.02f, (float) ArSteady.CROP_ZOOM})));
+        PictureFit plain = PictureFit.shown(1080, 1440, 0, 480, 640, window, 1f);
+        PictureFit none = PictureFit.shown(1080, 1440, 0, 480, 640, window, 1f, null);
+        near("off: the fit is unchanged", plain.left, none.left);
+        near("off: the fit is unchanged, width", plain.width, none.width);
+    }
+
+    private static void settingsAndWiring() {
+        expect("default on", true, ArDrawSettings.STEADY_DEFAULT);
+        expect("stored key", "ar_steady", ArDrawSettings.STEADY_KEY);
+        expect("processor drawing never steadies", false, ArDrawSettings.steadies(false, true));
+        expect("graphics chip with the switch steadies", true, ArDrawSettings.steadies(true, true));
+        String voice = read("src/local/pcphone/VoiceService.java");
+        expect("config command", true, voice.contains("} else if (trimmed.startsWith(\"config ar-steady \")) {"));
+        expect("config tells the camera", true, body(voice, "private void setArSteady(").contains("CameraService.arDrawChanged();"));
+        expect("status ar_steady", true, voice.contains("builder.put(\"ar_steady\", ArDrawSettings.steadyOn(this));"));
+        expect("camera passes the switch on at once", true, body(read("src/local/pcphone/CameraService.java"), "static void arDrawChanged()").contains("vision.steady(ArDrawSettings.steadyOn(service));"));
+        expect("npc status fields", true, read("src/local/pcphone/NpcCommand.java").contains("\"ar_steadying\""));
+        String settings = read("src/local/pcphone/SettingsActivity.java");
+        expect("switch title", true, settings.contains("\"Steady picture in AR\""));
+        expect("small print says graphics chip only", true, settings.contains("AR_STEADY_NOTE = \"Only while AR is drawn with the graphics chip."));
+        expect("switch row with default on", true, settings.contains("noteSwitchRow(AR_STEADY_TITLE, stored.getBoolean(ArDrawSettings.STEADY_KEY, ArDrawSettings.STEADY_DEFAULT), \"config ar-steady \", AR_STEADY_NOTE)"));
+        String vision = read("src/local/pcphone/ArVision.java");
+        String steadyFor = body(vision, "private float[] steadyFor(");
+        expect("steady only with GL and the switch", true, steadyFor.contains("ArDrawSettings.steadies(gpu, steadyWanted)"));
+        expect("not tracking: crop kept, no shift", true, steadyFor.contains("ArSteady.steady(new double[] {0, 0}, window)"));
+        expect("smoothed from ARCore's rotation", true, steadyFor.contains("steadyFilter.update(real, timestampNs)") && steadyFor.contains("pose.qx(), pose.qy(), pose.qz(), pose.qw()"));
+        String draw = body(vision, "private void drawGpu(");
+        expect("GL draws with the steady picture", true, draw.contains("renderer.draw(figures, tracking, size[0], size[1], window, shownTurn, steadyNow);"));
+        expect("panes get the same steady picture", true, body(vision, "private void publishGpu(").contains("steadyNow"));
+        expect("CPU picture path unsteadied", false, body(vision, "private void publish(").contains("steady"));
+        expect("GL off ends the steady picture", true, body(vision, "private void gpuOff(").contains("steadyNow = null;"));
+        expect("pane fit is the steadied fit", true, body(read("src/local/pcphone/PreviewFrame.java"), "PictureFit fitIn(").contains("window, zoom, steady)"));
+        expect("GL fit is the steadied fit", true, read("src/local/pcphone/ArGlRenderer.java").contains("PictureFit.shown(width, height, 0, pictureWidth, pictureHeight, shown, screen.zoom, steady)"));
+        expect("client usage", true, read("client/pcphone.js").contains("ar-steady on|off") && read("client/pcphone.js").contains("camera-steady on|off"));
+        String readme = read("README.md");
+        expect("README steady picture", true, readme.contains("Steady picture in AR") && readme.contains("`pcphone config ar-steady on|off`") && readme.contains("`pcphone config camera-steady on|off`"));
+    }
+
+    private static void cameraTwoStabilization() {
+        expect("API 33 with preview stabilization listed", CameraSteady.PREVIEW, CameraSteady.videoMode(33, new int[] {0, 1, 2}));
+        expect("API 34 with preview stabilization listed", CameraSteady.PREVIEW, CameraSteady.videoMode(34, new int[] {0, 2}));
+        expect("API 32 falls back to video stabilization", CameraSteady.VIDEO, CameraSteady.videoMode(32, new int[] {0, 1, 2}));
+        expect("only video stabilization listed", CameraSteady.VIDEO, CameraSteady.videoMode(34, new int[] {0, 1}));
+        expect("nothing listed", CameraSteady.OFF, CameraSteady.videoMode(34, new int[] {0}));
+        expect("no list", CameraSteady.OFF, CameraSteady.videoMode(34, null));
+        expect("optical when no digital mode", CameraSteady.OPTICAL_ON, CameraSteady.opticalMode(CameraSteady.OFF, new int[] {0, 1}));
+        expect("no optical with a digital mode (Android advises not both)", CameraSteady.OPTICAL_OFF, CameraSteady.opticalMode(CameraSteady.PREVIEW, new int[] {0, 1}));
+        expect("no optical lens", CameraSteady.OPTICAL_OFF, CameraSteady.opticalMode(CameraSteady.OFF, new int[] {0}));
+        expect("described preview", "preview", CameraSteady.describe(CameraSteady.PREVIEW, CameraSteady.OPTICAL_OFF));
+        expect("described optical", "optical", CameraSteady.describe(CameraSteady.OFF, CameraSteady.OPTICAL_ON));
+        expect("described off", "off", CameraSteady.describe(CameraSteady.OFF, CameraSteady.OPTICAL_OFF));
+        expect("constant: preview stabilization is mode 2", 2, CameraSteady.PREVIEW);
+        expect("default on", true, CameraSteady.DEFAULT);
+        String live = read("src/local/pcphone/LiveCamera.java");
+        expect("chosen when the camera opens", true, body(live, "private void openBackCamera(").contains("steady = CameraSteady.of(characteristics, CameraSteady.on(context));"));
+        expect("logged with what the camera offers", true, body(live, "private void openBackCamera(").contains("\"camera stabilization \" + steady.describe()"));
+        expect("preview request stabilized", true, body(live, "private CaptureRequest.Builder previewRequest()").contains("steady.applyTo(preview);"));
+        expect("still request stabilized alike (same field of view)", true, body(live, "private void requestStill()").contains("steady.applyTo(still);"));
+        String steady = read("src/local/pcphone/CameraSteady.java");
+        expect("request keys", true, steady.contains("CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, video") && steady.contains("CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, optical"));
+        String voice = read("src/local/pcphone/VoiceService.java");
+        expect("config camera-steady", true, voice.contains("} else if (trimmed.startsWith(\"config camera-steady \")) {"));
+        expect("status shows what was applied", true, voice.contains("builder.put(\"camera_stabilization\", CameraSteady.applied);"));
+    }
+
+    private static void near(String name, double wanted, double actual) {
+        checks++;
+        if (!(Math.abs(wanted - actual) <= CLOSE * Math.max(1, Math.abs(wanted)))) {
+            failures++;
+            System.out.println("FAIL " + name + ": wanted " + wanted + ", got " + actual);
+        }
+    }
+
+    private static String body(String source, String signature) {
+        int start = source.indexOf(signature);
+        if (start < 0) {
+            return "";
+        }
+        int open = source.indexOf('{', start);
+        int depth = 0;
+        for (int at = open; at < source.length(); at++) {
+            char c = source.charAt(at);
+            if (c == '{') {
+                depth++;
+            } else if (c == '}') {
+                depth--;
+                if (depth == 0) {
+                    return source.substring(start, at + 1);
+                }
+            }
+        }
+        return source.substring(start);
+    }
+
+    private static String read(String path) {
+        try {
+            return new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    private static void expect(String name, Object wanted, Object actual) {
+        checks++;
+        if (wanted == null ? actual != null : !wanted.equals(actual)) {
+            failures++;
+            System.out.println("FAIL " + name + ": wanted " + wanted + ", got " + actual);
+        }
+    }
+}

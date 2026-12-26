@@ -205,12 +205,12 @@ final class ArGlRenderer {
 
     // Draws the frame into every shown screen; the number of screens drawn. Throws once screens keep failing.
     // shown: the window of the picture the texture shows (left, top, right, bottom shares); turn: the picture's turn from
-    // the sensor image, which the depth image follows.
-    int draw(List<Figure> figures, boolean tracking, int pictureWidth, int pictureHeight, float[] shown, int turn) {
+    // the sensor image, which the depth image follows; steady: the steady picture's shift and crop (ArSteady), or null.
+    int draw(List<Figure> figures, boolean tracking, int pictureWidth, int pictureHeight, float[] shown, int turn, float[] steady) {
         sweep();
         int drawn = 0;
         for (ArScreen screen : ArScreen.live) {
-            if (screen.drawable() && drawInto(screen, figures, tracking, pictureWidth, pictureHeight, shown, turn)) {
+            if (screen.drawable() && drawInto(screen, figures, tracking, pictureWidth, pictureHeight, shown, turn, steady)) {
                 drawn++;
             }
         }
@@ -254,14 +254,14 @@ final class ArGlRenderer {
         GLES20.glDeleteProgram(figureProgram);
     }
 
-    private boolean drawInto(ArScreen screen, List<Figure> figures, boolean tracking, int pictureWidth, int pictureHeight, float[] shown, int turn) {
+    private boolean drawInto(ArScreen screen, List<Figure> figures, boolean tracking, int pictureWidth, int pictureHeight, float[] shown, int turn, float[] steady) {
         EGLSurface window = windowFor(screen.binding);
         if (window == null) {
             return false;
         }
         int width = screen.width;
         int height = screen.height;
-        PictureFit fit = PictureFit.shown(width, height, 0, pictureWidth, pictureHeight, shown, screen.zoom);
+        PictureFit fit = PictureFit.shown(width, height, 0, pictureWidth, pictureHeight, shown, screen.zoom, steady);
         if (fit == null) {
             return false;
         }

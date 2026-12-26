@@ -162,6 +162,10 @@ final class ArVision implements Runnable {
     private float[] window;
     private long outlinedShown = -1;
     private volatile boolean occlusionWanted;
+    private volatile boolean steadyWanted;
+    private final ArSteady steadyFilter = new ArSteady();
+    private float[] steadyNow;
+    private volatile boolean steadying;
     private volatile boolean occluding;
     private boolean depthLogged;
     private boolean depthFailureLogged;
@@ -171,6 +175,7 @@ final class ArVision implements Runnable {
         this.listener = listener;
         this.thread = new Thread(this, "ar-vision");
         this.occlusionWanted = ArDrawSettings.occlusionOn(context);
+        this.steadyWanted = ArDrawSettings.steadyOn(context);
     }
 
     static ArVision start(Context context, Listener listener) {
@@ -643,7 +648,7 @@ final class ArVision implements Runnable {
             ArView view = new ArView(pose, model(camera), shownTurn, DisplayTurn.shownTurn(geometryDegrees), tracking, anchorPoints(), npcPoints(), true);
             int[] size = GlGeometry.uprightSize(imageWidth, imageHeight, shownTurn);
             latestView = view;
-            listener.preview(PreviewFrame.drawnByGpu(size[0], size[1], shownTurn, window));
+            listener.preview(PreviewFrame.drawnByGpu(size[0], size[1], shownTurn, window, steadyNow));
             listener.viewChanged();
         } finally {
             previewBusy.set(false);
@@ -656,6 +661,14 @@ final class ArVision implements Runnable {
 
     boolean occluding() {
         return occluding;
+    }
+
+    void steady(boolean on) {
+        steadyWanted = on;
+    }
+
+    boolean steadying() {
+        return steadying;
     }
 
     // Settings switched the graphics chip off while AR runs: the CPU picture path takes over, as after a GL failure.
@@ -715,14 +728,38 @@ final class ArVision implements Runnable {
             }
             float[] pose = new float[16];
             camera.getPose().toMatrix(pose, 0);
+            ArCameraModel model = model(camera);
             int[] size = GlGeometry.uprightSize(imageWidth, imageHeight, shownTurn);
-            List<ArGlRenderer.Figure> figures = figures(pose, model(camera));
+            List<ArGlRenderer.Figure> figures = figures(pose, model);
             occlude(frame, !figures.isEmpty());
-            renderer.draw(figures, tracking, size[0], size[1], window, shownTurn);
+            steadyNow = steadyFor(camera, model, tracking, frame.getTimestamp());
+            renderer.draw(figures, tracking, size[0], size[1], window, shownTurn, steadyNow);
             ArMeter.gl.add(System.nanoTime() - from);
         } catch (RuntimeException problem) {
             gpuOff(problem.getClass().getSimpleName() + ": " + problem.getMessage());
         }
+    }
+
+    // The steady picture for this frame: the crop always while it is on (so the zoom never jumps), the shift from the
+    // smoothed orientation only while tracking; null while it is off.
+    private float[] steadyFor(Camera camera, ArCameraModel model, boolean tracking, long timestampNs) {
+        boolean on = ArDrawSettings.steadies(gpu, steadyWanted);
+        if (on != steadying) {
+            steadying = on;
+            AppLog.info("ar steady " + (on ? "on" : "off"));
+        }
+        if (!on) {
+            steadyFilter.reset();
+            return null;
+        }
+        if (!tracking) {
+            steadyFilter.reset();
+            return ArSteady.steady(new double[] {0, 0}, window);
+        }
+        Pose pose = camera.getPose();
+        double[] real = {pose.qx(), pose.qy(), pose.qz(), pose.qw()};
+        double[] smooth = steadyFilter.update(real, timestampNs);
+        return ArSteady.steady(ArSteady.shift(real, smooth, model, shownTurn), window);
     }
 
     // ARCore's depth image of this frame as the renderer's depth texture, while occlusion is on and a figure shows;
@@ -816,6 +853,8 @@ final class ArVision implements Runnable {
         AppLog.info("ar gpu off, CPU picture path: " + why);
         gpu = false;
         occluding = false;
+        steadying = false;
+        steadyNow = null;
         geometryDegrees = NO_GEOMETRY;
         ArGlRenderer old = renderer;
         renderer = null;

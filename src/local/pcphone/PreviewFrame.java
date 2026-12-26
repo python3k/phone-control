@@ -15,12 +15,14 @@ final class PreviewFrame {
     final boolean onGpu;
     // With GL: the part of the picture shown (left, top, right, bottom shares), which fills the pane; null otherwise.
     final float[] window;
+    // With GL and the steady picture: the shift and crop zoom GL drew with (ArSteady.steady); null otherwise.
+    final float[] steady;
 
     PreviewFrame(Bitmap picture, int rotation, boolean fromAr) {
-        this(picture, picture.getWidth(), picture.getHeight(), rotation, fromAr, false, null);
+        this(picture, picture.getWidth(), picture.getHeight(), rotation, fromAr, false, null, null);
     }
 
-    private PreviewFrame(Bitmap picture, int width, int height, int rotation, boolean fromAr, boolean onGpu, float[] window) {
+    private PreviewFrame(Bitmap picture, int width, int height, int rotation, boolean fromAr, boolean onGpu, float[] window, float[] steady) {
         this.picture = picture;
         this.width = width;
         this.height = height;
@@ -28,15 +30,21 @@ final class PreviewFrame {
         this.fromAr = fromAr;
         this.onGpu = onGpu;
         this.window = window;
+        this.steady = steady;
     }
 
     static PreviewFrame drawnByGpu(int width, int height, int rotation, float[] window) {
-        return new PreviewFrame(null, width, height, rotation, true, true, window.clone());
+        return drawnByGpu(width, height, rotation, window, null);
     }
 
-    // Where this picture lies in a view of this size: whole with bars, or for GL its window covering the view.
+    static PreviewFrame drawnByGpu(int width, int height, int rotation, float[] window, float[] steady) {
+        return new PreviewFrame(null, width, height, rotation, true, true, window.clone(), steady == null ? null : steady.clone());
+    }
+
+    // Where this picture lies in a view of this size: whole with bars, or for GL its window covering the view, steadied
+    // as GL drew it.
     PictureFit fitIn(int viewWidth, int viewHeight, int border, float zoom) {
-        return PictureFit.shown(viewWidth, viewHeight, border, width, height, window, zoom);
+        return PictureFit.shown(viewWidth, viewHeight, border, width, height, window, zoom, steady);
     }
 
     boolean sameShape(PreviewFrame other) {
