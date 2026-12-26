@@ -14,7 +14,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 // Draws one target's shapes on a Canvas. It never takes a touch, so taps reach the views below it. It redraws on its
-// own only while a stroke is being traced on or fading out; otherwise only when the scene changes.
+// own only while a stroke is being traced on or fading out, or while the placing dot shows; otherwise only when the
+// scene changes.
 class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.VisionSurface {
 
     interface Area {
@@ -46,6 +47,7 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     private final Paint npcPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Matrix npcMatrix = new Matrix();
     private final Paint npcOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final PlacingDot placingDot;
 
     DrawingLayer(Context context, Area area) {
         super(context);
@@ -60,6 +62,7 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         npcOutline.setColor(VISION_YELLOW);
         npcOutline.setStrokeWidth(1.5f * density);
         npcOutline.setPathEffect(new DashPathEffect(new float[] {6 * density, 4 * density}, 0));
+        placingDot = new PlacingDot(density);
         setClickable(false);
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -91,17 +94,24 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         PictureFit fit = area.of(getWidth(), getHeight());
         ArView view = CameraService.arView();
         boolean figuresOnCanvas = fit != null && view != null && !view.gpu;
-        List<NpcStage.Sprite> sprites = figuresOnCanvas ? NpcStage.shared.sprites(view) : java.util.Collections.<NpcStage.Sprite>emptyList();
+        List<NpcStage.Sprite> sprites = fit != null && view != null ? NpcStage.shared.sprites(view) : java.util.Collections.<NpcStage.Sprite>emptyList();
         if (fit == null || (shapes.isEmpty() && marks.isEmpty() && sprites.isEmpty())) {
             return;
         }
+        boolean dotShown = false;
         long now = SystemClock.uptimeMillis();
         boolean moving = false;
         PictureFit visible = fit.visibleIn(getWidth(), getHeight());
         canvas.save();
         canvas.clipRect(visible.left, visible.top, visible.left + visible.width, visible.top + visible.height);
         for (NpcStage.Sprite sprite : sprites) {
-            drawNpc(canvas, sprite, fit);
+            if (figuresOnCanvas) {
+                drawNpc(canvas, sprite, fit);
+            }
+            if (sprite.movable) {
+                placingDot.draw(canvas, fit.x((float) sprite.billboard.feetX), fit.y((float) sprite.billboard.feetY), sprite.guessed);
+                dotShown = true;
+            }
         }
         for (VisionMark mark : marks) {
             drawVision(canvas, mark, fit, visible);
@@ -115,7 +125,7 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
             drawShape(canvas, shape, fit, alpha, shape.progressAt(now));
         }
         canvas.restore();
-        if (moving) {
+        if (moving || dotShown) {
             postInvalidateOnAnimation();
         }
     }

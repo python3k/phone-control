@@ -200,7 +200,7 @@ public final class NpcCheck {
         String page = read("src/local/pcphone/ConversationActivity.java");
         String tap = body(page, "private void tapOnPicture(");
         expect("a tap with a waiting figure places it", true, tap.contains("NpcStage.shared.placeAt(across, down, frame.rotation)"));
-        expect("otherwise it focuses as before", true, tap.contains("focusAt(x, y)"));
+        expect("otherwise it focuses as before", true, tap.contains("focusAt(x, y, true);"));
         expect("pane point mapped through the shown (zoomed) picture fit", true, tap.contains("shownFit(cameraView.getWidth(), cameraView.getHeight())"));
         expect("a long press does nothing", false, page.contains("longPressOnPicture(") || read("src/local/pcphone/NpcStage.java").contains("boolean removeAt("));
         String stage = read("src/local/pcphone/NpcStage.java");

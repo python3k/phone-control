@@ -440,8 +440,7 @@ public final class ArGpuCheck {
             gpu.sameShape(PreviewFrame.drawnByGpu(1080, 1440, 90, new float[] {0f, 0.1f, 1f, 0.9f})));
         String page = read("src/local/pcphone/ConversationActivity.java");
         String grab = body(page, "private void grabFigure(");
-        expect("the grab uses the frame's size", true,
-            grab.contains("movableFeetAt(across, down, frame.width, frame.height)") && !grab.contains(".picture"));
+        expect("the grab never reads the bitmap", false, grab.contains(".picture"));
         expect("the drag never reads the bitmap", false, body(page, "private void dragFigureTo(").contains(".picture"));
         expect("the chat pane shows the bitmap only of a CPU frame", true, body(page, "private void showCameraFrame(")
             .contains("if (frame instanceof PreviewFrame.Cpu) {\n                    cameraView.setImageBitmap(((PreviewFrame.Cpu) frame).picture);"));

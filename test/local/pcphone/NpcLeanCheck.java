@@ -83,13 +83,13 @@ public final class NpcLeanCheck {
         String placed = body(stage, "private void placedAt(");
         expect("a drag keeps the lean, a new figure starts upright (or as Undo kept it)", true,
             placed.contains("double lean = moved ? placed.get(figure.id).leanDegrees : pendingLeanDegrees;")
-                && placed.contains("new Placed(figure, NpcMath.azimuthDegrees(feet, camera), height, lean)"));
+                && placed.contains("new Placed(figure, NpcMath.azimuthDegrees(feet, camera), guessed, height, lean)"));
         expect("the eraser keeps the lean for Undo", true, body(stage, "boolean removeFigure(").contains("one.heightM, one.leanDegrees,"));
         expect("Undo at the same spot restores it", true, body(stage, "private void restored(").contains("taken.heightM, taken.leanDegrees)"));
         expect("Undo as waiting keeps it for the next placement", true,
             body(stage, "private void restoreAsPending(").contains("pendingLeanDegrees = taken.leanDegrees;"));
         expect("a new picture starts upright", true, body(stage, "void upload(Uri picture)").contains("pendingLeanDegrees = 0;"));
-        expect("drawn with its own lean", true, body(stage, "List<Sprite> sprites(ArView view)").contains("one.leanDegrees));"));
+        expect("drawn with its own lean", true, body(stage, "List<Sprite> sprites(ArView view)").contains("one.leanDegrees, one.guessed));"));
     }
 
     private static void noTwistAfterFix() {
@@ -117,10 +117,6 @@ public final class NpcLeanCheck {
         expect("upright figure covers where its head is", true, NpcMath.coversNear(upright, 100, 150, 0));
         expect("margin around the lying figure", true, NpcMath.coversNear(lying, 300, 490, 20));
         String stage = read("src/local/pcphone/NpcStage.java");
-        expect("the sprite's corners are the shared ones, leaned", true,
-            body(stage, "float[] corners(").contains("billboard.upX, billboard.upY, widthPerHeight(), leanDegrees);"));
-        expect("the grab area uses the leaned corners", true,
-            body(stage, "double[] movableFeetAt(").contains("NpcMath.coversNear(sprite.corners(pictureWidth, pictureHeight),"));
         String layer = read("src/local/pcphone/DrawingLayer.java");
         String draw = body(layer, "private void drawNpc(");
         expect("the Canvas draws GL's corners with the lean", true,

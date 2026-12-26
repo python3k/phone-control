@@ -883,8 +883,8 @@ public class ConversationActivity extends Activity {
     }
 
     // Two fingers zoom, or while a figure is being placed pinch its height and twist its lean together; a touch that had
-    // two fingers is never a tap, or a drag. While placing, one finger that starts on or near the figure drags it; a drag is never a tap. A long
-    // press does nothing.
+    // two fingers is never a tap, or a drag. While placing, one finger anywhere on the picture drags the placing dot and
+    // the figure's feet with it; a drag is never a tap. A long press does nothing.
     private void touchOnPicture(MotionEvent motion) {
         switch (motion.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
@@ -938,26 +938,17 @@ public class ConversationActivity extends Activity {
     }
 
     private void grabFigure(float x, float y) {
-        PreviewFrame frame = shownFrame;
-        PictureFit fit = frame == null || !NpcStage.shared.placing() ? null : shownFit(cameraView.getWidth(), cameraView.getHeight());
-        if (fit == null) {
-            figureDrag.down(x, y, 0, 0, null);
-            return;
-        }
-        double across = fit.across(x);
-        double down = fit.down(y);
-        // The frame's size, not its bitmap: a frame drawn with the graphics chip has no bitmap.
-        figureDrag.down(x, y, across, down, NpcStage.shared.movableFeetAt(across, down, frame.width, frame.height));
+        figureDrag.down(x, y, shownFrame != null && NpcStage.shared.placing());
     }
 
-    // The finger point goes back through the zoom to the picture, as for a tap; the figure keeps its offset to it.
+    // The finger point goes back through the zoom to the picture, as for a tap; the feet go right under it.
     private void dragFigureTo(float x, float y) {
         PreviewFrame frame = shownFrame;
         PictureFit fit = frame == null ? null : shownFit(cameraView.getWidth(), cameraView.getHeight());
         if (fit == null) {
             return;
         }
-        double[] feet = figureDrag.feetFor(fit.across(x), fit.down(y));
+        double[] feet = FigureDrag.feetFor(fit.across(x), fit.down(y));
         NpcStage.shared.dragTo(feet[0], feet[1], frame.rotation);
     }
 
@@ -1228,19 +1219,27 @@ public class ConversationActivity extends Activity {
         NpcStage.shared.upload(data.getData());
     }
 
-    // With a figure waiting, a tap places it there; otherwise a tap focuses, also while a placed figure can still be
-    // dragged. The pane point goes back through the zoom to the picture.
+    // With a figure waiting, a tap places it there; while one is being placed, a tap moves the placing dot and its feet
+    // there and focuses there without the focus ring (the dot shows the spot); otherwise a tap focuses. The pane point
+    // goes back through the zoom to the picture.
     private void tapOnPicture(float x, float y) {
         PreviewFrame frame = shownFrame;
-        if (frame != null && NpcStage.shared.takesTaps()) {
+        boolean placing = NpcStage.shared.placing();
+        if (frame != null && (NpcStage.shared.takesTaps() || placing)) {
             PictureFit fit = shownFit(cameraView.getWidth(), cameraView.getHeight());
             float across = fit == null ? -1 : fit.across(x);
             float down = fit == null ? -1 : fit.down(y);
-            if (across >= 0 && across <= 1 && down >= 0 && down <= 1 && NpcStage.shared.placeAt(across, down, frame.rotation)) {
+            boolean onPicture = across >= 0 && across <= 1 && down >= 0 && down <= 1;
+            if (onPicture && NpcStage.shared.takesTaps() && NpcStage.shared.placeAt(across, down, frame.rotation)) {
+                return;
+            }
+            if (onPicture && placing) {
+                NpcStage.shared.moveTo(across, down, frame.rotation);
+                focusAt(x, y, false);
                 return;
             }
         }
-        focusAt(x, y);
+        focusAt(x, y, true);
     }
 
     // The same service actions as the floating panel's vision and translation buttons.
@@ -1332,7 +1331,7 @@ public class ConversationActivity extends Activity {
         });
     }
 
-    private void focusAt(float x, float y) {
+    private void focusAt(float x, float y, boolean ring) {
         PreviewFrame frame = shownFrame;
         CameraService service = CameraService.current;
         if (frame == null || service == null) {
@@ -1340,7 +1339,7 @@ public class ConversationActivity extends Activity {
         }
         FocusSpot spot = FocusSpot.underTouch(x, y, cameraView.getWidth(), cameraView.getHeight(), 0,
             frame.width, frame.height, frame.rotation);
-        if (spot != null && service.focusOn(spot)) {
+        if (spot != null && service.focusOn(spot) && ring) {
             FocusRing.showOn(cameraView, x, y, getResources().getDisplayMetrics().density);
         }
     }
