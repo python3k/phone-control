@@ -353,7 +353,8 @@ public final class MeshFileCheck {
         String npc = read("src/local/pcphone/NpcCommand.java");
         expect("npc status fields", true, npc.contains(".put(\"npc_3d_source\", stage.buildSource())") && npc.contains(".put(\"npc_3d_triangles\", stage.buildTriangles())"));
         String builder = read("src/local/pcphone/MeshFileBuilder.java");
-        expect("views drawn with MeshRaster at azimuth and elevation", true, builder.contains("raster.draw(angles[i][0], angles[i][1], height, width)"));
+        expect("views drawn with MeshRaster at azimuth and elevation", true, builder.contains("MeshFigures.around(id, fitted, null, plan, progress, READ_PERCENT)")
+            && read("src/local/pcphone/MeshFigures.java").contains("raster.draw(angles[i][0], angles[i][1], height, width)"));
         expect("cancellable", true, builder.contains("if (progress.cancelled()) {\n                    throw new IOException(\"cancelled\");"));
         expect("texture ignored is logged", true, builder.contains("texture ignored"));
         expect("default up axis y", true, body(read("src/local/pcphone/MeshFit.java"), "static Up stored(").contains("getString(UP_KEY, Up.Y.code())"));

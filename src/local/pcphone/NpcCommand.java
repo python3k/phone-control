@@ -63,6 +63,8 @@ final class NpcCommand {
                 .put("npc_views", stage.viewCountsText()).put("npc_build_pct", stage.buildPercent())
                 .put("npc_3d_source", stage.buildSource()).put("npc_3d_builder", stage.buildBuilder()).put("npc_3d_triangles", stage.buildTriangles())
                 .put("npc_3d_views", stage.buildViews())
+                .put("npc_mesh_live", NpcMeshSettings.live).put("npc_mesh_shade", NpcMeshSettings.shade)
+                .put("npc_figure_modes", stage.figureModesText())
                 .put("mesh_queue", NpcMeshes.shared.waitingCount()).put("mesh_building", NpcMeshes.shared.buildingText())
                 .put("npc_cutout_ms", stage.cutoutMs()).put("npc_height_m", stage.currentHeightNow()).put("npc_lean_deg", Math.round(stage.currentLeanNow())).put("npc_default_height_m", stage.heightM())
                 .put("npc_state", stage.state().name().toLowerCase(java.util.Locale.ROOT)).put("npc_message", stage.message())

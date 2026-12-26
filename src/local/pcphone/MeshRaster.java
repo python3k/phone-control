@@ -11,8 +11,9 @@ package local.pcphone;
 final class MeshRaster {
 
     static final int SUPERSAMPLE = 2;
-    private static final float[] LIGHT = normalized(0.3f, 0.5f, 0.8f);
-    private static final float AMBIENT = 0.35f;
+    static final float[] LIGHT = normalized(0.3f, 0.5f, 0.8f);
+    static final float AMBIENT = 0.35f;
+    static final float GREY = 0.8f;
 
     // Colours one point of the surface (world position and unit normal, the mesh's own frame) as 0xRRGGBB, for a
     // mesh whose colour comes from elsewhere than its vertices (HullPaint: the photos).
@@ -33,6 +34,7 @@ final class MeshRaster {
     }
 
     private final Mesh mesh;
+    private final boolean shaded;
     private final float[] normals;
     private final float centreX;
     private final float centreZ;
@@ -41,7 +43,13 @@ final class MeshRaster {
     private final float reach;
 
     MeshRaster(Mesh mesh) {
+        this(mesh, true);
+    }
+
+    // shaded false: the vertex colours as they are, without the soft light (a mesh painted from photos).
+    MeshRaster(Mesh mesh, boolean shaded) {
         this.mesh = mesh;
+        this.shaded = shaded;
         this.normals = vertexNormals(mesh);
         float minX = Float.MAX_VALUE;
         float maxX = -Float.MAX_VALUE;
@@ -241,9 +249,9 @@ final class MeshRaster {
             float nUp = normals[v * 3 + 1];
             float ny = nUp * tiltCos - nToward * tiltSin;
             float nz = nToward * tiltCos + nUp * tiltSin;
-            float shade = AMBIENT + (1 - AMBIENT) * Math.abs(nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
+            float shade = shaded ? AMBIENT + (1 - AMBIENT) * Math.abs(nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]) : 1;
             for (int c = 0; c < 3; c++) {
-                lit[v * 3 + c] = (coloured ? clamp(mesh.colours[v * 3 + c]) : 0.8f) * shade;
+                lit[v * 3 + c] = (coloured ? clamp(mesh.colours[v * 3 + c]) : GREY) * shade;
             }
         }
         return new Screen(screenX, screenY, depth, lit);
@@ -368,7 +376,7 @@ final class MeshRaster {
         return Math.max(0, Math.min(1, value));
     }
 
-    private static float[] vertexNormals(Mesh mesh) {
+    static float[] vertexNormals(Mesh mesh) {
         float[] p = mesh.positions;
         float[] normals = new float[p.length];
         int[] t = mesh.triangles;

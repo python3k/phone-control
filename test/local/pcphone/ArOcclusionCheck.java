@@ -257,7 +257,7 @@ public final class ArOcclusionCheck {
         expect("rows with padding are packed", true, depth.contains("if (rowStride != width * 2) {"));
         String figures = body(renderer, "private void drawFigures(");
         String depthUniforms = body(renderer, "private void useDepth(int program)");
-        expect("figures use the depth uniforms", true, figures.contains("useDepth(figureProgram);"));
+        expect("figures use the depth uniforms", true, figures.contains("useFigureProgram(") && body(renderer, "private void useFigureProgram(").contains("useDepth(figureProgram);"));
         expect("occlusion only with a depth image this frame", true, depthUniforms.contains("\"u_occlude\"), depthReady ? 1f : 0f)"));
         expect("depth sampler on unit 1", true, depthUniforms.contains("\"u_depth\"), 1)"));
         expect("depth uv through the same fit and turn, then the crop", true, figures.contains("ArOcclusion.depthUv(sprite, fit, turn, depthCrop)"));
@@ -289,7 +289,7 @@ public final class ArOcclusionCheck {
         expect("timed for ar perf", true, occlude.contains("ArMeter.occl.add("));
         String draw = body(vision, "private void drawGpu(");
         expect("depth before drawing", true, draw.indexOf("occlude(frame, figures, size);") >= 0 && draw.indexOf("occlude(frame") < draw.indexOf("renderer.draw("));
-        expect("figure depths along the optical axis", true, body(vision, "private List<ArGlRenderer.Figure> figures(").contains("ArOcclusion.cameraDepthM(feet, pose), ArOcclusion.cameraDepthM(head, pose)"));
+        expect("figure depths along the optical axis", true, body(vision, "private List<ArGlRenderer.Figure> figures(").contains("ArOcclusion.cameraDepthM(feet, pose)") && body(vision, "private List<ArGlRenderer.Figure> figures(").contains("feetDepthM, ArOcclusion.cameraDepthM(head, pose)"));
         expect("CPU picture path unchanged (no occlusion)", false, body(vision, "private void publish(").toLowerCase(java.util.Locale.ROOT).contains("occlu"));
         expect("GL off ends occlusion", true, body(vision, "private void gpuOff(").contains("occluding = false;"));
         expect("perf line has occl", true, read("src/local/pcphone/ArMeter.java").contains("occl=%.1f/%.1f (n=%d)"));

@@ -620,7 +620,7 @@ public final class ArSteadyCheck {
         expect("the tightest pane decides", true, shownRoom.contains("ArSteady.tighter("));
         expect("no pane: MARGIN of the window", true, shownRoom.contains("ArSteady.defaultRoom(window)"));
         String draw = body(vision, "private void drawGpu(");
-        expect("GL draws with the steady picture", true, draw.contains("renderer.draw(figures, tracking, size[0], size[1], window, shownTurn, steadyNow);"));
+        expect("GL draws with the steady picture", true, draw.contains("renderer.draw(figures, tracking, size[0], size[1], window, shownTurn, steadyNow, pose, model);"));
         expect("panes get the same steady picture", true, body(vision, "private void publishGpu(").contains("steadyNow"));
         expect("CPU picture path unsteadied", false, body(vision, "private void publish(").contains("steady"));
         expect("GL off ends the steady picture", true, body(vision, "private void gpuOff(").contains("steadyNow = null;"));

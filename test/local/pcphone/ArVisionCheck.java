@@ -222,7 +222,7 @@ public final class ArVisionCheck {
         int closed = count(ar, "try (Image image = frame.acquireCameraImage())") + count(ar, "try (Image image = frame.acquireDepthImage16Bits())");
         expect("every image in try-with-resources", acquired, closed);
         expect("heap logged every 10 s", true, ar.contains("static final long HEAP_LOG_EVERY_MS = 10_000;") && ar.contains("\"ar heap MB"));
-        expect("own GL thread", true, ar.contains("new Thread(this, \"ar-vision\")") && body(ar, "public void run()").contains("OffscreenGl.create()"));
+        expect("own GL thread", true, ar.contains("new Thread(this, \"ar-vision\")") && body(ar, "public void run()").contains("OffscreenGl.create("));
         expect("stop never waits", false, body(ar, "void stop(String reason)").contains("join("));
         String close = body(ar, "private void close(Session session, OffscreenGl gl)");
         expect("pause before close", true, close.indexOf("session.pause();") < close.indexOf("session.close();"));

@@ -12,7 +12,8 @@ import java.util.Locale;
 // picture is cut out as the views builder does and kept small (PICTURE_PX), a voxel hull is carved from the
 // silhouettes (HullCarver), smoothed and turned into a mesh (HullSurface), and the mesh is drawn all around like a 3D
 // file (MeshFileBuilder's angles and sizes, MeshRaster), each pixel coloured from the photos that see it best
-// (HullPaint). The pictures and the mesh are dropped once the views are drawn.
+// (HullPaint). The pictures are dropped once the views are drawn; the mesh too, unless the plan keeps it for the live
+// drawing (MeshPlan, MeshFigures: then painted at its vertices).
 final class HullBuilder implements FigureBuilder {
 
     static final int PICTURE_PX = 512;
@@ -22,10 +23,16 @@ final class HullBuilder implements FigureBuilder {
 
     private final NpcCutout cutout;
     private final HullSettings settings;
+    private final MeshPlan plan;
 
     HullBuilder(NpcCutout cutout, HullSettings settings) {
+        this(cutout, settings, MeshPlan.PICTURES_ONLY);
+    }
+
+    HullBuilder(NpcCutout cutout, HullSettings settings, MeshPlan plan) {
         this.cutout = cutout;
         this.settings = settings;
+        this.plan = plan;
     }
 
     @Override
@@ -43,27 +50,14 @@ final class HullBuilder implements FigureBuilder {
         field = null;
         progress.at(SURFACE_PERCENT, 100);
         long surfaceAt = SystemClock.elapsedRealtime();
-        Drawn drawn = drawViews(mesh, carved.views, grid.voxel, progress, SURFACE_PERCENT);
+        MeshFigures.Made drawn = drawViews(id, mesh, carved.views, grid.voxel, plan, progress, SURFACE_PERCENT);
         long drawnAt = SystemClock.elapsedRealtime();
         AppLog.info(String.format(Locale.ROOT, "npc hull grid=%dx%dx%d voxels kept=%d triangles=%d views used=%d of %d tolerance=%d ms=%d",
             grid.nx, grid.ny, grid.nz, kept, mesh.triangleCount(), carved.views.size(), pictures.size(), carved.tolerance, drawnAt - started));
         AppLog.info(String.format(Locale.ROOT, "npc hull stages ms cut=%d carve=%d surface=%d draw=%d size=%dx%d mb=%d",
             cutAt - started, carvedAt - cutAt, surfaceAt - carvedAt, drawnAt - surfaceAt, drawn.width, drawn.height,
-            MeshFileBuilder.viewBytes(drawn.width, drawn.height, drawn.views.size()) >> 20));
-        return new NpcFigure(id, drawn.views);
-    }
-
-    // The 3D file's views drawn from a painted mesh, with their size.
-    static final class Drawn {
-        final List<NpcFigure.View> views;
-        final int width;
-        final int height;
-
-        Drawn(List<NpcFigure.View> views, int width, int height) {
-            this.views = views;
-            this.width = width;
-            this.height = height;
-        }
+            MeshFileBuilder.viewBytes(drawn.width, drawn.height, drawn.viewsDrawn) >> 20));
+        return drawn.figure;
     }
 
     // Every picture cut out and made small (the progress runs to toPercent); the cut-out model is released after.
@@ -100,34 +94,11 @@ final class HullBuilder implements FigureBuilder {
         return carved;
     }
 
-    // The mesh painted from the views (HullPaint) and drawn at the 3D file's angles and sizes; the progress runs from
-    // fromPercent to 100.
-    static Drawn drawViews(Mesh mesh, List<HullView> views, double voxel, Progress progress, int fromPercent) throws IOException {
-        HullPaint paint = new HullPaint(mesh, views, voxel);
-        MeshRaster raster = new MeshRaster(mesh);
-        double[][] angles = MeshFileBuilder.viewAngles();
-        int[] frame = MeshFileBuilder.viewSize(height -> raster.widthFor(height, MeshFileBuilder.ELEVATIONS), angles.length);
-        int height = frame[0];
-        int width = frame[1];
-        List<NpcFigure.View> drawn = new ArrayList<>();
-        boolean done = false;
-        try {
-            for (int i = 0; i < angles.length; i++) {
-                stopIfCancelled(progress);
-                MeshRaster.Picture picture = raster.draw(angles[i][0], angles[i][1], height, width, paint);
-                drawn.add(new NpcFigure.View(angles[i][0], angles[i][1],
-                    Bitmap.createBitmap(picture.argb, picture.width, picture.height, Bitmap.Config.ARGB_8888)));
-                progress.at(fromPercent + (i + 1) * (100 - fromPercent) / angles.length, 100);
-            }
-            done = true;
-        } finally {
-            if (!done) {
-                for (NpcFigure.View view : drawn) {
-                    view.picture.recycle();
-                }
-            }
-        }
-        return new Drawn(drawn, width, height);
+    // The mesh painted from the views (HullPaint) and drawn at the 3D file's angles and sizes (MeshFigures, by the plan);
+    // the progress runs from fromPercent to 100.
+    static MeshFigures.Made drawViews(long id, Mesh mesh, List<HullView> views, double voxel, MeshPlan plan, Progress progress, int fromPercent)
+        throws IOException {
+        return MeshFigures.around(id, mesh, new HullPaint(mesh, views, voxel), plan, progress, fromPercent);
     }
 
     static void stopIfCancelled(Progress progress) throws IOException {

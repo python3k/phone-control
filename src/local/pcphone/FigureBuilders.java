@@ -49,21 +49,26 @@ final class FigureBuilders {
     }
 
     static FigureBuilder create(Kind kind, NpcCutout cutout, FigureInput input, MeshFit.Up up) {
-        return create(kind, cutout, input, up, HullSettings.defaults(), DepthSettings.defaults());
+        return create(kind, cutout, input, up, HullSettings.defaults(), DepthSettings.defaults(), MeshPlan.PICTURES_ONLY);
     }
 
-    // A 3D file always goes to MeshFileBuilder (up: its up axis); pictures to the chosen kind.
     static FigureBuilder create(Kind kind, NpcCutout cutout, FigureInput input, MeshFit.Up up, HullSettings hull, DepthSettings depth) {
+        return create(kind, cutout, input, up, hull, depth, MeshPlan.PICTURES_ONLY);
+    }
+
+    // A 3D file always goes to MeshFileBuilder (up: its up axis); pictures to the chosen kind. plan: what the builders
+    // that make a mesh keep of it (MeshPlan); the views builder makes none.
+    static FigureBuilder create(Kind kind, NpcCutout cutout, FigureInput input, MeshFit.Up up, HullSettings hull, DepthSettings depth, MeshPlan plan) {
         if (input.isFile()) {
-            return new MeshFileBuilder(up);
+            return new MeshFileBuilder(up, plan);
         }
         switch (kind) {
             case HULL:
-                return new HullBuilder(cutout, hull);
+                return new HullBuilder(cutout, hull, plan);
             case DEPTH:
-                return new DepthFusionBuilder(cutout, hull, depth);
+                return new DepthFusionBuilder(cutout, hull, depth, plan);
             case TRIPOSR:
-                return new TriposrBuilder(cutout);
+                return new TriposrBuilder(cutout, plan);
             default:
                 return new ViewSetBuilder(cutout);
         }

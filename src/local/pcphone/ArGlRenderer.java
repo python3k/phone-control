@@ -9,16 +9,21 @@ import android.opengl.GLUtils;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 // Draws AR on the AR thread, in its own GL context: in each shown ArScreen, the window of the picture that ARCore's
 // camera texture shows fills the pane at the picture's fit, and every placed figure is a flat, alpha-blended sprite
 // facing the screen, standing on its anchor's projected feet as tall as its projected height, in the same rectangle
 // the overlay's long press tests. A dashed yellow edge marks the figure taps still move. With occlusion on, ARCore's
-// depth image is one more texture: the figure program hides the parts of a figure behind real surfaces.
+// depth image is one more texture: the figure program hides the parts of a figure behind real surfaces. A figure with
+// a live mesh (FigureMesh, npc-mesh-live) is drawn in 3D instead of its sprite (ArMeshRenderer), with its shadow, outline
+// and contact band from its front picture as before.
 final class ArGlRenderer {
 
     // A placed figure for one frame: its feet and head in the picture, the two views it shows from here (the second
@@ -35,9 +40,24 @@ final class ArGlRenderer {
         final NpcGround.ProjectedShadow shadow;
         // The first view's feet trim, across counted in the quad's width (widthPerHeight), as NpcStage.Sprite.
         final double[] footShift;
+        // A live mesh drawn in 3D instead of the views (the blend is then its front picture, for the outline), its model
+        // matrix (MeshLive.modelMatrix) and near and far depth (MeshLive.depthRange); null for a sprite.
+        final long id;
+        final FigureMesh mesh;
+        final float[] model;
+        final double[] depthRange;
 
         Figure(NpcMath.Billboard billboard, NpcFigure.Blend blend, boolean outlined, double leanDegrees, double feetDepthM, double headDepthM,
                NpcGround.ProjectedShadow shadow, double[] footShift) {
+            this(billboard, blend, outlined, leanDegrees, feetDepthM, headDepthM, shadow, footShift, 0, null, null, null);
+        }
+
+        Figure(NpcMath.Billboard billboard, NpcFigure.Blend blend, boolean outlined, double leanDegrees, double feetDepthM, double headDepthM,
+               NpcGround.ProjectedShadow shadow, double[] footShift, long id, FigureMesh mesh, float[] model, double[] depthRange) {
+            this.id = id;
+            this.mesh = mesh;
+            this.model = model;
+            this.depthRange = depthRange;
             this.billboard = billboard;
             this.picture = blend.first.picture;
             this.second = blend.second.picture;
@@ -193,6 +213,8 @@ final class ArGlRenderer {
     private final int cameraProgram;
     private final int figureProgram;
     private final int shadowProgram;
+    private final ArMeshRenderer meshes;
+    private final boolean depthBuffer;
     private final float[] dash;
     private final FloatBuffer cameraVertices = floats(16);
     private final FloatBuffer figureVertices = floats(4 * FIGURE_STRIDE);
@@ -212,13 +234,22 @@ final class ArGlRenderer {
     private ArDepthCrop depthCrop = ArDepthCrop.WHOLE;
     private float lastFitWidth;
     private float lastFitHeight;
+    private float[] viewNow;
+    private ArCameraModel cameraNow;
+    private Set<FigureMesh> keptMeshes = Collections.emptySet();
+    private final Set<Long> meshesDrawn = new HashSet<>();
+    private int meshTriangles;
+    private long meshNanos;
 
-    private ArGlRenderer(OffscreenGl gl, int cameraTexture, int cameraProgram, int figureProgram, int shadowProgram, float density) {
+    private ArGlRenderer(OffscreenGl gl, int cameraTexture, int cameraProgram, int figureProgram, int shadowProgram, float density,
+                         ArMeshRenderer meshes, boolean depthBuffer) {
         this.gl = gl;
         this.cameraTexture = cameraTexture;
         this.cameraProgram = cameraProgram;
         this.figureProgram = figureProgram;
         this.shadowProgram = shadowProgram;
+        this.meshes = meshes;
+        this.depthBuffer = depthBuffer;
         this.dash = new float[] {OUTLINE_DP * density, DASH_DP * density, (DASH_DP + GAP_DP) * density};
     }
 
@@ -230,7 +261,32 @@ final class ArGlRenderer {
         int camera = program(CAMERA_VERTEX, CAMERA_FRAGMENT);
         int figure = program(FIGURE_VERTEX, FIGURE_FRAGMENT);
         int shadow = program(FIGURE_VERTEX, SHADOW_FRAGMENT);
-        return new ArGlRenderer(gl, cameraTexture, camera, figure, shadow, density);
+        int[] depthBits = new int[1];
+        GLES20.glGetIntegerv(GLES20.GL_DEPTH_BITS, depthBits, 0);
+        return new ArGlRenderer(gl, cameraTexture, camera, figure, shadow, density, ArMeshRenderer.create(depthBits[0]), depthBits[0] > 0);
+    }
+
+    // Whether this mesh will be drawn in 3D (else its figure shows its views).
+    boolean drawsMesh(FigureMesh mesh) {
+        return meshes.drawsMesh(mesh);
+    }
+
+    // The meshes of every placed figure, drawn or not this frame: the others' buffers are freed after this frame.
+    void keepMeshes(Set<FigureMesh> kept) {
+        keptMeshes = kept;
+    }
+
+    // The figures drawn as live meshes in the latest frame, their triangles and the time their draw calls took.
+    Set<Long> meshesDrawn() {
+        return new HashSet<>(meshesDrawn);
+    }
+
+    int meshTriangles() {
+        return meshTriangles;
+    }
+
+    long meshNanos() {
+        return meshNanos;
     }
 
     // ARCore's 16-bit depth image (little-endian millimetres, rowStride bytes per row) as the depth texture for this
@@ -298,8 +354,15 @@ final class ArGlRenderer {
     // Draws the frame into every shown screen; the number of screens drawn. Throws once screens keep failing.
     // shown: the window of the picture the texture shows (left, top, right, bottom shares); turn: the picture's turn from
     // the sensor image, which depth sampling turns back before its crop; steady: the steady picture's shift and crop (ArSteady), or null.
-    int draw(List<Figure> figures, boolean tracking, int pictureWidth, int pictureHeight, float[] shown, int turn, float[] steady) {
+    // pose and camera: this frame's camera pose and CPU image camera model, for the live meshes.
+    int draw(List<Figure> figures, boolean tracking, int pictureWidth, int pictureHeight, float[] shown, int turn, float[] steady,
+             float[] pose, ArCameraModel camera) {
         sweep();
+        viewNow = MeshLive.viewMatrix(pose);
+        cameraNow = camera;
+        meshesDrawn.clear();
+        meshTriangles = 0;
+        meshNanos = 0;
         int drawn = 0;
         boolean chatMeasured = false;
         for (ArScreen screen : ArScreen.live) {
@@ -313,6 +376,7 @@ final class ArGlRenderer {
         }
         gl.backOffscreen();
         forgetUnusedTextures();
+        meshes.keepOnly(keptMeshes);
         return drawn;
     }
 
@@ -343,6 +407,7 @@ final class ArGlRenderer {
             GLES20.glDeleteTextures(1, new int[] {texture}, 0);
         }
         textures.clear();
+        meshes.release();
         for (int texture : maskTextures.values()) {
             GLES20.glDeleteTextures(1, new int[] {texture}, 0);
         }
@@ -375,7 +440,12 @@ final class ArGlRenderer {
         }
         GLES20.glViewport(0, 0, width, height);
         GLES20.glClearColor(0, 0, 0, 1);
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        if (depthBuffer) {
+            GLES20.glDepthMask(true);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
+        } else {
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        }
         drawCamera(fit, width, height, shown);
         drawFigures(fit, width, height, figures, tracking, turn);
         if (!gl.show(window)) {
@@ -413,18 +483,15 @@ final class ArGlRenderer {
         GLES20.glEnable(GLES20.GL_BLEND);
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
         drawShadows(fit, width, height, figures, tracking, turn);
-        GLES20.glUseProgram(figureProgram);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_alpha"), tracking ? 1f : LOST_ALPHA);
-        GLES20.glUniform3f(GLES20.glGetUniformLocation(figureProgram, "u_dash"), dash[0], dash[1], dash[2]);
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(figureProgram, "u_picture"), 0);
         boolean matchLight = NpcGroundSettings.light;
         float[] light = matchLight ? NpcGroundSettings.lightFactors : NO_LIGHT_CHANGE;
-        GLES20.glUniform3f(GLES20.glGetUniformLocation(figureProgram, "u_light"), light[0], light[1], light[2]);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_soften"), matchLight ? 1f : 0f);
         boolean showBand = NpcGroundSettings.debug;
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(figureProgram, "u_second"), 2);
-        useDepth(figureProgram);
+        float alpha = tracking ? 1f : LOST_ALPHA;
         for (Figure figure : figures) {
+            boolean asMesh = figure.mesh != null && drawMesh(figure, fit, width, height, turn, alpha, light);
+            if (asMesh && !figure.outlined && !showBand) {
+                continue;
+            }
             Integer texture = textureOf(figure.picture);
             Integer secondTexture = figure.secondWeight > 0 ? textureOf(figure.second) : texture;
             if (texture == null || secondTexture == null) {
@@ -436,6 +503,7 @@ final class ArGlRenderer {
             if (sprite == null) {
                 continue;
             }
+            useFigureProgram(asMesh ? 0f : alpha, light, matchLight);
             float[] at = GlGeometry.pixelsToNdc(sprite, width, height);
             float[] depthUv = ArOcclusion.depthUv(sprite, fit, turn, depthCrop);
             figureVertices.clear();
@@ -465,6 +533,41 @@ final class ArGlRenderer {
             drawFigureStrip();
         }
         GLES20.glDisable(GLES20.GL_BLEND);
+    }
+
+    // The sprite program with this frame's shared values; alpha 0 draws only the outline and the band (over a mesh).
+    private void useFigureProgram(float alpha, float[] light, boolean matchLight) {
+        GLES20.glUseProgram(figureProgram);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_alpha"), alpha);
+        GLES20.glUniform3f(GLES20.glGetUniformLocation(figureProgram, "u_dash"), dash[0], dash[1], dash[2]);
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(figureProgram, "u_picture"), 0);
+        GLES20.glUniform3f(GLES20.glGetUniformLocation(figureProgram, "u_light"), light[0], light[1], light[2]);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_soften"), matchLight ? 1f : 0f);
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(figureProgram, "u_second"), 2);
+        useDepth(figureProgram);
+    }
+
+    // The figure's mesh in 3D through this frame's camera and this pane's fit; false when it could not be drawn.
+    private boolean drawMesh(Figure figure, PictureFit fit, int width, int height, int turn, float alpha, float[] light) {
+        if (viewNow == null || cameraNow == null || !meshes.drawsMesh(figure.mesh)) {
+            return false;
+        }
+        long from = System.nanoTime();
+        float[] modelView = MeshLive.multiply(viewNow, figure.model);
+        float[] projection = MeshLive.projection(cameraNow, turn, fit, width, height, figure.depthRange[0], figure.depthRange[1]);
+        float[] texel = depthReady ? new float[] {1f / depthWidth, 1f / depthHeight} : new float[] {0, 0};
+        if (depthReady) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        }
+        boolean drawn = meshes.draw(figure.id, figure.mesh, modelView, projection, alpha, light, depthReady, texel,
+            MeshLive.depthRows(fit, turn, depthCrop, height));
+        if (drawn && meshesDrawn.add(figure.id)) {
+            meshTriangles += figure.mesh.triangleCount();
+        }
+        meshNanos += System.nanoTime() - from;
+        return drawn;
     }
 
     // The contact band's outline over the figure (debug), as texture coordinates: left, top, right, bottom.

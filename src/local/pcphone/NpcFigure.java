@@ -5,10 +5,17 @@ import android.graphics.Bitmap;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 // One cut-out figure, ready before it is placed: its views around it, each kept for the direction it was seen from
 // (azimuth 0: the side seen when it was placed; elevation 0: level with its eye line). A 2D figure has one view; a 3D
-// figure one per picture it was built from (ViewAngles for the angles).
+// figure one per picture it was built from (ViewAngles for the angles). A figure with a mesh (FigureMesh) keeps it for the
+// live 3D drawing; when that drawing was expected at build time it starts with its front view only and draws the rest
+// (ViewsLater) on a low-priority thread the first time a picture of another side is asked for (blend, facing): the
+// processor drawing, or the graphics chip without the live mesh. Until they are there the front view stands for all.
 final class NpcFigure {
 
     // The share of a figure's height its eye line stands at; the elevation of the camera is measured from there.
@@ -47,12 +54,49 @@ final class NpcFigure {
         }
     }
 
+    // One picture shown alone (a live mesh's front picture, for its outline, shadow and feet trim).
+    static Blend still(Bitmap picture) {
+        View only = new View(0, picture);
+        return new Blend(only, only, 0);
+    }
+
+    // Draws every view, the front first; on the figure's later-views thread.
+    interface ViewsLater {
+        List<View> draw() throws Exception;
+    }
+
+    private static final ExecutorService LATER = Executors.newSingleThreadExecutor(work -> {
+        Thread thread = new Thread(work, "npc-views-later");
+        thread.setDaemon(true);
+        thread.setPriority(Thread.MIN_PRIORITY);
+        return thread;
+    });
+    static volatile Consumer<String> log = AppLog::info;
+
     final long id;
-    private final List<View> views;
+    final FigureMesh mesh;
+    private final ViewsLater later;
+    private final int plannedViews;
+    private final AtomicBoolean asked = new AtomicBoolean();
+    private volatile List<View> views;
+    private volatile boolean complete;
 
     NpcFigure(long id, List<View> views) {
+        this(id, views, null);
+    }
+
+    NpcFigure(long id, List<View> views, FigureMesh mesh) {
+        this(id, views, mesh, null, views.size());
+    }
+
+    // firstViews: the views there now (at least the front); later draws all plannedViews when one is needed.
+    NpcFigure(long id, List<View> firstViews, FigureMesh mesh, ViewsLater later, int plannedViews) {
         this.id = id;
-        this.views = Collections.unmodifiableList(new ArrayList<>(views));
+        this.mesh = mesh;
+        this.later = later;
+        this.plannedViews = later == null ? firstViews.size() : plannedViews;
+        this.views = Collections.unmodifiableList(new ArrayList<>(firstViews));
+        this.complete = later == null;
     }
 
     static NpcFigure single(long id, Bitmap front) {
@@ -63,11 +107,57 @@ final class NpcFigure {
         return views;
     }
 
+    // The views this figure has or will have: for the tray and the status.
+    int viewCount() {
+        return complete ? views.size() : plannedViews;
+    }
+
+    // How it shows (NpcStage.figureModesText): mesh, mesh-kept (a mesh shown as pictures), views or 2d.
+    String mode(boolean drawnAsMesh) {
+        if (mesh != null) {
+            return drawnAsMesh ? "mesh" : "mesh-kept";
+        }
+        return viewCount() > 1 ? "views" : "2d";
+    }
+
+    // True while the views of the other sides are not drawn yet.
+    boolean viewsPending() {
+        return !complete;
+    }
+
+    // The views of every side are wanted: they are drawn once, in the background, unless they are there or on their way;
+    // after a failure the front view stays for every side.
+    void needViews() {
+        if (complete || !asked.compareAndSet(false, true)) {
+            return;
+        }
+        LATER.execute(this::drawLater);
+    }
+
+    private void drawLater() {
+        long started = System.nanoTime();
+        String result;
+        try {
+            List<View> drawn = later.draw();
+            if (drawn.isEmpty()) {
+                throw new IllegalStateException("no views");
+            }
+            views = Collections.unmodifiableList(new ArrayList<>(drawn));
+            complete = true;
+            result = "views=" + drawn.size();
+        } catch (Exception | OutOfMemoryError problem) {
+            result = "failed: " + problem.getClass().getSimpleName() + ": " + problem.getMessage();
+        }
+        log.accept("npc mesh views later id=" + id + " " + result + " ms=" + (System.nanoTime() - started) / 1_000_000);
+    }
+
     View front() {
         return views.get(0);
     }
 
     View facing(double cameraAngleDegrees) {
+        needViews();
+        List<View> views = this.views;
         double[] angles = new double[views.size()];
         for (int i = 0; i < angles.length; i++) {
             angles[i] = views.get(i).angleDegrees;
@@ -76,6 +166,8 @@ final class NpcFigure {
     }
 
     Blend blend(double cameraAngleDegrees, double cameraElevationDegrees) {
+        needViews();
+        List<View> views = this.views;
         double[] angles = new double[views.size()];
         double[] elevations = new double[views.size()];
         for (int i = 0; i < angles.length; i++) {

@@ -317,13 +317,15 @@ public final class HullCheck {
         String hull = read("src/local/pcphone/HullBuilder.java");
         expect("the hull builder is a builder that cuts out as the views builder", true, hull.contains("implements FigureBuilder")
             && hull.contains("ViewSetBuilder.cutOut(cutout, picture.source.open())") && hull.contains("cutout.release();"));
-        expect("drawn at the 3D file's angles and sizes", true, hull.contains("MeshFileBuilder.viewAngles()")
-            && hull.contains("MeshFileBuilder.viewSize(") && hull.contains("raster.draw(angles[i][0], angles[i][1], height, width, paint)"));
+        String figures = read("src/local/pcphone/MeshFigures.java");
+        expect("drawn at the 3D file's angles and sizes", true, hull.contains("MeshFigures.around(id, mesh, new HullPaint(mesh, views, voxel), plan, progress, fromPercent)")
+            && figures.contains("MeshFileBuilder.viewAngles()") && figures.contains("MeshFileBuilder.viewSize(")
+            && figures.contains("raster.draw(angles[i][0], angles[i][1], height, width, paint)"));
         expect("logs the hull line", true, hull.contains("\"npc hull grid=%dx%dx%d voxels kept=%d triangles=%d"));
         String stage = read("src/local/pcphone/NpcStage.java");
         expect("the stage builds with the chosen kind and the hull settings", true,
             body(stage, "private void build(FigureInput input, String what, FigureBuilders.Kind kind)")
-                .contains("FigureBuilders.create(kind, cutout, input, MeshFit.stored(context), HullSettings.stored(context), DepthSettings.stored(context))")
+                .contains("FigureBuilders.create(kind, cutout, input, MeshFit.stored(context), HullSettings.stored(context), DepthSettings.stored(context), plan)")
             && body(stage, "void uploadViews(").contains("kind == null ? FigureBuilders.stored(context) : kind"));
     }
 

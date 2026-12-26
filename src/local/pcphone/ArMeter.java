@@ -20,6 +20,8 @@ final class ArMeter {
     static final ArTiming draw = new ArTiming();
     static final ArTiming gl = new ArTiming();
     static final ArTiming occl = new ArTiming();
+    static final ArTiming mesh = new ArTiming();
+    static volatile int meshTriangles;
     static final ArShake shake = new ArShake();
     private static final AtomicInteger shown = new AtomicInteger();
     private static final AtomicInteger frames = new AtomicInteger();
@@ -57,6 +59,7 @@ final class ArMeter {
         draw.take();
         gl.take();
         occl.take();
+        mesh.take();
         shake.reset();
         shown.set(0);
         frames.set(0);
@@ -89,6 +92,18 @@ final class ArMeter {
             shownFps, updateFps, frameFps, updates.averageMs, updates.maxMs, pictures.averageMs, pictures.maxMs, pictures.count,
             draws.averageMs, draws.maxMs, draws.count, glDraws.averageMs, glDraws.maxMs, glDraws.count,
             occlusions.averageMs, occlusions.maxMs, occlusions.count, cpuPercent, Runtime.getRuntime().availableProcessors());
+    }
+
+    // The live meshes' line for the same interval: frames with a mesh drawn, the triangles of the latest such frame and
+    // the time of their draw calls per frame (on the AR thread; the chip's own work shows in gl and the fps); null when
+    // no mesh was drawn.
+    static String meshLine() {
+        ArTiming.Reading draws = mesh.take();
+        if (draws.count == 0) {
+            return null;
+        }
+        return String.format(Locale.ROOT, "ar mesh frames=%d triangles=%d ms avg/max draw=%.2f/%.2f", draws.count, meshTriangles,
+            draws.averageMs, draws.maxMs);
     }
 
     // The steady picture's shake line for the same interval, or null with CPU drawing (no GL frame measured).

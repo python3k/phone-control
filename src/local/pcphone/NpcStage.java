@@ -142,6 +142,8 @@ final class NpcStage {
     private long buildingId = NONE;
     private volatile int buildPercentNow = -1;
     private volatile String viewCountsNow = "";
+    private volatile String figureModesNow = "";
+    private volatile Set<Long> meshDrawnNow = new HashSet<>();
     private volatile String buildSourceNow = "";
     private volatile String buildBuilderNow = "";
     private volatile int buildTrianglesNow;
@@ -181,6 +183,7 @@ final class NpcStage {
         heightM = context.getSharedPreferences(VoiceService.SETTINGS, Context.MODE_PRIVATE)
             .getFloat(HEIGHT_KEY, (float) DEFAULT_HEIGHT_M);
         NpcGroundSettings.load(context);
+        NpcMeshSettings.load(context);
         currentHeightNow = heightM;
     }
 
@@ -243,10 +246,10 @@ final class NpcStage {
     List<Integer> trayViewCounts() {
         List<Integer> counts = new ArrayList<>();
         for (Long id : NpcMath.attachOrder(placed.keySet())) {
-            counts.add(placed.get(id).figure.views().size());
+            counts.add(placed.get(id).figure.viewCount());
         }
         if (pending != null) {
-            counts.add(pending.views().size());
+            counts.add(pending.viewCount());
         } else if (state == State.CUTTING) {
             counts.add(0);
         }
@@ -612,8 +615,9 @@ final class NpcStage {
         buildTrianglesNow = 0;
         buildViewsNow = 0;
         show(State.CUTTING, BUILDING_TEXT);
-        FigureBuilder builder = FigureBuilders.create(kind, cutout, input, MeshFit.stored(context), HullSettings.stored(context), DepthSettings.stored(context));
-        AppLog.info("npc 3d build id=" + id + " " + what + " builder=" + buildBuilderNow);
+        MeshPlan plan = MeshPlan.of(NpcMeshSettings.live, ArDrawSettings.gpuOn(context));
+        FigureBuilder builder = FigureBuilders.create(kind, cutout, input, MeshFit.stored(context), HullSettings.stored(context), DepthSettings.stored(context), plan);
+        AppLog.info("npc 3d build id=" + id + " " + what + " builder=" + buildBuilderNow + " keeps=" + plan.describe());
         FigureBuilder.Progress progress = new FigureBuilder.Progress() {
             @Override
             public void at(int done, int total) {
@@ -657,7 +661,7 @@ final class NpcStage {
         if (ticket != generation) {
             return;
         }
-        buildViewsNow = figure.views().size();
+        buildViewsNow = figure.viewCount();
         buildingId = NONE;
         buildPercentNow = -1;
         cutDone(ticket, figure, took);
@@ -815,6 +819,34 @@ final class NpcStage {
 
     private static NpcFigure.Blend blendOf(Placed one, float[] feet, float[] camera) {
         return one.figure.blend(NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth, ViewBlend.cameraElevationDegrees(feet, one.heightM, camera));
+    }
+
+    // For the GL drawing on the AR thread: a placed NPC's mesh for the live 3D drawing, or null when it has none, is not
+    // placed, or npc-mesh-live is off.
+    FigureMesh liveMeshFor(long id) {
+        Placed one = placedNow.get(id);
+        return one == null || !NpcMeshSettings.live ? null : one.figure.mesh;
+    }
+
+    // For the GL drawing on the AR thread: the turn of a placed NPC around its vertical axis (MeshLive.yawDegrees).
+    double frontAzimuthFor(long id) {
+        Placed one = placedNow.get(id);
+        return one == null ? 0 : one.frontAzimuth;
+    }
+
+    // Status: how each figure is shown, in attach order, the waiting one last: 2d (one picture), views (pictures around
+    // it), mesh (drawn as a live mesh in the latest GL frame) or mesh-kept (it has a mesh, but shows pictures now:
+    // waiting, processor drawing, npc-mesh-live off or a GL failure).
+    String figureModesText() {
+        return figureModesNow;
+    }
+
+    // For the GL drawing on the AR thread: the figures it drew as live meshes in this frame.
+    void meshesDrawn(Set<Long> ids) {
+        if (!ids.equals(meshDrawnNow)) {
+            meshDrawnNow = ids;
+            handler.post(this::changed);
+        }
     }
 
     // For the GL drawing on the AR thread: a placed NPC's own height (pinch while placing), or 0 when it is not placed.
@@ -1016,6 +1048,15 @@ final class NpcStage {
             }
         }
         viewCountsNow = counts.toString();
+        StringBuilder modes = new StringBuilder();
+        Set<Long> drawnAsMesh = meshDrawnNow;
+        for (Long id : NpcMath.attachOrder(placed.keySet())) {
+            modes.append(modes.length() == 0 ? "" : ",").append(placed.get(id).figure.mode(drawnAsMesh.contains(id)));
+        }
+        if (pending != null) {
+            modes.append(modes.length() == 0 ? "" : ",").append(pending.mode(false));
+        }
+        figureModesNow = modes.toString();
         shownMessage = message();
         NpcMeshes.shared.keepOnly(figureIds());
         boolean wanted = pending != null || state == State.CUTTING || state == State.PLACING || !placed.isEmpty();

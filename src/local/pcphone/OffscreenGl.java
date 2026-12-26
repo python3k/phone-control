@@ -12,6 +12,7 @@ import android.view.Surface;
 final class OffscreenGl {
 
     private static final int EGL_OPENGL_ES3_BIT = 0x40;
+    static final int DEPTH_BITS = 16;
 
     private final EGLDisplay display;
     private final EGLConfig config;
@@ -32,6 +33,11 @@ final class OffscreenGl {
 
     // Must run on the thread that will call Session.update(): the context stays current on it.
     static OffscreenGl create() {
+        return create(false);
+    }
+
+    // withDepth: the surfaces get a depth buffer of at least DEPTH_BITS when the chip offers one (for the live meshes).
+    static OffscreenGl create(boolean withDepth) {
         EGLDisplay display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
         if (display == EGL14.EGL_NO_DISPLAY) {
             throw new IllegalStateException("no EGL display");
@@ -43,11 +49,12 @@ final class OffscreenGl {
         if (!EGL14.eglBindAPI(EGL14.EGL_OPENGL_ES_API)) {
             throw new IllegalStateException("eglBindAPI failed 0x" + Integer.toHexString(EGL14.eglGetError()));
         }
-        for (int attempt = 0; attempt < 4; attempt++) {
+        for (int attempt = 0; attempt < 6; attempt++) {
             int version = attempt % 2 == 0 ? 3 : 2;
-            boolean windows = attempt < 2;
+            boolean windows = attempt < 4;
+            int depthBits = withDepth && attempt < 2 ? DEPTH_BITS : 0;
             int surfaceTypes = windows ? EGL14.EGL_PBUFFER_BIT | EGL14.EGL_WINDOW_BIT : EGL14.EGL_PBUFFER_BIT;
-            EGLConfig config = chooseConfig(display, version == 3 ? EGL_OPENGL_ES3_BIT : EGL14.EGL_OPENGL_ES2_BIT, surfaceTypes);
+            EGLConfig config = chooseConfig(display, version == 3 ? EGL_OPENGL_ES3_BIT : EGL14.EGL_OPENGL_ES2_BIT, surfaceTypes, depthBits);
             if (config == null) {
                 continue;
             }
@@ -72,11 +79,13 @@ final class OffscreenGl {
         throw new IllegalStateException("no GLES 3 or 2 pbuffer context 0x" + Integer.toHexString(EGL14.eglGetError()));
     }
 
-    private static EGLConfig chooseConfig(EGLDisplay display, int renderableType, int surfaceTypes) {
+    // depthBits: the least depth buffer the surfaces must have (the live meshes test against it); 0 for none.
+    private static EGLConfig chooseConfig(EGLDisplay display, int renderableType, int surfaceTypes, int depthBits) {
         int[] attributes = {
             EGL14.EGL_RENDERABLE_TYPE, renderableType,
             EGL14.EGL_SURFACE_TYPE, surfaceTypes,
             EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+            EGL14.EGL_DEPTH_SIZE, depthBits,
             EGL14.EGL_NONE
         };
         EGLConfig[] configs = new EGLConfig[1];

@@ -730,6 +730,37 @@ How it works:
   log when that changes). The CPU image is taken only for interval pictures and the camera button's AR frame; placing
   still uses ARCore's hit test and depth. A camera config whose texture has the CPU image's shape is chosen when there
   is one (then the window is the whole picture). Depth stays on and feeds occlusion (below).
+- Live 3D meshes (GPU path only): a figure that has a mesh (a 3D file, a visual hull, a depth fusion or a TripoSR
+  build) keeps it and is drawn as a real 3D mesh every frame instead of a flat sprite (`FigureMesh`, `MeshLive`,
+  `ArMeshRenderer`), so it is sharp at any distance and turns smoothly as you walk around it. The mesh is framed exactly
+  as its pictures are (`MeshRaster`: up axis incl. `figure-file-up`, centred on its vertical axis, feet at its lowest
+  point, front towards the camera of the placing, scaled to the figure's height) and stands where the sprite would:
+  feet on the anchor (the yellow dot), as tall as the figure's height (pinch), moved by the same feet trim, leaned by
+  the twist as a turn about the line from the camera to the anchor (which the screen shows as the same turn around the
+  feet), so placing, Fix, drag, pinch and twist behave as before. It is projected with the CPU image's camera model
+  through the picture's turn and the pane's fit (window, pinch zoom, steady shift), like the sprites and the overlay.
+  The mesh goes up once into vertex and index buffers (in parts of at most 65535 vertices, 16-bit indices, core OpenGL ES
+  2; position, colour and normal, 20 bytes per vertex) when it is first drawn and is freed when its figure goes (X,
+  eraser, AR end); a new GL context at the next AR start uploads it again. Each mesh is depth tested against itself
+  (the GL surfaces get a 16-bit depth buffer while `npc-mesh-live` is on; the buffer is cleared before each mesh),
+  blended over the camera picture in the same far-to-near order, hidden behind real things by the same occlusion rule
+  as the sprites (per pixel, the fragment's own depth against ARCore's depth image) and scaled by the same light match
+  (`npc-light`). 3D files and TripoSR meshes get MeshRaster's soft light (hidden switch `pcphone config npc-mesh-shade
+  on|off`, on by default; off shows the bare vertex colours); a painted hull keeps its photos' light, coloured at its
+  vertices. The contact shadow, the feet trim, the dashed outline of the movable figure and the debug contact band
+  come from the figure's front view, as for a 3D figure seen from the front. When the mesh program does not build (its
+  info log is in the app log), the surfaces have no depth buffer, or a mesh does not fit on the chip, that figure shows
+  its pictures as before. Hidden switch `pcphone config npc-mesh-live on|off` (on by default) to compare with the
+  picture path: off shows the pictures (a figure built while it was off has no mesh). The log has `npc mesh live
+  id= triangles= parts= upload_ms= vram_mb=` at each upload, `npc mesh live refused id=` or `npc mesh live
+  unavailable: ...` when it falls back, and every 10 s beside `ar perf` the line `ar mesh frames= triangles= ms
+  avg/max draw=A/M` (the time the mesh draw calls take on the AR thread; the chip's own work shows in `gl` and the
+  fps). `pcphone status` and `pcphone npc status` show `npc_mesh_live`, `npc_mesh_shade` and `npc_figure_modes` (each
+  figure in attach order: `2d`, `views`, `mesh` when the latest GL frame drew it as a live mesh, `mesh-kept` when it has
+  a mesh but shows pictures now). Expected for a 300k-triangle figure (150k vertices): about 4.6 MB on the chip, the
+  mesh itself about 7 MB in the app's memory while the figure exists (the packed copy, about 4.6 MB more, only until
+  it is uploaded); measured in Termux on this phone, framing and packing it takes about 0.1 s and the front view 72 ms
+  against 3.4 s for all 96 views (desktop Java; the app's own runtime measured 13 to 17 s for the 96 views).
 - Occlusion (GPU path only): Settings, Camera, "Hide figures behind real objects"
   (`pcphone config ar-occlusion on|off`, on by default; small print: only while AR is drawn with the graphics chip). With GL drawing and a figure
   showing, each fresh frame's 16-bit depth image (`acquireDepthImage16Bits`, millimetres along the optical axis, the
@@ -892,8 +923,9 @@ turned into a 3D one inside the app.
     hull drawn from that photo), blended by how squarely each sees it; the photos' own light is kept (no extra
     shading). A point no photo sees takes the photo it faces most.
   - Drawn like a 3D file: the 96 views every 15 degrees around at -15, 0, +30 and +60, the same size rules, so
-    grounding, AR and both drawing paths work unchanged. The pictures and the mesh are then dropped; nothing is
-    written to storage.
+    grounding, AR and both drawing paths work unchanged (with the live mesh, see the 3D file below: only the front view
+    at first, the rest later from the mesh coloured at its vertices). The pictures are then dropped, the mesh too
+    unless it is kept for the live drawing; nothing is written to storage.
   - Measured on this phone in Termux (desktop Java, synthetic 26 views, grid 128): carving 1.4 s, surface 0.4 s,
     drawing the 96 views 5 s, about 100 MB extra at the peak; the cut-outs come on top, as for Views.
 - Depth fusion (`depth`, "Depth fusion" in the sheet): the visual hull refined with the depth a model estimates in
@@ -951,6 +983,15 @@ turned into a 3D one inside the app.
     MB (at most 512 px high, at most 1024 px wide), then the mesh is dropped. A figure whose widest turn is a third of
     its height gets 512 px (512x171, 32 MB); a cube 304 px (304x430, 48 MB). AR blends them like any 3D figure. Off the main
     thread with the same progress bar and cancel as pictures (reading is the first 20%).
+  - With the live mesh (`npc-mesh-live` on, the default): the mesh is kept with the figure for the live 3D drawing
+    (Live 3D meshes, under the GPU path). When AR is also set to draw with the graphics chip (`ar-gpu on`) at build
+    time, only the front view is drawn (the thumbnail, the contact band, the shadow and the feet trim use it) and the
+    other 95 wait: they are drawn with the same MeshRaster on a low-priority thread the first time a picture of
+    another side is needed (the processor drawing, `ar-gpu` switched off or a GL failure, `npc-mesh-live off`), and the
+    front view stands for every side until then. The log has `npc mesh views skipped id= views= front_ms=
+    saved_ms_est= triangles=` (the time saved, estimated as the front view's time per skipped view) and later `npc mesh
+    views later id= views= ms=`. With `ar-gpu off` at build time all views are drawn at once, as before, and the mesh is
+    kept as well.
 - A figure's X, a new picture or the eraser cancels a build still running. Nothing goes to disk or to the AI.
 - Log lines: `npc 3d pictures chosen: N`, `npc 3d file chosen`, `npc 3d build id= pictures=|file bytes= builder=`,
   `npc mesh file read id= format= vertices= triangles= colours=`, `npc mesh file: texture ignored ...`,
@@ -978,7 +1019,8 @@ TripoSR builder (`figure-builder triposr`, MIT; see `docs/npc-360.md` for the tr
   default folder may not be readable; its own folder always is. Without readable files the build fails and says where
   to put them.
 - Views: 24 around the figure, 15 degrees apart, drawn once from the mesh at 384 px high; the three nearest the front
-  show the real photo. The mesh is dropped once its views are drawn.
+  show the real photo. The mesh is dropped once its views are drawn, unless it is kept for the live drawing as for a 3D
+  file (then a front view is drawn from the mesh for the contact band, and with `ar-gpu on` the other views wait).
 - Where it runs: in a process of its own (`MeshService`, `:mesh`, a short foreground service with a progress
   notification), so the low-memory killer takes the build, not the camera and AR. The picture goes there and the mesh
   comes back in one shared memory region each way (Android 8.1 and up); the process ends after each build.
@@ -1009,7 +1051,7 @@ interval as `ar_fps`, `ar_update_fps`, `ar_frame_fps`, `ar_cpu_pct`, `ar_ms_upda
 picture reaches the panes now).
 
 Known limits: one figure per upload; only the latest placed figure can be moved, sized or leaned, and only until it is fixed; the cut-out keeps every salient thing in
-busy pictures; feet go where you tap or drag, so aim at the floor; the figure is flat (a billboard) unless it has 3D views (then still a billboard that changes picture by angle), its shadow a soft oval, not its shape; occlusion only with GPU drawing, per sprite height (no
+busy pictures; feet go where you tap or drag, so aim at the floor; the figure is flat (a billboard) unless it has 3D views (then still a billboard that changes picture by angle) or a live mesh (GPU drawing only), its shadow a soft oval, not its shape; a live painted hull is coloured at its vertices, so a little softer than its painted pictures; occlusion only with GPU drawing, per sprite height (no
 lean, no shape in depth), and only as good as ARCore's depth (soft, noisy edges, unknown on blank or shiny surfaces);
 the APK grows by about 176 MB (model) plus the runtime, and the model takes about as much again in the app's files.
 

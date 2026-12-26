@@ -10,9 +10,15 @@ import java.util.List;
 final class TriposrBuilder implements FigureBuilder {
 
     private final NpcCutout cutout;
+    private final MeshPlan plan;
 
     TriposrBuilder(NpcCutout cutout) {
+        this(cutout, MeshPlan.PICTURES_ONLY);
+    }
+
+    TriposrBuilder(NpcCutout cutout, MeshPlan plan) {
         this.cutout = cutout;
+        this.plan = plan;
     }
 
     @Override
@@ -27,6 +33,6 @@ final class TriposrBuilder implements FigureBuilder {
         if (cut == null) {
             throw new IOException("no subject found in the front picture");
         }
-        return NpcMeshes.shared.buildNow(id, cut, progress);
+        return NpcMeshes.shared.buildNow(id, cut, progress, plan);
     }
 }

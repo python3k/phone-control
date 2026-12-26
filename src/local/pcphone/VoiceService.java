@@ -1617,6 +1617,8 @@ public class VoiceService extends Service {
             setArSteady(trimmed.substring("config ar-steady ".length()).trim());
         } else if (trimmed.startsWith("config figure-builder ")) {
             setFigureBuilder(trimmed.substring("config figure-builder ".length()).trim());
+        } else if (trimmed.startsWith("config " + NpcMeshSettings.PREFIX)) {
+            setNpcMesh(trimmed.substring("config ".length()).trim());
         } else if (trimmed.startsWith("config npc-view-fade ")) {
             setViewFade(trimmed.substring("config npc-view-fade ".length()).trim());
         } else if (trimmed.startsWith("config figure-file-up ")) {
@@ -2194,6 +2196,19 @@ public class VoiceService extends Service {
         broadcast(event("state"));
     }
 
+    // Hidden switches for figures with a mesh: config npc-mesh-live on|off, npc-mesh-shade on|off.
+    private void setNpcMesh(String line) {
+        int space = line.indexOf(' ');
+        String command = space < 0 ? line : line.substring(0, space);
+        String value = space < 0 ? "" : line.substring(space + 1).trim();
+        String error = NpcMeshSettings.set(this, command, value);
+        if (error != null) {
+            broadcast(event("error").put("where", "config").put("message", error));
+            return;
+        }
+        broadcast(event("state"));
+    }
+
     // Hidden debug switches: config npc-shadow off|soft|core, npc-feet-trim on|off, npc-light on|off, npc-ground-debug on|off.
     private void setNpcGround(String line) {
         int space = line.indexOf(' ');
@@ -2619,6 +2634,9 @@ public class VoiceService extends Service {
         builder.put("npc_3d_builder", NpcStage.shared.buildBuilder());
         builder.put("npc_3d_triangles", NpcStage.shared.buildTriangles());
         builder.put("npc_3d_views", NpcStage.shared.buildViews());
+        builder.put("npc_mesh_live", NpcMeshSettings.live);
+        builder.put("npc_mesh_shade", NpcMeshSettings.shade);
+        builder.put("npc_figure_modes", NpcStage.shared.figureModesText());
         builder.put("mesh_queue", NpcMeshes.shared.waitingCount());
         builder.put("mesh_building", NpcMeshes.shared.buildingText());
         builder.put("mesh_grid", MeshSettings.grid(this) == MeshSettings.GRID_AUTO ? "auto" : String.valueOf(MeshSettings.grid(this)));

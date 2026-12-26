@@ -1,18 +1,15 @@
 package local.pcphone;
 
-import android.graphics.Bitmap;
-
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.function.IntUnaryOperator;
 
 // The FigureBuilder for one 3D file (OBJ or PLY, through the 3D+ button's long press): the mesh is read (MeshFiles),
 // turned upright, centred and scaled (MeshFit), then drawn on the processor (MeshRaster) all around: every
 // AZIMUTH_STEP degrees at each of ELEVATIONS, the level front first. The views share one size, as tall as fits
-// VIEWS_BUDGET_BYTES (at most MAX_HEIGHT_PX), and the mesh is dropped once they are drawn, so the result is a normal
-// 3D figure that ViewBlend shows from any direction.
+// VIEWS_BUDGET_BYTES (at most MAX_HEIGHT_PX), so the result is a normal 3D figure that ViewBlend shows from any
+// direction. The plan (MeshPlan) says whether the mesh is kept for the live drawing and whether the views wait until
+// they are needed (MeshFigures); otherwise the mesh is dropped once they are drawn.
 final class MeshFileBuilder implements FigureBuilder {
 
     static final double[] ELEVATIONS = {0, -15, 30, 60};
@@ -24,10 +21,16 @@ final class MeshFileBuilder implements FigureBuilder {
     static final int READ_PERCENT = 20;
 
     private final MeshFit.Up up;
+    private final MeshPlan plan;
     private volatile int triangles;
 
     MeshFileBuilder(MeshFit.Up up) {
+        this(up, MeshPlan.PICTURES_ONLY);
+    }
+
+    MeshFileBuilder(MeshFit.Up up, MeshPlan plan) {
         this.up = up;
+        this.plan = plan;
     }
 
     // The triangles of the mesh read, once it is read.
@@ -58,35 +61,12 @@ final class MeshFileBuilder implements FigureBuilder {
         if (read.textureIgnored) {
             AppLog.info("npc mesh file: texture ignored (OBJ textures are not supported yet), vertex colours or grey used");
         }
-        MeshRaster raster = new MeshRaster(MeshFit.fit(read.mesh, up));
+        Mesh fitted = MeshFit.fit(read.mesh, up);
         read = null;
-        double[][] angles = viewAngles();
-        int[] frame = viewSize(height -> raster.widthFor(height, ELEVATIONS), angles.length);
-        int height = frame[0];
-        int width = frame[1];
-        List<NpcFigure.View> views = new ArrayList<>();
-        boolean done = false;
-        try {
-            for (int i = 0; i < angles.length; i++) {
-                if (progress.cancelled()) {
-                    throw new IOException("cancelled");
-                }
-                MeshRaster.Picture picture = raster.draw(angles[i][0], angles[i][1], height, width);
-                views.add(new NpcFigure.View(angles[i][0], angles[i][1],
-                    Bitmap.createBitmap(picture.argb, picture.width, picture.height, Bitmap.Config.ARGB_8888)));
-                progress.at(READ_PERCENT + (i + 1) * (100 - READ_PERCENT) / angles.length, 100);
-            }
-            done = true;
-        } finally {
-            if (!done) {
-                for (NpcFigure.View view : views) {
-                    view.picture.recycle();
-                }
-            }
-        }
-        AppLog.info("npc mesh file views id=" + id + " views=" + views.size() + " size=" + width + "x" + height
-            + " mb=" + (viewBytes(width, height, views.size()) >> 20));
-        return new NpcFigure(id, views);
+        MeshFigures.Made made = MeshFigures.around(id, fitted, null, plan, progress, READ_PERCENT);
+        AppLog.info("npc mesh file views id=" + id + " views=" + made.viewsDrawn + " size=" + made.width + "x" + made.height
+            + " mb=" + (viewBytes(made.width, made.height, made.viewsDrawn) >> 20) + " plan=" + plan.describe());
+        return made.figure;
     }
 
     // {azimuth, elevation} of every view: elevations in ELEVATIONS order, all around each; the first is the level front.

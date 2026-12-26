@@ -292,7 +292,7 @@ public final class DepthFusionCheck {
             && sheet.contains("{FigureBuilders.Kind.VIEWS, FigureBuilders.Kind.HULL, FigureBuilders.Kind.DEPTH, null}"));
         String stage = read("src/local/pcphone/NpcStage.java");
         expect("the stage passes the depth settings", true, body(stage, "private void build(FigureInput input, String what, FigureBuilders.Kind kind)")
-            .contains("FigureBuilders.create(kind, cutout, input, MeshFit.stored(context), HullSettings.stored(context), DepthSettings.stored(context))")
+            .contains("FigureBuilders.create(kind, cutout, input, MeshFit.stored(context), HullSettings.stored(context), DepthSettings.stored(context), plan)")
             && stage.contains("buildBuilderNow = input.isFile() ? FigureInput.FILE : kind.code();"));
         String builder = read("src/local/pcphone/DepthFusionBuilder.java");
         expect("cuts and carves as the hull builder", true, builder.contains("implements FigureBuilder")
@@ -303,7 +303,7 @@ public final class DepthFusionCheck {
         expect("fits to the hull's entry and exit and fuses", true, builder.contains("HullDepthMaps.Facing.TOWARD")
             && builder.contains("HullDepthMaps.Facing.AWAY") && builder.contains("DepthFit.apply(view, relative, front, back, grid.voxel)")
             && builder.contains("fusion.integrate(view, result.depth, result.weight)"));
-        expect("drawn and painted as the hull", true, builder.contains("HullBuilder.drawViews(mesh, used, grid.voxel, progress, SURFACE_PERCENT)"));
+        expect("drawn and painted as the hull", true, builder.contains("HullBuilder.drawViews(id, mesh, used, grid.voxel, plan, progress, SURFACE_PERCENT)"));
         expect("logs the depth line", true, builder.contains("\"npc depth views=%d of %d model=%s ms_per_view=%d fit_rms=%.2f fitted=%d carved_voxels=%d triangles=%d"));
         String model = read("src/local/pcphone/DepthModel.java");
         expect("the other precision is the fallback", true, model.contains("failed its first run, trying the next file"));

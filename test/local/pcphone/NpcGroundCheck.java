@@ -259,7 +259,7 @@ public final class NpcGroundCheck {
         near("feet trim in a wider rectangle: across moves the same distance", 0.05, wider[1]);
         expect("views: shadow and feet trim from the view shown most", true,
             body(read("src/local/pcphone/NpcStage.java"), "List<Sprite> sprites(ArView view)").contains("Bitmap picture = blend.first.picture;")
-            && read("src/local/pcphone/ArVision.java").contains("NpcShadow.under(id, picture, feet, heightM, pose, model, shownTurn), NpcFeet.shift(id, picture)"));
+            && read("src/local/pcphone/ArVision.java").contains("NpcShadow.under(id, picture, feet, heightM, pose, model, shownTurn);") && read("src/local/pcphone/ArVision.java").contains("double[] footShift = NpcFeet.shift(id, picture);"));
         expect("contact logged once per picture", true, read("src/local/pcphone/NpcFeet.java").contains("AppLog.info(NpcGround.contactText(id, found));"));
         expect("npc status debug field", true, read("src/local/pcphone/NpcCommand.java").contains(".put(\"npc_ground_debug\", NpcGroundSettings.debug)"));
         expect("client help: debug", true, read("client/pcphone.js").contains("npc-ground-debug on|off"));
@@ -325,7 +325,7 @@ public final class NpcGroundCheck {
         String renderer = read("src/local/pcphone/ArGlRenderer.java");
         String figures = body(renderer, "private void drawFigures(");
         int shadows = figures.indexOf("drawShadows(fit, width, height, figures, tracking, turn);");
-        int sprites = figures.indexOf("GLES20.glUseProgram(figureProgram);");
+        int sprites = figures.indexOf("useFigureProgram(");
         expect("GL: shadows before the figures", true, shadows >= 0 && sprites > shadows);
         String draw = body(renderer, "private void drawShadows(");
         expect("GL: nothing when off", true, draw.contains("if (NpcGround.SHADOW_OFF.equals(style)) {"));
@@ -435,7 +435,7 @@ public final class NpcGroundCheck {
         expect("GL: colours scaled, never past the alpha", true, renderer.contains("picture.rgb = min(picture.rgb * u_light, vec3(picture.a));"));
         String figures = body(renderer, "private void drawFigures(");
         expect("GL: no change while off", true, figures.contains("float[] light = matchLight ? NpcGroundSettings.lightFactors : NO_LIGHT_CHANGE;"));
-        expect("GL: softened only while on", true, figures.contains("\"u_soften\"), matchLight ? 1f : 0f)"));
+        expect("GL: softened only while on", true, body(renderer, "private void useFigureProgram(").contains("\"u_soften\"), matchLight ? 1f : 0f)"));
         expect("GL: softening in screen pixels", true, figures.contains("NpcGround.SOFTEN_PX / Math.max(1f, across)"));
         String layer = read("src/local/pcphone/DrawingLayer.java");
         expect("CPU: colour filter on the figure", true, body(layer, "private void drawNpc(").contains("npcPaint.setColorFilter(lightFilter());"));

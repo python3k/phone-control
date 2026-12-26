@@ -35,10 +35,11 @@ import java.util.concurrent.TimeUnit;
 
 // TripoSR builds for TriposrBuilder (pcphone config figure-builder triposr): buildNow queues a cut-out and waits; one
 // build runs at a time in the build process (MeshService), only when the system has enough free memory; the finished
-// mesh comes back once, its views all around are drawn here (MeshRaster), the mesh is dropped and the figure goes to
-// the waiting builder, which hands it to the stage; nothing of it stays here. A figure's X, the eraser and the camera
-// closing stop its build (keepOnly, or the builder's cancel). Nothing goes to disk. Main thread only, except
-// buildNow() and the status getters.
+// mesh comes back once, its views all around are drawn here (MeshRaster) and the figure goes to the waiting builder,
+// which hands it to the stage; nothing of it stays here. The build's plan (MeshPlan) may keep the mesh with the figure
+// for the live drawing, and may leave the views until the figure needs them (only the front is drawn then). A
+// figure's X, the eraser and the camera closing stop its build (keepOnly, or the builder's cancel). Nothing goes to
+// disk. Main thread only, except buildNow() and the status getters.
 final class NpcMeshes {
 
     static final NpcMeshes shared = new NpcMeshes();
@@ -53,6 +54,7 @@ final class NpcMeshes {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final MeshQueue queue = new MeshQueue();
     private final Map<Long, Bitmap> photos = new HashMap<>();
+    private final Map<Long, MeshPlan> plans = new HashMap<>();
     private final Map<Long, NpcFigure> turned = new HashMap<>();
     private volatile Map<Long, NpcFigure> turnedNow = Collections.emptyMap();
     private final Map<Long, CountDownLatch> waiters = new HashMap<>();
@@ -74,12 +76,14 @@ final class NpcMeshes {
     private static final class WireBuild {
         final long id;
         final boolean withAr;
+        final MeshPlan plan;
         byte[] input;
         boolean done;
 
-        WireBuild(long id, boolean withAr) {
+        WireBuild(long id, boolean withAr, MeshPlan plan) {
             this.id = id;
             this.withAr = withAr;
+            this.plan = plan;
         }
     }
 
@@ -111,14 +115,14 @@ final class NpcMeshes {
 
     // On the builder's worker: queues the cut-out, waits for its views and returns the figure; throws when the build
     // failed or the builder was cancelled (the build is then stopped). The figure is not kept here.
-    NpcFigure buildNow(long id, Bitmap photo, FigureBuilder.Progress progress) throws IOException, InterruptedException {
+    NpcFigure buildNow(long id, Bitmap photo, FigureBuilder.Progress progress, MeshPlan plan) throws IOException, InterruptedException {
         if (modelFolder() == null) {
             throw new IOException(missingText());
         }
         CountDownLatch finished = new CountDownLatch(1);
         handler.post(() -> {
             waiters.put(id, finished);
-            if (!request(id, photo)) {
+            if (!request(id, photo, plan)) {
                 failures.put(id, "not queued");
                 finished.countDown();
             }
@@ -147,6 +151,7 @@ final class NpcMeshes {
         failures.remove(id);
         boolean running = queue.remove(id);
         photos.remove(id);
+        plans.remove(id);
         turned.remove(id);
         if (running) {
             AppLog.info("mesh cancelled id=" + id + " (builder stopped)");
@@ -165,11 +170,12 @@ final class NpcMeshes {
     }
 
     // A new or failed figure is queued; a queued, building or finished one stays as it is. True when it was queued.
-    private boolean request(long id, Bitmap photo) {
+    private boolean request(long id, Bitmap photo, MeshPlan plan) {
         if (context == null || photo == null || !queue.request(id)) {
             return false;
         }
         photos.put(id, photo);
+        plans.put(id, plan);
         AppLog.info("mesh queued id=" + id);
         changed();
         pump();
@@ -180,6 +186,7 @@ final class NpcMeshes {
     void keepOnly(Collection<Long> ids) {
         Long stopped = queue.keepOnly(ids);
         boolean any = photos.keySet().retainAll(ids) | turned.keySet().retainAll(ids);
+        plans.keySet().retainAll(ids);
         for (Long waiting : new ArrayList<>(waiters.keySet())) {
             if (!ids.contains(waiting)) {
                 failures.put(waiting, "figure removed");
@@ -237,7 +244,8 @@ final class NpcMeshes {
         int grid = MeshSettings.gridFor(MeshSettings.grid(context), withAr);
         int threads = MeshSettings.threads(context);
         queue.start(next.id);
-        WireBuild build = new WireBuild(next.id, withAr);
+        MeshPlan plan = plans.get(next.id);
+        WireBuild build = new WireBuild(next.id, withAr, plan == null ? MeshPlan.PICTURES_ONLY : plan);
         current = build;
         AppLog.info("mesh start id=" + next.id + " grid=" + grid + " threads=" + threads + " avail_mb=" + available);
         changed();
@@ -399,49 +407,77 @@ final class NpcMeshes {
         }
     }
 
-    // The views all around, drawn on the worker; the photo stands for the ones near the front. The mesh is dropped.
+    // The views all around, drawn on the worker; the photo stands for the ones near the front. The mesh is dropped,
+    // unless the plan keeps it for the live drawing; with the views later only the front view is drawn now, from the mesh,
+    // for the figure's contact with the floor (FigureMesh.ground), and the rest when the figure needs them.
     private void drawViews(WireBuild build, Mesh mesh) {
         Bitmap photo = photos.get(build.id);
         progress(build.id, MeshProgress.percent(MeshProgress.Stage.VIEWS, 0), MeshProgress.Stage.VIEWS);
         worker.execute(() -> {
-            List<NpcFigure.View> views = new ArrayList<>();
+            NpcFigure figure;
             try {
                 MeshRaster raster = new MeshRaster(mesh);
-                int drawn = 0;
-                int toDraw = MeshViews.drawnCount();
-                for (int i = 0; i < MeshViews.COUNT; i++) {
-                    double angle = MeshViews.angle(i);
-                    if (MeshViews.showsPhoto(angle)) {
-                        views.add(new NpcFigure.View(angle, photo));
-                        continue;
+                FigureMesh live = null;
+                if (build.plan.keepMesh) {
+                    MeshRaster.Picture front = raster.draw(0, MeshViews.HEIGHT_PX);
+                    live = FigureMesh.of(mesh, true, Bitmap.createBitmap(front.argb, front.width, front.height, Bitmap.Config.ARGB_8888));
+                    if (live != null) {
+                        live.prepare();
                     }
-                    MeshRaster.Picture picture = raster.draw(angle, MeshViews.HEIGHT_PX);
-                    views.add(new NpcFigure.View(angle, Bitmap.createBitmap(picture.argb, picture.width, picture.height, Bitmap.Config.ARGB_8888)));
-                    int percent = MeshProgress.percent(MeshProgress.Stage.VIEWS, (double) ++drawn / toDraw);
-                    handler.post(() -> {
-                        if (build == current) {
-                            progress(build.id, percent, MeshProgress.Stage.VIEWS);
-                        }
-                    });
+                }
+                if (live != null && build.plan.viewsLater) {
+                    FigureMesh kept = live;
+                    AppLog.info("npc mesh views skipped id=" + build.id + " views=" + MeshViews.drawnCount() + " triangles=" + live.triangleCount());
+                    figure = new NpcFigure(build.id, java.util.Collections.singletonList(new NpcFigure.View(0, photo)), live,
+                        () -> aroundViews(new MeshRaster(kept.mesh, true), photo, null), MeshViews.COUNT);
+                } else {
+                    figure = new NpcFigure(build.id, aroundViews(raster, photo, build), live);
                 }
             } catch (RuntimeException | OutOfMemoryError problem) {
                 handler.post(() -> failed(build.id, "views not drawn: " + problem.getClass().getSimpleName()));
                 return;
             }
-            handler.post(() -> viewsDrawn(build, views));
+            NpcFigure made = figure;
+            handler.post(() -> viewsDrawn(build, made));
         });
     }
 
-    private void viewsDrawn(WireBuild build, List<NpcFigure.View> views) {
+    // MeshViews' views all around, the photo near the front; with a build, its progress follows each view drawn.
+    private List<NpcFigure.View> aroundViews(MeshRaster raster, Bitmap photo, WireBuild build) {
+        List<NpcFigure.View> views = new ArrayList<>();
+        int drawn = 0;
+        int toDraw = MeshViews.drawnCount();
+        for (int i = 0; i < MeshViews.COUNT; i++) {
+            double angle = MeshViews.angle(i);
+            if (MeshViews.showsPhoto(angle)) {
+                views.add(new NpcFigure.View(angle, photo));
+                continue;
+            }
+            MeshRaster.Picture picture = raster.draw(angle, MeshViews.HEIGHT_PX);
+            views.add(new NpcFigure.View(angle, Bitmap.createBitmap(picture.argb, picture.width, picture.height, Bitmap.Config.ARGB_8888)));
+            if (build == null) {
+                continue;
+            }
+            int percent = MeshProgress.percent(MeshProgress.Stage.VIEWS, (double) ++drawn / toDraw);
+            handler.post(() -> {
+                if (build == current) {
+                    progress(build.id, percent, MeshProgress.Stage.VIEWS);
+                }
+            });
+        }
+        return views;
+    }
+
+    private void viewsDrawn(WireBuild build, NpcFigure figure) {
         if (build != current) {
             return;
         }
         current = null;
         if (queue.get(build.id) != null) {
-            turned.put(build.id, new NpcFigure(build.id, views));
+            turned.put(build.id, figure);
             queue.ready(build.id);
             publish();
-            AppLog.info("mesh 360 id=" + build.id + " views=" + views.size());
+            AppLog.info("mesh 360 id=" + build.id + " views=" + figure.views().size() + " plan=" + build.plan.describe());
         }
         finish(build.id);
         changed();

@@ -11,7 +11,7 @@ import java.util.Locale;
 // cage. Depth Anything V2 Small (DepthModel) gives each view a relative depth, which is fitted to the hull's own depth
 // from that view and kept inside the hull (DepthFit), then all views are fused into a truncated signed distance field
 // on the hull's grid (DepthFusion), so hollows no silhouette shows are carved too. The surface, the paint and the 96
-// drawn views are the hull builder's, so drawing, grounding and AR work unchanged.
+// drawn views (or the live mesh, MeshPlan) are the hull builder's, so drawing, grounding and AR work unchanged.
 final class DepthFusionBuilder implements FigureBuilder {
 
     static final int CUT_PERCENT = 30;
@@ -23,11 +23,17 @@ final class DepthFusionBuilder implements FigureBuilder {
     private final NpcCutout cutout;
     private final HullSettings hull;
     private final DepthSettings depth;
+    private final MeshPlan plan;
 
     DepthFusionBuilder(NpcCutout cutout, HullSettings hull, DepthSettings depth) {
+        this(cutout, hull, depth, MeshPlan.PICTURES_ONLY);
+    }
+
+    DepthFusionBuilder(NpcCutout cutout, HullSettings hull, DepthSettings depth, MeshPlan plan) {
         this.cutout = cutout;
         this.hull = hull;
         this.depth = depth;
+        this.plan = plan;
     }
 
     @Override
@@ -88,14 +94,14 @@ final class DepthFusionBuilder implements FigureBuilder {
         field = null;
         progress.at(SURFACE_PERCENT, 100);
         long surfaceAt = SystemClock.elapsedRealtime();
-        HullBuilder.Drawn drawn = HullBuilder.drawViews(mesh, used, grid.voxel, progress, SURFACE_PERCENT);
+        MeshFigures.Made drawn = HullBuilder.drawViews(id, mesh, used, grid.voxel, plan, progress, SURFACE_PERCENT);
         long drawnAt = SystemClock.elapsedRealtime();
         AppLog.info(String.format(Locale.ROOT, "npc depth views=%d of %d model=%s ms_per_view=%d fit_rms=%.2f fitted=%d carved_voxels=%d triangles=%d grid=%dx%dx%d ms=%d",
             used.size(), pictures.size(), precision, used.isEmpty() ? 0 : modelMs / used.size(), fitted == 0 ? 0 : rmsSum / fitted, fitted,
             carvedVoxels, mesh.triangleCount(), grid.nx, grid.ny, grid.nz, drawnAt - started));
         AppLog.info(String.format(Locale.ROOT, "npc depth stages ms cut=%d carve=%d depth=%d surface=%d draw=%d size=%dx%d mb=%d native_mb=%.1f->%.1f",
             cutAt - started, carvedAt - cutAt, depthAt - carvedAt, surfaceAt - depthAt, drawnAt - surfaceAt, drawn.width, drawn.height,
-            MeshFileBuilder.viewBytes(drawn.width, drawn.height, drawn.views.size()) >> 20, nativeBefore, nativePeak));
-        return new NpcFigure(id, drawn.views);
+            MeshFileBuilder.viewBytes(drawn.width, drawn.height, drawn.viewsDrawn) >> 20, nativeBefore, nativePeak));
+        return drawn.figure;
     }
 }

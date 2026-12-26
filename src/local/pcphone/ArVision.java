@@ -41,6 +41,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -417,7 +418,7 @@ final class ArVision implements Runnable {
                 fail("ARCore is not ready (" + availability + ")");
                 return;
             }
-            gl = OffscreenGl.create();
+            gl = OffscreenGl.create(ArDrawSettings.gpuOn(context) && NpcMeshSettings.live);
             int texture = gl.externalTexture();
             renderer = ArDrawSettings.gpuOn(context) ? startRenderer(gl, texture) : null;
             if (renderer == null && !ArDrawSettings.gpuOn(context)) {
@@ -790,9 +791,10 @@ final class ArVision implements Runnable {
             List<ArGlRenderer.Figure> figures = figures(pose, model);
             occlude(frame, figures, size);
             steadyNow = steadyFor(cameraPose, model, tracking, frame.getTimestamp());
-            renderer.draw(figures, tracking, size[0], size[1], window, shownTurn, steadyNow);
+            renderer.draw(figures, tracking, size[0], size[1], window, shownTurn, steadyNow, pose, model);
             measureShake(cameraPose, model, tracking, frame.getTimestamp());
             ArMeter.gl.add(System.nanoTime() - from);
+            meshesShown();
         } catch (RuntimeException problem) {
             gpuOff(problem.getClass().getSimpleName() + ": " + problem.getMessage());
         }
@@ -934,15 +936,23 @@ final class ArVision implements Runnable {
     }
 
     // Each placed figure's feet and head in the picture through the CPU image's camera model, as the overlay and the
-    // long press see them, farthest first; the movable one, and only that one, outlined.
+    // long press see them, farthest first; the movable one, and only that one, outlined. A figure with a live mesh the
+    // renderer can draw goes as its mesh (MeshLive.modelMatrix) with its front picture for the outline, shadow and feet
+    // trim; any other figure goes with the views nearest the camera's direction.
     private List<ArGlRenderer.Figure> figures(float[] pose, ArCameraModel model) {
         List<ArGlRenderer.Figure> figures = new ArrayList<>(npcAnchors.size());
         float[] cameraAt = ArMath.translation(pose);
         long outlinedId = -1;
         Map<Long, float[]> points = npcPoints();
+        Set<FigureMesh> kept = new HashSet<>();
         for (Long id : NpcMath.farthestFirst(points, cameraAt)) {
             float[] feet = points.get(id);
-            NpcFigure.Blend blend = NpcStage.shared.blendFor(id, feet, cameraAt);
+            FigureMesh mesh = NpcStage.shared.liveMeshFor(id);
+            if (mesh != null) {
+                kept.add(mesh);
+            }
+            boolean asMesh = mesh != null && renderer.drawsMesh(mesh);
+            NpcFigure.Blend blend = asMesh ? NpcFigure.still(mesh.ground) : NpcStage.shared.blendFor(id, feet, cameraAt);
             double heightM = NpcStage.shared.heightFor(id);
             NpcMath.Billboard billboard = heightM <= 0 ? null : NpcMath.billboard(feet, heightM, pose, model, shownTurn);
             if (blend == null || billboard == null) {
@@ -954,10 +964,22 @@ final class ArVision implements Runnable {
             }
             float[] head = {feet[0], (float) (feet[1] + heightM), feet[2]};
             Bitmap picture = blend.first.picture;
-            figures.add(new ArGlRenderer.Figure(billboard, blend, outlined, NpcStage.shared.leanFor(id),
-                ArOcclusion.cameraDepthM(feet, pose), ArOcclusion.cameraDepthM(head, pose),
-                NpcShadow.under(id, picture, feet, heightM, pose, model, shownTurn), NpcFeet.shift(id, picture)));
+            double lean = NpcStage.shared.leanFor(id);
+            double feetDepthM = ArOcclusion.cameraDepthM(feet, pose);
+            NpcGround.ProjectedShadow shadow = NpcShadow.under(id, picture, feet, heightM, pose, model, shownTurn);
+            double[] footShift = NpcFeet.shift(id, picture);
+            if (asMesh) {
+                double widthPerHeight = NpcStage.Sprite.aspect(picture);
+                float[] place = MeshLive.modelMatrix(feet, heightM, MeshLive.yawDegrees(NpcStage.shared.frontAzimuthFor(id)), lean,
+                    footShift, widthPerHeight, pose);
+                figures.add(new ArGlRenderer.Figure(billboard, blend, outlined, lean, feetDepthM, ArOcclusion.cameraDepthM(head, pose),
+                    shadow, footShift, id, mesh, place, MeshLive.depthRange(feetDepthM, heightM, mesh.reach, footShift, widthPerHeight)));
+            } else {
+                figures.add(new ArGlRenderer.Figure(billboard, blend, outlined, lean, feetDepthM, ArOcclusion.cameraDepthM(head, pose),
+                    shadow, footShift));
+            }
         }
+        renderer.keepMeshes(kept);
         if (outlinedId != outlinedShown) {
             outlinedShown = outlinedId;
             AppLog.debug("ar gpu outline " + (outlinedId < 0 ? "none" : "id=" + outlinedId));
@@ -965,10 +987,21 @@ final class ArVision implements Runnable {
         return figures;
     }
 
+    // After a GL frame: which figures showed as live meshes (status) and what their draw calls cost (ar mesh line).
+    private void meshesShown() {
+        Set<Long> drawn = renderer.meshesDrawn();
+        NpcStage.shared.meshesDrawn(drawn);
+        if (!drawn.isEmpty()) {
+            ArMeter.mesh.add(renderer.meshNanos());
+            ArMeter.meshTriangles = renderer.meshTriangles();
+        }
+    }
+
     // GL failed while AR runs: the CPU picture path takes over for the rest of this session.
     private void gpuOff(String why) {
         AppLog.info("ar gpu off, CPU picture path: " + why);
         gpu = false;
+        NpcStage.shared.meshesDrawn(new HashSet<>());
         occluding = false;
         steadying = false;
         steadyNow = null;
@@ -1127,6 +1160,10 @@ final class ArVision implements Runnable {
             (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / BYTES_PER_MB,
             anchors.size(), ArStatus.mode().code));
         AppLog.debug(ArMeter.line());
+        String meshLine = ArMeter.meshLine();
+        if (meshLine != null) {
+            AppLog.debug(meshLine);
+        }
         String steadyLine = ArMeter.steadyLine();
         if (steadyLine != null) {
             AppLog.debug(steadyLine);
