@@ -9,7 +9,7 @@ import android.view.View;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ROTATE, FULLSCREEN, FULLSCREEN_EXIT, ERASER }
+    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ROTATE, FULLSCREEN, FULLSCREEN_EXIT, ERASER, UNDO, REDO }
 
     private static final float GRID = 24f;
     private static final float LIT_BULB_RADIUS = 2.1f;
@@ -156,6 +156,10 @@ final class GlyphView extends View {
             drawFullscreen(canvas, false);
         } else if (glyph == Glyph.ERASER) {
             drawEraser(canvas);
+        } else if (glyph == Glyph.UNDO) {
+            drawUndo(canvas, false);
+        } else if (glyph == Glyph.REDO) {
+            drawUndo(canvas, true);
         } else if (glyph == Glyph.FULLSCREEN_EXIT) {
             drawFullscreen(canvas, true);
         } else if (glyph == Glyph.TRANSLATE) {
@@ -463,6 +467,30 @@ final class GlyphView extends View {
         head.lineTo(17.01f, 11.02f);
         head.close();
         canvas.drawPath(head, fill);
+    }
+
+    // Undo (mockup U3_IN_TRAY): a hooked arrow turning back to the left; redo is the same arrow mirrored.
+    private void drawUndo(Canvas canvas, boolean redo) {
+        canvas.save();
+        if (redo) {
+            canvas.scale(-1f, 1f, 12f, 12f);
+        }
+        Paint.Cap cap = stroke.getStrokeCap();
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        stroke.setStrokeWidth(2.2f);
+        Path hook = new Path();
+        hook.moveTo(19.5f, 18.5f);
+        hook.cubicTo(19.5f, 12f, 15.5f, 8.5f, 10f, 8.5f);
+        hook.lineTo(8f, 8.5f);
+        canvas.drawPath(hook, stroke);
+        Path head = new Path();
+        head.moveTo(3.5f, 8.5f);
+        head.lineTo(9f, 4f);
+        head.lineTo(9f, 13f);
+        head.close();
+        canvas.drawPath(head, fill);
+        stroke.setStrokeCap(cap);
+        canvas.restore();
     }
 
     // Camera full screen (mockup P1_IN_COLUMN): four corners pointing out; leaving it, the same corners pointing in.

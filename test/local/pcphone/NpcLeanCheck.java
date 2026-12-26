@@ -83,11 +83,10 @@ public final class NpcLeanCheck {
         String placed = body(stage, "private void placedAt(");
         expect("a drag keeps the lean, a new figure starts upright (or as Undo kept it)", true,
             placed.contains("double lean = moved ? placed.get(figure.id).leanDegrees : pendingLeanDegrees;")
-                && placed.contains("new Placed(figure, NpcMath.azimuthDegrees(feet, camera), guessed, height, lean)"));
-        expect("the eraser keeps the lean for Undo", true, body(stage, "boolean removeFigure(").contains("one.heightM, one.leanDegrees,"));
-        expect("Undo at the same spot restores it", true, body(stage, "private void restored(").contains("taken.heightM, taken.leanDegrees)"));
-        expect("Undo as waiting keeps it for the next placement", true,
-            body(stage, "private void restoreAsPending(").contains("pendingLeanDegrees = taken.leanDegrees;"));
+                && placed.contains("new Placed(figure, feet, NpcMath.azimuthDegrees(feet, camera), guessed, height, lean)"));
+        expect("the history keeps each figure's lean", true, body(stage, "private List<Shot> snapshot()").contains("one.heightM, one.leanDegrees, one.frontAzimuth, one.guessed)"));
+        expect("undo or redo restores it on a placed figure", true, body(stage, "private void apply(").contains("shot.heightM, shot.leanDegrees)"));
+        expect("undo or redo keeps it for a waiting figure", true, body(stage, "private void apply(").contains("pendingLeanDegrees = shot.leanDegrees;"));
         expect("a new picture starts upright", true, body(stage, "void upload(Uri picture)").contains("pendingLeanDegrees = 0;"));
         expect("drawn with its own lean", true, body(stage, "List<Sprite> sprites(ArView view)").contains("one.leanDegrees, one.guessed));"));
     }

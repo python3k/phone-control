@@ -153,7 +153,7 @@ public final class NpcCheck {
         expect("nine buttons in the column", 9, count(pane, "buttons.addButton("));
         expect("the column counts its own buttons", false, page.contains("PANE_BUTTONS"));
         expect("thumbnail tray in the pane", true, pane.contains("cameraPane.addView(npcTray()"));
-        expect("X discards the current figure", true, body(page, "private View npcTray()").contains("NpcStage.shared.discardCurrent()"));
+        expect("X discards the current figure", true, body(page, "private View npcThumb(").contains("NpcStage.shared.discardCurrent()"));
         String manifest = read("AndroidManifest.xml");
         expect("no new permission", 13, count(manifest, "<uses-permission "));
         expect("no storage permission", false, manifest.contains("READ_MEDIA_IMAGES") || manifest.contains("READ_EXTERNAL_STORAGE") || manifest.contains("MANAGE_EXTERNAL_STORAGE"));

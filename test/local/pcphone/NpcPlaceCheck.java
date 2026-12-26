@@ -79,10 +79,8 @@ public final class NpcPlaceCheck {
         expect("the new anchor replaces the old one", true, placeNpc.contains("Anchor old = npcAnchors.put(npcId, anchor);"));
         expect("the old anchor is detached", true, placeNpc.contains("old.detach();"));
         String upload = body(stage, "void upload(Uri picture)");
-        expect("a new picture replaces the placed figure", true, upload.contains("replacePlaced();"));
-        String replace = body(stage, "private void replacePlaced()");
-        expect("fixed or not: one figure at a time", true, replace.contains("for (Long id : new ArrayList<>(placed.keySet()))") && replace.contains("placed.remove(id);"));
-        expect("its anchor goes too", true, replace.contains("CameraService.npcRemove(id);"));
+        expect("a new picture keeps the placed figures", false, upload.contains("placed.remove(") || upload.contains("placed.clear(") || upload.contains("npcRemove("));
+        expect("a new picture fixes the figure being placed", true, upload.contains("if (placing()) {") && upload.contains("forgetMovable();"));
         String discard = body(stage, "void discardCurrent()");
         expect("the tray X removes the figure still being placed, not a fixed one", true,
             discard.contains("movableId != NONE && placed.remove(movableId) != null") && discard.contains("forgetMovable();"));
@@ -171,11 +169,12 @@ public final class NpcPlaceCheck {
     private static void fixingStopsTheTaps() {
         String stage = read("src/local/pcphone/NpcStage.java");
         expect("taps place a figure only while one waits", true, body(stage, "boolean takesTaps()").contains("return pending != null;"));
-        expect("fix ends any drag", true, body(stage, "void fix()").contains("dragging = false;") && body(stage, "void fix()").contains("dragTarget = null;"));
+        String gestures = body(stage, "private void endGestures()");
+        expect("fix ends any drag", true, body(stage, "void fix()").contains("endGestures();") && gestures.contains("dragging = false;") && gestures.contains("dragTarget = null;"));
         expect("placing means movable", true, body(stage, "boolean placing()").contains("return movable();"));
         String fix = body(stage, "void fix()");
-        expect("fix is final: the figure is no longer movable", true, fix.contains("forgetMovable();"));
-        expect("fix drops a kept tap", true, fix.contains("tapWaiting = null;"));
+        expect("fix: the figure is no longer movable (undo can make it movable again)", true, fix.contains("forgetMovable();"));
+        expect("fix drops a kept tap", true, fix.contains("endGestures();") && gestures.contains("tapWaiting = null;"));
         expect("no unlock", false, stage.contains("void unlock()") || stage.contains("boolean fixed()") || stage.contains("locked"));
         expect("a fixed figure stays placed", false, fix.contains("placed.remove("));
         String changed = body(stage, "private void changed()");
@@ -250,7 +249,7 @@ public final class NpcPlaceCheck {
         pinch.start(0.3, 100);
         near("a big squeeze stops at 0.2 m", 0.2, pinch.heightFor(1));
         String stage = read("src/local/pcphone/NpcStage.java");
-        expect("each placed figure keeps its own height", true, stage.contains("volatile double heightM;") && stage.contains("Placed(NpcFigure figure, double frontAzimuth, boolean guessed, double heightM, double leanDegrees)"));
+        expect("each placed figure keeps its own height", true, stage.contains("volatile double heightM;") && stage.contains("Placed(NpcFigure figure, float[] feet, double frontAzimuth, boolean guessed, double heightM, double leanDegrees)"));
         String placed = body(stage, "private void placedAt(");
         expect("a new figure starts at the default (or the height Undo kept), a moved one keeps its height", true,
             placed.contains("double height = moved ? placed.get(figure.id).heightM : Double.isNaN(pendingHeightM) ? heightM : pendingHeightM;"));

@@ -765,6 +765,9 @@ public class CameraService extends Service {
     }
 
     static void showIn(Context context, boolean page, boolean on) {
+        if (page && !on && pageView) {
+            NpcStage.shared.clear("the camera pane closed");
+        }
         if (page) {
             pageView = on;
         } else {

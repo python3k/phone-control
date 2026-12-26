@@ -497,9 +497,9 @@ How to use it:
 1. Open a conversation and turn the camera on (the eye), so the camera pane shows.
 2. Tap the figure button (a person with a plus, last in the pane's column) and pick a photo in Android's photo picker.
 3. The photo is cut out on the phone: the most salient subject (usually the person) on a transparent background,
-   trimmed to its edges. A thumbnail appears at the pane's bottom left with an X to discard it (the X stays while the
-   figure is cut out, waits and is being placed, not once it is fixed); the chip beside it
-   reads "Cutting out...". At the same moment AR starts by itself: the small "AR" at the pane's top right turns green
+   trimmed to its edges. The figure tray at the pane's bottom left shows the undo and redo arrows, then one thumbnail
+   per figure in the order they were attached; the figure being cut out, waiting or being placed has a yellow border
+   and an X to discard it (no X once it is fixed); the chip beside it reads "Cutting out...". At the same moment AR starts by itself: the small "AR" at the pane's top right turns green
    (it reads "AR · GPU", with GPU in blue, while the graphics chip draws the picture, and "AR · CPU", with CPU in grey,
    on the processor path; it follows a fallback from GPU to CPU) and the chip at the top left reads "AR starting — move the phone slowly".
 4. Move the phone slowly over a lit, textured spot until the chip reads "AR tracking" and the tray reads "Tap a spot to
@@ -527,23 +527,35 @@ How to use it:
    gesture, and the label then reads both, e.g. "1.7 m · 35°". The lean belongs to that figure: a drag keeps it and
    Undo brings it back. The outline turns with it.
    A second finger ends a drag, and a pinch never turns into a drag.
-7. Tap "✓ Fix here" to fix it, for good: it can no longer be moved, sized or leaned, a pinch zooms the camera again, the
-   outline and the dot go, nothing shows at the bottom of the pane and a tap focuses the camera again (with the ring).
-8. The eraser (an eraser block over a short line, on a red tinted circle, "Remove figure") is the last button of the
-   pane's column, after full screen, and shows only while a figure exists (waiting, being placed or fixed). A tap
-   removes the figure at once (its anchor goes; AR stops when nothing else wants it) and a bar "Figure removed ·
-   Undo" shows at the bottom centre for 5 s. Undo brings the figure back with its height, its lean and its placing or fixed
-   state, anchored at the same spot while AR still tracks; if AR stopped meanwhile it comes back waiting to be placed
-   and the tray says "AR stopped: tap a spot to place the figure again". A long press on the picture does nothing.
-9. When no figure is being placed, pinch with two fingers on the picture to zoom (1x to 4x); a small "2.0x" label shows
+7. Tap "✓ Fix here" to fix it: it can no longer be moved, sized or leaned (until undo), a pinch zooms the camera
+   again, the outline and the dot go, the yellow border leaves its thumbnail and a tap focuses the camera again (with
+   the ring).
+8. Several figures: tap the figure button again and pick another photo to add a figure; the earlier ones stay. If a
+   figure is still being placed, it is fixed where it stands first; the new one then waits, the first tap places it
+   and the placing dot, drag, pinch and twist apply to the new one only. A figure still waiting (not yet placed)
+   gives way to the new photo. There is no limit on the number of figures.
+9. Undo and redo: the two arrow buttons (↶ and ↷, 48 dp) at the start of the figure tray step back and forward
+   through what you did: attach, place, move (a whole drag is one step, a tap move one step), pinch and twist (one
+   step per two-finger gesture), Fix here, the tray's X and the eraser. Each step brings back the whole scene: every
+   figure with its spot, height, lean and placing or fixed state; figures placed again get a new ARCore anchor at the
+   same world point (while AR does not track, the anchor waits and is made once it does). The tray chip reads
+   "Undone" or "Redone" for 2 s. An arrow is greyed and does nothing when there is nothing to undo or redo. There is
+   one linear history: after undoing, any new action (for example attaching another figure) drops the redo steps.
+   The history keeps the latest 100 steps. Undo while a photo is being cut out cancels that attach.
+10. The eraser (an eraser block over a short line, on a red tinted circle, "Remove all figures") is the last button of
+   the pane's column, after full screen, and shows only while a figure exists (waiting, being placed or fixed). A tap
+   removes all figures at once (their anchors go, and a running cut-out) as one step, and a bar "All figures removed ·
+   Undo" shows at the bottom centre for 5 s; its Undo, or the tray's undo arrow later, brings them all back. A long
+   press on the picture does nothing.
+11. When no figure is being placed, pinch with two fingers on the picture to zoom (1x to 4x); a small "2.0x" label shows
    while pinching and fades. A pinch never counts as a tap, so it never places or moves a figure. There are no zoom
    buttons.
-10. The button with a phone and a curved arrow turns the conversation page to landscape; tap it again for portrait.
+12. The button with a phone and a curved arrow turns the conversation page to landscape; tap it again for portrait.
     Within the chosen one the page follows the phone to either side (turn it over and the page flips 180 degrees),
     even with auto-rotate off. The camera picture, the figures, the vision boxes, the draw API shapes and taps follow
     the screen's actual rotation, so the picture is never upside down. The camera, AR and the figure stay through the
     turn. In a low landscape pane the buttons wrap into two or three columns.
-11. The full screen button (four corners pointing out, last in the pane's column but for the eraser) makes the camera pane fill the whole screen,
+13. The full screen button (four corners pointing out, last in the pane's column but for the eraser) makes the camera pane fill the whole screen,
     edge to edge: the title bar, the chat list, the input row and Android's status and navigation bars go (a swipe
     from an edge shows the bars briefly). The pane's buttons, the AR chip and corner symbol, the tray, "Fix here", the
     zoom label, vision boxes and draw API shapes stay, laid out for the bigger pane, and taps, drags and pinch
@@ -552,15 +564,19 @@ How to use it:
     camera turns off, the conversation changes or the keyboard shows. It is only a layout change: the camera, AR and
     the figures carry on, and the rotate button works in both views.
 
-One figure at a time: picking a new photo replaces the placed figure at once, also a fixed one. Ways to remove a
-figure: the eraser, the tray's X (while it is cut out, waits or is being placed), a new photo, `pcphone npc clear`,
-and the camera turning off or the conversation or session ending.
+Ways to remove figures: the eraser (all), the tray's X (the one cut out, waiting or being placed), `pcphone npc
+clear` (all, and the history), and closing the camera: the camera turning off, the conversation pane's camera closing
+(also while the floating camera stays), the conversation or session changing and the app quitting wipe all figures
+and the undo/redo history. Everything lives in memory only: no figure, cut-out or history is written to a file or to
+the preferences (only `pcphone npc height` keeps the starting height).
 
-AR runs while a figure is being cut out, waits to be placed or stands placed. It stops when the last figure is
-discarded (X), erased, replaced by a new photo or cleared (`pcphone npc clear`), when the camera turns off and when the
-conversation or session ends, unless Scan frame with the AR switch on (AR vision, parked) still wants it. If ARCore
+AR runs while a figure is being cut out, waits to be placed or stands placed, and while a step can be undone or
+redone (the history keeps world points, which are only valid in the same AR session; so after the eraser AR keeps
+running until the camera closes or `pcphone npc clear`). It stops when nothing of that is left, when the camera turns
+off and when the conversation or session ends, unless Scan frame with the AR switch on (AR vision, parked) still
+wants it. If ARCore
 cannot run, the tray reads "AR not available: ..." and the figure cannot be placed. Above walking speed AR pauses
-("AR paused — moving fast") and placed figures go.
+("AR paused — moving fast") and placed figures go, with the undo/redo history.
 
 How it works:
 
@@ -581,8 +597,17 @@ How it works:
   drawn by the Canvas overlay at the feet each AR frame shows, also over the GL picture, hollow when the source was
   the 2 m guess): one placement is in flight at a time and the newest finger point waits for it, so moves follow the AR frames; each new
   anchor replaces the old one, which is detached. The app log has `npc placed`, `npc dragged id=N moves=M` and one
-  `npc moved` for the final spot, `npc height id=N m=H (pinch)`, `npc lean id=N deg=D (twist)`, `npc fixed`, `npc removed id=N (eraser)` and
-  `npc undo id=N: ...`.
+  `npc moved` for the final spot, `npc height id=N m=H (pinch)`, `npc lean id=N deg=D (twist)`, `npc fixed`,
+  `npc fixed id=N (new picture)`, `npc removed all: N (eraser)`, `npc undo: figures=F undo=U redo=R` and
+  `npc redo: ...`.
+- Several figures and undo/redo: `NpcStage` keeps the placed figures (each with the world point its anchor was made
+  at), at most one waiting and at most one movable. `FigureHistory` holds one linear list of whole scenes (lists of
+  `NpcStage.Shot`: figure, feet or none, movable, height, lean); every action records the scene before it and clears
+  the redo list. Undo or redo applies a scene: `AnchorDiff` compares the feet per figure id, figures gone lose their
+  anchor (`ArVision.removeNpc`) and figures new or at another point get one at their point (`ArVision.restoreNpc`);
+  ArVision runs these in order on the AR thread and a new anchor for an id replaces the old one. A placement still in
+  flight when the scene changes is dropped: if its figure is placed in the scene, its anchor goes back to the scene's
+  point, otherwise it is removed.
 - Zoom: while no figure is being placed (then the pinch sizes the figure, `FigurePinch`), outside AR the pinch goes to the camera (Camera2 `CONTROL_ZOOM_RATIO` from API 30, else a centred
   `SCALER_CROP_REGION`), times the tele lens's own zoom and within the camera's range; pictures for the AI are zoomed
   the same way. In AR, ARCore owns a fixed lens, so the pane zooms the picture digitally around its centre and draws
@@ -676,11 +701,13 @@ How it works:
   the overlay shows only the AR chip ("AR starting", "AR tracking", "AR lost ...") and the figures. With Scan frame on
   but the AR switch off, vision keeps its P1 placement even while AR runs for a figure. Interval pictures stay as the
   user set them.
-- Transient: the waiting figure and the placed ones go when the conversation changes, the app
-  quits or the camera turns off; placed ones also go whenever AR ends.
+- Transient: the waiting figure, the placed ones and the history go when the conversation changes, the app
+  quits, the camera turns off or the conversation pane's camera closes; placed ones and the history also go whenever
+  AR ends.
 
 Commands: `pcphone npc status|clear|height M` (`height` sets the height new figures start with, 0.1 to 10 m).
-Status fields: `npc_pending`, `npc_placed`, `npc_cutout_ms` (also in `pcphone status`), plus `npc_height_m` (the
+Status fields: `npc_pending`, `npc_placed`, `npc_cutout_ms` (also in `pcphone status`), plus `npc_figures` (all
+figures: placed and waiting), `npc_can_undo` and `npc_can_redo` (the tray arrows), `npc_height_m` (the
 height of the figure being placed, else of the latest placed one, else the starting height), `npc_default_height_m`
 (the starting height), `npc_lean_deg` (the lean of the same figure, degrees, clockwise positive), `npc_state`, `npc_message`, `npc_movable` (a placed figure that drags and pinches still move and
 size), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fills the screen) in `pcphone npc status`.

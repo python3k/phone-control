@@ -99,6 +99,8 @@ public class ConversationActivity extends Activity {
     private static final int PANE_RING_DP = 3;
     private static final int PANE_RING = 0xFFFFD400;
     private static final float DISABLED_ALPHA = 0.35f;
+    private static final long UNDO_BAR_MS = 5000;
+    private static final long TRAY_NOTE_MS = 2000;
     private final Runnable refreshTask = this::refresh;
     private final Runnable saveDraftsTask = this::saveDrafts;
     private DraftStore drafts;
@@ -127,9 +129,17 @@ public class ConversationActivity extends Activity {
     private final FigureDrag figureDrag = new FigureDrag();
     private final android.graphics.Matrix pictureMatrix = new android.graphics.Matrix();
     private LinearLayout npcTray;
-    private ImageView npcThumb;
-    private View npcDiscard;
+    private LinearLayout npcThumbs;
+    private View npcUndo;
+    private View npcRedo;
     private TextView npcText;
+    private List<android.graphics.Bitmap> shownThumbs = new ArrayList<>();
+    private int shownCurrent = -1;
+    private String trayNote = "";
+    private final Runnable endTrayNote = () -> {
+        trayNote = "";
+        showNpcTray();
+    };
     private TextView arBadge;
     private ArBadge shownBadge;
     private final Runnable npcChanged = this::showNpcTray;
@@ -764,7 +774,7 @@ public class ConversationActivity extends Activity {
     private View eraserButton() {
         GlyphView icon = new GlyphView(this);
         icon.setGlyph(GlyphView.Glyph.ERASER);
-        eraserButton = roundButton(icon, "Remove figure");
+        eraserButton = roundButton(icon, "Remove all figures");
         GradientDrawable tint = new GradientDrawable();
         tint.setShape(GradientDrawable.OVAL);
         tint.setColor(ERASER_TINT);
@@ -775,20 +785,40 @@ public class ConversationActivity extends Activity {
         return eraserButton;
     }
 
-    // Behaviour C1: the figure goes at once and "Figure removed · Undo" shows for FigureUndo.WINDOW_MS.
+    // Behaviour C1: all figures go at once and "All figures removed · Undo" shows for UNDO_BAR_MS; the tray's undo
+    // arrow brings them back later too.
     private void removeFigure() {
-        if (!NpcStage.shared.removeFigure(System.currentTimeMillis())) {
+        if (!NpcStage.shared.removeAll()) {
             return;
         }
         undoBar.setVisibility(View.VISIBLE);
         undoBar.removeCallbacks(hideUndoBar);
-        undoBar.postDelayed(hideUndoBar, FigureUndo.WINDOW_MS);
+        undoBar.postDelayed(hideUndoBar, UNDO_BAR_MS);
     }
 
     private void hideUndoBar() {
         undoBar.removeCallbacks(hideUndoBar);
         undoBar.setVisibility(View.GONE);
-        NpcStage.shared.forgetUndo();
+    }
+
+    private void undoFigures() {
+        if (NpcStage.shared.undo()) {
+            flashTrayNote(NpcStage.UNDONE_TEXT);
+        }
+    }
+
+    private void redoFigures() {
+        if (NpcStage.shared.redo()) {
+            flashTrayNote(NpcStage.REDONE_TEXT);
+        }
+    }
+
+    // "Undone" or "Redone" in the tray's message chip for TRAY_NOTE_MS.
+    private void flashTrayNote(String note) {
+        trayNote = note;
+        npcTray.removeCallbacks(endTrayNote);
+        npcTray.postDelayed(endTrayNote, TRAY_NOTE_MS);
+        showNpcTray();
     }
 
     private View undoBar() {
@@ -806,11 +836,10 @@ public class ConversationActivity extends Activity {
         undo.setMinHeight(dp(TOUCH_TARGET_DP));
         undo.setMinWidth(dp(TOUCH_TARGET_DP));
         undo.setPadding(dp(12), 0, dp(12), 0);
-        undo.setContentDescription("Undo remove figure");
+        undo.setContentDescription("Undo remove all figures");
         undo.setOnClickListener(view -> {
-            undoBar.removeCallbacks(hideUndoBar);
-            undoBar.setVisibility(View.GONE);
-            NpcStage.shared.undoRemove(System.currentTimeMillis());
+            hideUndoBar();
+            undoFigures();
         });
         undoBar.addView(undo);
         undoBar.setVisibility(View.GONE);
@@ -954,6 +983,7 @@ public class ConversationActivity extends Activity {
 
     private void pinchStart(float span, double fingerAngle) {
         if (NpcStage.shared.placing()) {
+            NpcStage.shared.shapeStart();
             paneZoom.pinchElsewhere();
             figurePinch.start(NpcStage.shared.movableHeightM(), span);
             figureTwist.start(NpcStage.shared.movableLeanDegrees(), fingerAngle);
@@ -1079,33 +1109,29 @@ public class ConversationActivity extends Activity {
         }
     }
 
-    // The cut-out waiting to be placed (with an X to discard it) and its state, at the pane's bottom left.
+    // Mockup U3_IN_TRAY, at the pane's bottom left: undo and redo arrows, then one thumbnail per figure in the order
+    // they were attached (the one waiting or being placed with a yellow border and an X to discard it), then its state.
     private View npcTray() {
         npcTray = new LinearLayout(this);
         npcTray.setOrientation(LinearLayout.HORIZONTAL);
         npcTray.setGravity(Gravity.CENTER_VERTICAL);
         npcTray.setVisibility(View.GONE);
-        FrameLayout thumbHolder = new FrameLayout(this);
-        GradientDrawable backing = new GradientDrawable();
-        backing.setColor(CameraSwitchButton.SEE_THROUGH);
-        backing.setCornerRadius(dp(8));
-        thumbHolder.setBackground(backing);
-        npcThumb = new ImageView(this);
-        npcThumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        npcThumb.setPadding(dp(4), dp(4), dp(4), dp(4));
-        npcThumb.setContentDescription("Figure ready to place");
-        thumbHolder.addView(npcThumb, new FrameLayout.LayoutParams(dp(NPC_THUMB_DP), dp(NPC_THUMB_DP)));
-        TextView discard = text("\u2715", 12, Color.WHITE);
-        discard.setGravity(Gravity.CENTER);
-        GradientDrawable dot = new GradientDrawable();
-        dot.setShape(GradientDrawable.OVAL);
-        dot.setColor(0xE0000000);
-        discard.setBackground(dot);
-        discard.setContentDescription("Discard the figure");
-        discard.setOnClickListener(view -> NpcStage.shared.discardCurrent());
-        npcDiscard = discard;
-        thumbHolder.addView(discard, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP | Gravity.END));
-        npcTray.addView(thumbHolder, new LinearLayout.LayoutParams(dp(NPC_THUMB_DP), dp(NPC_THUMB_DP)));
+        npcUndo = trayArrow(GlyphView.Glyph.UNDO, "Undo");
+        npcUndo.setOnClickListener(view -> undoFigures());
+        npcTray.addView(npcUndo, new LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(TOUCH_TARGET_DP)));
+        npcRedo = trayArrow(GlyphView.Glyph.REDO, "Redo");
+        npcRedo.setOnClickListener(view -> redoFigures());
+        LinearLayout.LayoutParams next = new LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(TOUCH_TARGET_DP));
+        next.setMarginStart(dp(4));
+        npcTray.addView(npcRedo, next);
+        android.widget.HorizontalScrollView strip = new android.widget.HorizontalScrollView(this);
+        strip.setHorizontalScrollBarEnabled(false);
+        npcThumbs = new LinearLayout(this);
+        npcThumbs.setOrientation(LinearLayout.HORIZONTAL);
+        strip.addView(npcThumbs);
+        LinearLayout.LayoutParams stripPlace = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(NPC_THUMB_DP), 1f);
+        stripPlace.setMarginStart(dp(8));
+        npcTray.addView(strip, stripPlace);
         npcText = text("", 12, Color.WHITE);
         GradientDrawable chip = new GradientDrawable();
         chip.setColor(0xE014141E);
@@ -1116,6 +1142,41 @@ public class ConversationActivity extends Activity {
         beside.setMarginStart(dp(8));
         npcTray.addView(npcText, beside);
         return npcTray;
+    }
+
+    private View trayArrow(GlyphView.Glyph glyph, String description) {
+        GlyphView icon = new GlyphView(this);
+        icon.setGlyph(glyph);
+        return roundButton(icon, description);
+    }
+
+    private View npcThumb(android.graphics.Bitmap picture, boolean current) {
+        FrameLayout holder = new FrameLayout(this);
+        GradientDrawable backing = new GradientDrawable();
+        backing.setColor(CameraSwitchButton.SEE_THROUGH);
+        backing.setCornerRadius(dp(8));
+        if (current) {
+            backing.setStroke(dp(2), PANE_RING);
+        }
+        holder.setBackground(backing);
+        ImageView thumb = new ImageView(this);
+        thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        thumb.setPadding(dp(4), dp(4), dp(4), dp(4));
+        thumb.setImageBitmap(picture);
+        thumb.setContentDescription(current ? "Figure being placed" : "Figure");
+        holder.addView(thumb, new FrameLayout.LayoutParams(dp(NPC_THUMB_DP), dp(NPC_THUMB_DP)));
+        if (current) {
+            TextView discard = text("\u2715", 12, Color.WHITE);
+            discard.setGravity(Gravity.CENTER);
+            GradientDrawable dot = new GradientDrawable();
+            dot.setShape(GradientDrawable.OVAL);
+            dot.setColor(0xE0000000);
+            discard.setBackground(dot);
+            discard.setContentDescription("Discard the figure");
+            discard.setOnClickListener(view -> NpcStage.shared.discardCurrent());
+            holder.addView(discard, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP | Gravity.END));
+        }
+        return holder;
     }
 
     // A small "AR" in the pane's top right: green while ARCore has the camera, grey otherwise, with "· GPU" in blue or
@@ -1158,6 +1219,7 @@ public class ConversationActivity extends Activity {
         FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         place.gravity = Gravity.START | Gravity.BOTTOM;
         place.setMarginStart(dp(12));
+        place.setMarginEnd(dp(12 + PANE_BUTTON_DP + 12));
         place.bottomMargin = dp(12);
         return place;
     }
@@ -1167,14 +1229,14 @@ public class ConversationActivity extends Activity {
             return;
         }
         NpcStage stage = NpcStage.shared;
-        android.graphics.Bitmap waiting = stage.trayPicture();
-        String message = stage.message();
+        String message = trayNote.isEmpty() ? stage.message() : trayNote;
         boolean cutting = stage.state() == NpcStage.State.CUTTING;
-        boolean discardable = stage.discardable();
-        npcTray.setVisibility(discardable || cutting || !message.isEmpty() ? View.VISIBLE : View.GONE);
-        ((View) npcThumb.getParent()).setVisibility(discardable ? View.VISIBLE : View.GONE);
-        npcThumb.setImageBitmap(waiting);
-        npcDiscard.setVisibility(discardable ? View.VISIBLE : View.GONE);
+        boolean canUndo = stage.canUndo();
+        boolean canRedo = stage.canRedo();
+        npcTray.setVisibility(stage.hasFigure() || cutting || canUndo || canRedo || !message.isEmpty() ? View.VISIBLE : View.GONE);
+        showTrayArrow(npcUndo, canUndo);
+        showTrayArrow(npcRedo, canRedo);
+        showNpcThumbs(stage.trayPictures(), stage.trayCurrent());
         npcText.setText(message);
         npcText.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
         showNpcFix(npcTray.getVisibility() == View.VISIBLE);
@@ -1187,6 +1249,33 @@ public class ConversationActivity extends Activity {
             hideUndoBar();
         }
         cameraDrawing.invalidate();
+    }
+
+    private void showTrayArrow(View arrow, boolean enabled) {
+        arrow.setEnabled(enabled);
+        arrow.setAlpha(enabled ? 1f : DISABLED_ALPHA);
+    }
+
+    // The thumbnails are built again only when the figures or the current one change.
+    private void showNpcThumbs(List<android.graphics.Bitmap> pictures, int current) {
+        if (pictures.equals(shownThumbs) && current == shownCurrent) {
+            return;
+        }
+        boolean added = pictures.size() > shownThumbs.size();
+        shownThumbs = pictures;
+        shownCurrent = current;
+        npcThumbs.removeAllViews();
+        for (int i = 0; i < pictures.size(); i++) {
+            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(NPC_THUMB_DP), dp(NPC_THUMB_DP));
+            if (i > 0) {
+                place.setMarginStart(dp(6));
+            }
+            npcThumbs.addView(npcThumb(pictures.get(i), i == current), place);
+        }
+        if (added) {
+            View strip = (View) npcThumbs.getParent();
+            strip.post(() -> ((android.widget.HorizontalScrollView) strip).fullScroll(View.FOCUS_RIGHT));
+        }
     }
 
     // The system photo picker needs no storage permission; older systems get the document picker.
