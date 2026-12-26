@@ -7,22 +7,27 @@ import android.opengl.EGLDisplay;
 import android.opengl.EGLSurface;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
+import android.view.Surface;
 
 final class OffscreenGl {
 
     private static final int EGL_OPENGL_ES3_BIT = 0x40;
 
     private final EGLDisplay display;
+    private final EGLConfig config;
     private final EGLContext context;
     private final EGLSurface surface;
     private final int version;
+    private final boolean windows;
     private int texture;
 
-    private OffscreenGl(EGLDisplay display, EGLContext context, EGLSurface surface, int version) {
+    private OffscreenGl(EGLDisplay display, EGLConfig config, EGLContext context, EGLSurface surface, int version, boolean windows) {
         this.display = display;
+        this.config = config;
         this.context = context;
         this.surface = surface;
         this.version = version;
+        this.windows = windows;
     }
 
     // Must run on the thread that will call Session.update(): the context stays current on it.
@@ -38,8 +43,11 @@ final class OffscreenGl {
         if (!EGL14.eglBindAPI(EGL14.EGL_OPENGL_ES_API)) {
             throw new IllegalStateException("eglBindAPI failed 0x" + Integer.toHexString(EGL14.eglGetError()));
         }
-        for (int version : new int[] {3, 2}) {
-            EGLConfig config = chooseConfig(display, version == 3 ? EGL_OPENGL_ES3_BIT : EGL14.EGL_OPENGL_ES2_BIT);
+        for (int attempt = 0; attempt < 4; attempt++) {
+            int version = attempt % 2 == 0 ? 3 : 2;
+            boolean windows = attempt < 2;
+            int surfaceTypes = windows ? EGL14.EGL_PBUFFER_BIT | EGL14.EGL_WINDOW_BIT : EGL14.EGL_PBUFFER_BIT;
+            EGLConfig config = chooseConfig(display, version == 3 ? EGL_OPENGL_ES3_BIT : EGL14.EGL_OPENGL_ES2_BIT, surfaceTypes);
             if (config == null) {
                 continue;
             }
@@ -59,15 +67,15 @@ final class OffscreenGl {
                 EGL14.eglDestroyContext(display, context);
                 continue;
             }
-            return new OffscreenGl(display, context, surface, version);
+            return new OffscreenGl(display, config, context, surface, version, windows);
         }
         throw new IllegalStateException("no GLES 3 or 2 pbuffer context 0x" + Integer.toHexString(EGL14.eglGetError()));
     }
 
-    private static EGLConfig chooseConfig(EGLDisplay display, int renderableType) {
+    private static EGLConfig chooseConfig(EGLDisplay display, int renderableType, int surfaceTypes) {
         int[] attributes = {
             EGL14.EGL_RENDERABLE_TYPE, renderableType,
-            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+            EGL14.EGL_SURFACE_TYPE, surfaceTypes,
             EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
             EGL14.EGL_NONE
         };
@@ -81,6 +89,39 @@ final class OffscreenGl {
 
     int version() {
         return version;
+    }
+
+    // Whether the context can also draw into on-screen surfaces (the GL path for AR).
+    boolean drawsWindows() {
+        return windows;
+    }
+
+    EGLSurface windowSurface(Surface target) {
+        EGLSurface window = EGL14.eglCreateWindowSurface(display, config, target, new int[] {EGL14.EGL_NONE}, 0);
+        if (window == null || window == EGL14.EGL_NO_SURFACE) {
+            throw new IllegalStateException("eglCreateWindowSurface failed 0x" + Integer.toHexString(EGL14.eglGetError()));
+        }
+        return window;
+    }
+
+    boolean drawInto(EGLSurface window) {
+        return EGL14.eglMakeCurrent(display, window, window, context);
+    }
+
+    boolean show(EGLSurface window) {
+        return EGL14.eglSwapBuffers(display, window);
+    }
+
+    void backOffscreen() {
+        EGL14.eglMakeCurrent(display, surface, surface, context);
+    }
+
+    void destroy(EGLSurface window) {
+        EGL14.eglDestroySurface(display, window);
+    }
+
+    static String lastError() {
+        return "0x" + Integer.toHexString(EGL14.eglGetError());
     }
 
     int externalTexture() {

@@ -2,7 +2,6 @@ package local.pcphone;
 
 import android.view.View;
 import android.content.Context;
-import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.animation.ValueAnimator;
@@ -41,6 +40,7 @@ final class CameraPreview {
     private final java.util.function.Consumer<PreviewFrame> sink = this::showFrame;
     private android.widget.FrameLayout view;
     private ImageView image;
+    private ArScreen arScreen;
     private DrawingLayer drawing;
     private View lensButton;
     private WindowManager.LayoutParams layout;
@@ -85,7 +85,7 @@ final class CameraPreview {
             if (temporary) {
                 addView();
             }
-            ImageView flashed = image;
+            View flashed = shownFrame != null && shownFrame.onGpu ? view : image;
             ColorDrawable white = new ColorDrawable(Color.WHITE);
             flashed.setForeground(white);
             ValueAnimator fade = ValueAnimator.ofInt(FLASH_PEAK_ALPHA, 0);
@@ -119,6 +119,7 @@ final class CameraPreview {
         DrawingBoard.shared.detach(DrawTarget.CAMERA_PANE, drawing);
         view = null;
         image = null;
+        arScreen = null;
         drawing = null;
         shownFrame = null;
     }
@@ -127,18 +128,25 @@ final class CameraPreview {
         mainHandler.post(() -> {
             if (view != null) {
                 PreviewFrame before = shownFrame;
-                matchWindowToFrame(frame.picture);
-                image.setImageBitmap(frame.picture);
+                matchWindowToFrame(frame.width, frame.height);
+                if (frame.onGpu) {
+                    if (before == null || !before.onGpu) {
+                        image.setImageDrawable(new ColorDrawable(Color.BLACK));
+                    }
+                } else {
+                    image.setImageBitmap(frame.picture);
+                }
+                arScreen.show(frame.onGpu);
                 shownFrame = frame;
-                if (before == null || before.picture.getWidth() != frame.picture.getWidth() || before.picture.getHeight() != frame.picture.getHeight()) {
+                if (!frame.sameShape(before)) {
                     drawing.invalidate();
                 }
             }
         });
     }
 
-    private void matchWindowToFrame(Bitmap frame) {
-        boolean landscape = frame.getWidth() > frame.getHeight();
+    private void matchWindowToFrame(int frameWidth, int frameHeight) {
+        boolean landscape = frameWidth > frameHeight;
         int width = (int) ((landscape ? HEIGHT_DP : WIDTH_DP) * density);
         int height = (int) ((landscape ? WIDTH_DP : HEIGHT_DP) * density);
         if (layout.width != width || layout.height != height) {
@@ -176,9 +184,13 @@ final class CameraPreview {
         image.setOnTouchListener((touched, motion) -> onTouch(motion));
         android.widget.FrameLayout frame = new android.widget.FrameLayout(context);
         frame.addView(image, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        ArScreen screen = new ArScreen(context, false);
+        android.widget.FrameLayout.LayoutParams inside = new android.widget.FrameLayout.LayoutParams(-1, -1);
+        inside.setMargins(border, border, border, border);
+        frame.addView(screen.view, inside);
         drawing = new DrawingLayer(context, (width, height) -> {
             PreviewFrame shown = shownFrame;
-            return shown == null ? null : PictureFit.inside(width, height, border, shown.picture.getWidth(), shown.picture.getHeight());
+            return shown == null ? null : PictureFit.inside(width, height, border, shown.width, shown.height);
         });
         frame.addView(drawing, new android.widget.FrameLayout.LayoutParams(-1, -1));
         lensButton = CameraSwitchButton.create(context, 28);
@@ -186,6 +198,7 @@ final class CameraPreview {
         windowManager.addView(frame, layout);
         view = frame;
         this.image = picture;
+        arScreen = screen;
         DrawingBoard.shared.attach(DrawTarget.CAMERA_PANE, drawing);
     }
 
@@ -239,7 +252,7 @@ final class CameraPreview {
             return null;
         }
         return FocusSpot.underTouch(x, y, image.getWidth(), image.getHeight(), borderPixels(),
-            shownFrame.picture.getWidth(), shownFrame.picture.getHeight(), shownFrame.rotation);
+            shownFrame.width, shownFrame.height, shownFrame.rotation);
     }
 
     private void focusOnPressedSpot() {

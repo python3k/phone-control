@@ -14,11 +14,14 @@ import android.os.Debug;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Size;
 import android.view.Surface;
 
 import com.google.ar.core.Anchor;
 import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.Camera;
+import com.google.ar.core.CameraConfig;
+import com.google.ar.core.CameraConfigFilter;
 import com.google.ar.core.CameraIntrinsics;
 import com.google.ar.core.Config;
 import com.google.ar.core.Coordinates2d;
@@ -36,8 +39,10 @@ import com.google.ar.core.exceptions.NotYetAvailableException;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -46,10 +51,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
-// AR vision: an ARCore session on its own offscreen GL thread inside CameraService, in place of LiveCamera while Scan
-// frame runs with the AR switch on. It feeds the panes from ARCore's CPU image, hands out interval pictures with
-// their pose, camera model and depth, holds the anchors of known objects and publishes where they are each frame.
-// Every ARCore call happens on its thread; other threads only queue tasks and read the published view.
+// AR vision: an ARCore session on its own GL thread inside CameraService, in place of LiveCamera while Scan frame
+// runs with the AR switch on or a figure wants AR. Its GL context draws ARCore's camera texture and the figures into
+// the panes' ArScreens (ArGlRenderer); without GL it feeds the panes from ARCore's CPU image instead. It hands out
+// interval pictures with their pose, camera model and depth, holds the anchors of known objects and figures and
+// publishes where they are. Every ARCore call happens on its thread; other threads only queue tasks and read the
+// published view.
 final class ArVision implements Runnable {
 
     interface Listener {
@@ -91,6 +98,11 @@ final class ArVision implements Runnable {
     private static final int FRAME_JPEG_QUALITY = 95;
     private static final int DEFAULT_SENSOR_ORIENTATION = 90;
     private static final float BYTES_PER_MB = 1024f * 1024f;
+    private static final int MAX_TEXTURE_WIDTH = 1920;
+    private static final int MAX_FPS = 30;
+    private static final float UV_TOLERANCE = 0.01f;
+    private static final float SHARE_TOLERANCE = 0.01f;
+    private static final float[][] GEOMETRY_TEST_POINTS = {{0.3f, 0.2f, -2f}, {-0.4f, -0.3f, -3f}, {0f, 0f, -1.5f}};
 
     private static final class Held {
         final Anchor anchor;
@@ -141,6 +153,18 @@ final class ArVision implements Runnable {
     private long nextHeapLogAtMs;
     private long speedFromMs;
     private float[] speedFrom;
+    private ArGlRenderer renderer;
+    private volatile boolean gpu;
+    private int imageWidth = DISPLAY_HEIGHT;
+    private int imageHeight = DISPLAY_WIDTH;
+    private int geometryRotation = -1;
+    private int geometryTurn;
+    private boolean geometryNew;
+    private int shownTurn = -1;
+    private boolean ownGeometry;
+    private final float[] viewMatrix = new float[16];
+    private final float[] projectionMatrix = new float[16];
+    private final float[] pictureFromWorld = new float[16];
 
     private ArVision(Context context, Listener listener) {
         this.context = context;
@@ -178,6 +202,10 @@ final class ArVision implements Runnable {
 
     ArView latestView() {
         return latestView;
+    }
+
+    boolean drawsWithGl() {
+        return gpu;
     }
 
     int deviceTurn() {
@@ -365,7 +393,11 @@ final class ArVision implements Runnable {
             }
             gl = OffscreenGl.create();
             int texture = gl.externalTexture();
+            renderer = startRenderer(gl, texture);
             session = new Session(context);
+            if (renderer != null) {
+                chooseMatchingCameraConfig(session);
+            }
             Config config = new Config(session);
             config.setFocusMode(Config.FocusMode.AUTO);
             config.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
@@ -379,7 +411,12 @@ final class ArVision implements Runnable {
             session.setCameraTextureName(texture);
             session.setDisplayGeometry(Surface.ROTATION_0, DISPLAY_WIDTH, DISPLAY_HEIGHT);
             sensorOrientation = sensorOrientationOf(session);
-            AppLog.info("ar vision session configured: GLES " + gl.version() + ", depth " + depth + ", planes DISABLED, sensor " + sensorOrientation);
+            Size image = session.getCameraConfig().getImageSize();
+            imageWidth = image.getWidth();
+            imageHeight = image.getHeight();
+            gpu = renderer != null;
+            AppLog.info("ar vision session configured: GLES " + gl.version() + ", depth " + depth + ", planes DISABLED, sensor " + sensorOrientation
+                + ", image " + image + ", texture " + session.getCameraConfig().getTextureSize() + ", preview " + (gpu ? "GL" : "CPU"));
             session.resume();
             showState(ArStatus.Mode.STARTING, "");
             loop(session);
@@ -406,6 +443,9 @@ final class ArVision implements Runnable {
                 Thread.sleep(PAUSED_SLEEP_MS);
                 continue;
             }
+            if (gpu) {
+                applyDisplayGeometry(session);
+            }
             long updateFrom = System.nanoTime();
             Frame frame = session.update();
             ArMeter.update.add(System.nanoTime() - updateFrom);
@@ -419,10 +459,19 @@ final class ArVision implements Runnable {
                     measureSpeed(camera, now);
                 }
                 serveFrame(frame, camera, tracking);
+                if (gpu) {
+                    drawGpu(frame, camera, tracking);
+                }
                 if (now - lastPreviewAtMs >= PREVIEW_EVERY_MS && previewBusy.compareAndSet(false, true)) {
                     lastPreviewAtMs = now;
-                    publish(frame, camera, tracking);
+                    if (gpu) {
+                        publishGpu(camera, tracking);
+                    } else {
+                        publish(frame, camera, tracking);
+                    }
                 }
+            } else if (renderer != null) {
+                renderer.sweep();
             }
             runTasks(session, frame);
             giveUpFrameIfLate(now);
@@ -544,7 +593,7 @@ final class ArVision implements Runnable {
         }
         float[] pose = new float[16];
         camera.getPose().toMatrix(pose, 0);
-        ArView view = new ArView(pose, model(camera), uprightTurn(), deviceTurn, tracking, anchorPoints(), npcPoints());
+        ArView view = new ArView(pose, model(camera), uprightTurn(), deviceTurn, tracking, anchorPoints(), npcPoints(), false);
         long onArThreadNs = System.nanoTime() - pictureFrom;
         pictures.execute(() -> {
             long convertFrom = System.nanoTime();
@@ -560,6 +609,168 @@ final class ArVision implements Runnable {
                 previewBusy.set(false);
             }
         });
+    }
+
+    // The GL path: no CPU image; the panes get the picture's upright size and turn, and the view the overlay uses. Its
+    // device turn is the one that gives the shown turn, so the stationary vision placement matches the picture too.
+    private void publishGpu(Camera camera, boolean tracking) {
+        try {
+            if (shownTurn < 0) {
+                return;
+            }
+            float[] pose = new float[16];
+            camera.getPose().toMatrix(pose, 0);
+            int shownDeviceTurn = (360 - ArScreen.degrees(geometryRotation)) % 360;
+            ArView view = new ArView(pose, model(camera), shownTurn, shownDeviceTurn, tracking, anchorPoints(), npcPoints(), true);
+            int[] size = GlGeometry.uprightSize(imageWidth, imageHeight, shownTurn);
+            latestView = view;
+            listener.preview(PreviewFrame.drawnByGpu(size[0], size[1], shownTurn));
+            listener.viewChanged();
+        } finally {
+            previewBusy.set(false);
+        }
+    }
+
+    private ArGlRenderer startRenderer(OffscreenGl gl, int texture) {
+        try {
+            return ArGlRenderer.create(gl, texture, context.getResources().getDisplayMetrics().density);
+        } catch (RuntimeException problem) {
+            AppLog.info("ar gpu off, CPU picture path: " + problem.getMessage());
+            return null;
+        }
+    }
+
+    // The GL picture is ARCore's texture and the overlay works on the CPU image: a config whose texture has the CPU
+    // image's shape keeps both showing the same view. The CPU image size stays as it is.
+    private static void chooseMatchingCameraConfig(Session session) {
+        try {
+            CameraConfig current = session.getCameraConfig();
+            Size image = current.getImageSize();
+            CameraConfig best = null;
+            for (CameraConfig each : session.getSupportedCameraConfigs(new CameraConfigFilter(session))) {
+                Size texture = each.getTextureSize();
+                boolean sameShape = (long) texture.getWidth() * image.getHeight() == (long) texture.getHeight() * image.getWidth();
+                boolean sameCamera = each.getCameraId().equals(current.getCameraId()) && each.getDepthSensorUsage() == current.getDepthSensorUsage();
+                if (!sameCamera || !each.getImageSize().equals(image) || !sameShape || texture.getWidth() > MAX_TEXTURE_WIDTH || each.getFpsRange().getUpper() > MAX_FPS) {
+                    continue;
+                }
+                if (best == null || texture.getWidth() > best.getTextureSize().getWidth()) {
+                    best = each;
+                }
+            }
+            if (best == null) {
+                AppLog.info("ar gpu: no camera config with a " + image + "-shaped texture, keeping texture " + current.getTextureSize());
+            } else if (!best.getTextureSize().equals(current.getTextureSize())) {
+                session.setCameraConfig(best);
+                AppLog.info("ar gpu: camera config texture " + best.getTextureSize() + " for image " + image);
+            }
+        } catch (RuntimeException problem) {
+            AppLog.info("ar gpu: camera config left as it is: " + problem.getClass().getSimpleName());
+        }
+    }
+
+    // ARCore turns the picture for the display rotation; its shape is the upright CPU image, so nothing is cropped.
+    private void applyDisplayGeometry(Session session) {
+        int rotation = ArScreen.displayRotation;
+        if (rotation == geometryRotation) {
+            return;
+        }
+        geometryRotation = rotation;
+        geometryTurn = GlGeometry.turnForDisplay(sensorOrientation, ArScreen.degrees(rotation));
+        int[] size = GlGeometry.uprightSize(imageWidth, imageHeight, geometryTurn);
+        session.setDisplayGeometry(rotation, size[0], size[1]);
+        geometryNew = true;
+    }
+
+    private void drawGpu(Frame frame, Camera camera, boolean tracking) {
+        long from = System.nanoTime();
+        try {
+            if (geometryNew || frame.hasDisplayGeometryChanged()) {
+                geometryNew = false;
+                shownTurn = geometryTurn;
+                matchGeometry(frame, camera);
+            }
+            Pose cameraPose = camera.getPose();
+            if (ownGeometry) {
+                float[] pose = new float[16];
+                cameraPose.toMatrix(pose, 0);
+                System.arraycopy(GlGeometry.modelViewProjection(pose, model(camera), shownTurn), 0, pictureFromWorld, 0, 16);
+            } else {
+                camera.getProjectionMatrix(projectionMatrix, 0, GlGeometry.NEAR_M, GlGeometry.FAR_M);
+                camera.getViewMatrix(viewMatrix, 0);
+                GlGeometry.multiplyInto(pictureFromWorld, projectionMatrix, viewMatrix);
+            }
+            float[] cameraAt = {cameraPose.tx(), cameraPose.ty(), cameraPose.tz()};
+            int[] size = GlGeometry.uprightSize(imageWidth, imageHeight, shownTurn);
+            renderer.draw(pictureFromWorld, cameraAt, figures(cameraAt), (float) NpcStage.shared.heightM(), tracking, size[0], size[1]);
+            ArMeter.gl.add(System.nanoTime() - from);
+        } catch (RuntimeException problem) {
+            gpuOff(problem.getClass().getSimpleName() + ": " + problem.getMessage());
+        }
+    }
+
+    // ARCore's own texture mapping and projection when they show what the CPU image shows (as the overlay and taps
+    // assume); else the same mapping made from the CPU image's corners and camera model. Logged either way.
+    private void matchGeometry(Frame frame, Camera camera) {
+        float[] corners = ArGlRenderer.pictureCorners();
+        float[] arcoreUv = new float[8];
+        frame.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, corners, Coordinates2d.TEXTURE_NORMALIZED, arcoreUv);
+        float[] imageCorners = new float[8];
+        for (int at = 0; at < 8; at += 2) {
+            double[] sensor = ArMath.uprightToSensor((corners[at] + 1) / 2.0, (1 - corners[at + 1]) / 2.0, shownTurn);
+            imageCorners[at] = (float) sensor[0];
+            imageCorners[at + 1] = (float) sensor[1];
+        }
+        float[] ownUv = new float[8];
+        frame.transformCoordinates2d(Coordinates2d.IMAGE_NORMALIZED, imageCorners, Coordinates2d.TEXTURE_NORMALIZED, ownUv);
+        float[] pose = new float[16];
+        camera.getPose().toMatrix(pose, 0);
+        camera.getProjectionMatrix(projectionMatrix, 0, GlGeometry.NEAR_M, GlGeometry.FAR_M);
+        camera.getViewMatrix(viewMatrix, 0);
+        float[] arcore = GlGeometry.multiply(projectionMatrix, viewMatrix);
+        float[] own = GlGeometry.modelViewProjection(pose, model(camera), shownTurn);
+        float projectionGap = 0;
+        for (float[] point : GEOMETRY_TEST_POINTS) {
+            float[] world = ArMath.transform(pose, point);
+            double[] a = GlGeometry.shares(arcore, world);
+            double[] b = GlGeometry.shares(own, world);
+            projectionGap = a == null || b == null ? Float.MAX_VALUE : Math.max(projectionGap, (float) Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])));
+        }
+        float uvGap = GlGeometry.largestGap(arcoreUv, ownUv);
+        ownGeometry = uvGap > UV_TOLERANCE || projectionGap > SHARE_TOLERANCE;
+        renderer.cameraUv(ownGeometry ? ownUv : arcoreUv);
+        AppLog.info(String.format(java.util.Locale.ROOT, "ar gpu geometry %s turn=%d rotation=%d uv_gap=%.3f projection_gap=%.3f",
+            ownGeometry ? "own" : "arcore", shownTurn, ArScreen.degrees(geometryRotation), uvGap, projectionGap));
+    }
+
+    private List<ArGlRenderer.Figure> figures(float[] cameraAt) {
+        List<ArGlRenderer.Figure> figures = new ArrayList<>(npcAnchors.size());
+        for (Map.Entry<Long, Anchor> entry : npcAnchors.entrySet()) {
+            if (entry.getValue().getTrackingState() == TrackingState.STOPPED) {
+                continue;
+            }
+            float[] feet = entry.getValue().getPose().getTranslation();
+            Bitmap picture = NpcStage.shared.pictureFor(entry.getKey(), feet, cameraAt);
+            if (picture != null) {
+                figures.add(new ArGlRenderer.Figure(feet, picture, NpcStage.shared.outlined(entry.getKey())));
+            }
+        }
+        return figures;
+    }
+
+    // GL failed while AR runs: the CPU picture path takes over for the rest of this session.
+    private void gpuOff(String why) {
+        AppLog.info("ar gpu off, CPU picture path: " + why);
+        gpu = false;
+        ArGlRenderer old = renderer;
+        renderer = null;
+        if (old != null) {
+            try {
+                old.release();
+            } catch (RuntimeException problem) {
+                AppLog.info("ar gpu release failed: " + problem.getClass().getSimpleName());
+            }
+        }
     }
 
     private Map<Long, float[]> anchorPoints() {
@@ -663,6 +874,10 @@ final class ArVision implements Runnable {
         if (!wanted) {
             return;
         }
+        android.view.Display display = context.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(android.view.Display.DEFAULT_DISPLAY);
+        if (display != null) {
+            ArScreen.displayRotation = display.getRotation();
+        }
         DeviceOrientation.readOnce(context, mainHandler, degrees -> {
             deviceTurn = degrees;
             if (wanted) {
@@ -747,6 +962,14 @@ final class ArVision implements Runnable {
             } catch (Throwable problem) {
                 AppLog.info("ar vision session close failed: " + problem);
             }
+        }
+        if (renderer != null) {
+            try {
+                renderer.release();
+            } catch (Throwable problem) {
+                AppLog.info("ar gpu release failed: " + problem);
+            }
+            renderer = null;
         }
         if (gl != null) {
             try {

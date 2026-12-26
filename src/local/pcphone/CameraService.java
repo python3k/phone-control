@@ -145,6 +145,13 @@ public class CameraService extends Service {
         return vision == null ? null : vision.latestView();
     }
 
+    // How AR's preview reaches the panes: gl, cpu, or off while AR does not run.
+    static String arPreviewPath() {
+        CameraService service = current;
+        ArVision vision = service == null ? null : service.ar;
+        return vision == null ? "off" : vision.drawsWithGl() ? "gl" : "cpu";
+    }
+
     static void arAnchor(long objectId, float[] points) {
         CameraService service = current;
         ArVision vision = service == null ? null : service.ar;
@@ -753,8 +760,8 @@ public class CameraService extends Service {
     private void showPreview(PreviewFrame frame) {
         int previous = shownRotation;
         shownRotation = frame.rotation;
-        shownWidth = frame.picture.getWidth();
-        shownHeight = frame.picture.getHeight();
+        shownWidth = frame.width;
+        shownHeight = frame.height;
         if (previous != NO_ROTATION_YET && previous != frame.rotation) {
             mainHandler.post(() -> DrawingBoard.shared.cameraChanged("rotation"));
         }

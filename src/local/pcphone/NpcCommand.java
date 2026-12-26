@@ -61,7 +61,8 @@ final class NpcCommand {
                 .put("pane_fullscreen", PaneFullscreen.shown)
                 .put("ar_fps", ArMeter.rounded(ArMeter.shownFps)).put("ar_update_fps", ArMeter.rounded(ArMeter.updateFps))
                 .put("ar_cpu_pct", ArMeter.rounded(ArMeter.cpuPercent)).put("ar_ms_update", ArMeter.rounded(ArMeter.updateMs))
-                .put("ar_ms_picture", ArMeter.rounded(ArMeter.pictureMs)).put("ar_ms_draw", ArMeter.rounded(ArMeter.drawMs));
+                .put("ar_ms_picture", ArMeter.rounded(ArMeter.pictureMs)).put("ar_ms_draw", ArMeter.rounded(ArMeter.drawMs))
+                .put("ar_ms_gl", ArMeter.rounded(ArMeter.glMs)).put("ar_preview", CameraService.arPreviewPath());
             if (error != null) {
                 status.put("error", error);
             }

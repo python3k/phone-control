@@ -32,6 +32,13 @@ final class PictureFit {
         return new PictureFit(border + (roomWidth - shownWidth) / 2, border + (roomHeight - shownHeight) / 2, shownWidth, shownHeight);
     }
 
+    // Where a picture lies in a view, digital zoom included: the pane's image, its overlay, its taps and the GL drawing
+    // of AR all use this one rectangle.
+    static PictureFit shown(int viewWidth, int viewHeight, int border, int pictureWidth, int pictureHeight, float zoom) {
+        PictureFit fit = inside(viewWidth, viewHeight, border, pictureWidth, pictureHeight);
+        return fit == null ? null : fit.zoomed(zoom, viewWidth, viewHeight);
+    }
+
     // The same fit scaled by zoom around the view's centre (digital zoom); its across() and down() undo the zoom.
     PictureFit zoomed(float zoom, int viewWidth, int viewHeight) {
         if (zoom == 1f) {

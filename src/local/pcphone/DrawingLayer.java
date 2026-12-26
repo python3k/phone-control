@@ -90,7 +90,9 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
 
     private void drawContent(Canvas canvas) {
         PictureFit fit = area.of(getWidth(), getHeight());
-        List<NpcStage.Sprite> sprites = fit == null ? java.util.Collections.<NpcStage.Sprite>emptyList() : NpcStage.shared.sprites(CameraService.arView());
+        ArView view = CameraService.arView();
+        boolean figuresOnCanvas = fit != null && view != null && !view.gpu;
+        List<NpcStage.Sprite> sprites = figuresOnCanvas ? NpcStage.shared.sprites(view) : java.util.Collections.<NpcStage.Sprite>emptyList();
         if (fit == null || (shapes.isEmpty() && marks.isEmpty() && sprites.isEmpty())) {
             return;
         }

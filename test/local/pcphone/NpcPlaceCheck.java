@@ -168,7 +168,8 @@ public final class NpcPlaceCheck {
         expect("an unzoomed fit is all visible", true, fit.visibleIn(1000, 800) == fit);
         String page = read("src/local/pcphone/ConversationActivity.java");
         String shown = body(page, "private PictureFit shownFit(");
-        expect("one zoomed fit for everything", true, shown.contains("fit.zoomed(digitalZoom(frame), width, height)"));
+        expect("one zoomed fit for everything", true, shown.contains("PictureFit.shown(width, height, 0, frame.width, frame.height, digitalZoom(frame))")
+            && body(read("src/local/pcphone/PictureFit.java"), "static PictureFit shown(").contains("fit.zoomed(zoom, viewWidth, viewHeight)"));
         expect("only AR frames are zoomed digitally", true, body(page, "private float digitalZoom(").contains("frame != null && frame.fromAr ? paneZoom.zoom() : 1f"));
         expect("the overlay draws with it", true, body(page, "private View cameraPane()").contains("new DrawingLayer(this, (width, height) -> shownFit(width, height))"));
         String picture = body(page, "private void showZoomed()");

@@ -216,7 +216,7 @@ public final class NpcCheck {
         String hit = body(ar, "private static float[] hitTest(");
         expect("image point mapped to the view for the hit test", true, hit.contains("Coordinates2d.IMAGE_NORMALIZED") && hit.contains("Coordinates2d.VIEW"));
         expect("depth points count", true, hit.contains("instanceof DepthPoint"));
-        expect("anchors published each frame", true, ar.contains("anchorPoints(), npcPoints())"));
+        expect("anchors published each frame", true, ar.contains("anchorPoints(), npcPoints(), false)") && ar.contains("anchorPoints(), npcPoints(), true)"));
         expect("depth image closed", true, body(ar, "private static double depthAt(").contains("try (Image image = frame.acquireDepthImage16Bits())"));
     }
 
@@ -247,7 +247,8 @@ public final class NpcCheck {
 
     private static void drawnInTheOverlay() {
         String layer = read("src/local/pcphone/DrawingLayer.java");
-        expect("sprites from the current AR view", true, layer.contains("NpcStage.shared.sprites(CameraService.arView())"));
+        expect("sprites from the current AR view", true, layer.contains("ArView view = CameraService.arView();") && layer.contains("NpcStage.shared.sprites(view)"));
+        expect("figures left to GL when it draws them", true, layer.contains("view != null && !view.gpu"));
         String draw = body(layer, "private void drawNpc(");
         expect("feet at the bottom centre", true, draw.contains("postTranslate(-sprite.picture.getWidth() / 2f, -sprite.picture.getHeight())"));
         expect("scaled to the projected height", true, draw.contains("tall / sprite.picture.getHeight()"));

@@ -102,6 +102,7 @@ public class ConversationActivity extends Activity {
     private DraftStore drafts;
     private FrameLayout cameraPane;
     private ImageView cameraView;
+    private ArScreen arScreen;
     private DrawingLayer cameraDrawing;
     private GlyphView intervalIcon;
     private View lensButton;
@@ -676,6 +677,8 @@ public class ConversationActivity extends Activity {
         cameraPane = new FrameLayout(this);
         cameraPane.setBackgroundColor(Color.BLACK);
         cameraPane.setVisibility(View.GONE);
+        arScreen = new ArScreen(this, true);
+        cameraPane.addView(arScreen.view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         cameraView = new ImageView(this);
         cameraView.setScaleType(ImageView.ScaleType.MATRIX);
         cameraView.setOnTouchListener((view, motion) -> {
@@ -877,17 +880,17 @@ public class ConversationActivity extends Activity {
     // Where the shown picture lies in the pane, zoom included: the picture, the overlay and taps all use it.
     private PictureFit shownFit(int width, int height) {
         PreviewFrame frame = shownFrame;
-        PictureFit fit = frame == null ? null : PictureFit.inside(width, height, 0, frame.picture.getWidth(), frame.picture.getHeight());
-        return fit == null ? null : fit.zoomed(digitalZoom(frame), width, height);
+        return frame == null ? null : PictureFit.shown(width, height, 0, frame.width, frame.height, digitalZoom(frame));
     }
 
     private void showZoomed() {
         PreviewFrame frame = shownFrame;
         PictureFit fit = shownFit(cameraView.getWidth(), cameraView.getHeight());
+        arScreen.zoom = digitalZoom(frame);
         if (frame == null || fit == null) {
             return;
         }
-        pictureMatrix.setScale(fit.width / frame.picture.getWidth(), fit.height / frame.picture.getHeight());
+        pictureMatrix.setScale(fit.width / frame.width, fit.height / frame.height);
         pictureMatrix.postTranslate(fit.left, fit.top);
         cameraView.setImageMatrix(pictureMatrix);
         cameraDrawing.invalidate();
@@ -1095,7 +1098,7 @@ public class ConversationActivity extends Activity {
         }
         PictureFit fit = shownFit(cameraView.getWidth(), cameraView.getHeight());
         if (fit != null) {
-            NpcStage.shared.removeAt(fit.across(x), fit.down(y), frame.picture.getWidth(), frame.picture.getHeight());
+            NpcStage.shared.removeAt(fit.across(x), fit.down(y), frame.width, frame.height);
         }
     }
 
@@ -1144,6 +1147,7 @@ public class ConversationActivity extends Activity {
             CameraService.previewSinks.remove(cameraSink);
             DrawingBoard.shared.detach(DrawTarget.CAMERA_CHAT, cameraDrawing);
             cameraView.setImageDrawable(null);
+            arScreen.show(false);
             shownFrame = null;
             resetZoom();
         }
@@ -1169,12 +1173,19 @@ public class ConversationActivity extends Activity {
         cameraView.post(() -> {
             if (cameraPane.getVisibility() == View.VISIBLE) {
                 PreviewFrame before = shownFrame;
-                cameraView.setImageBitmap(frame.picture);
-                if (frame.fromAr) {
-                    ArMeter.frameShown();
+                if (frame.onGpu) {
+                    if (before == null || !before.onGpu) {
+                        cameraView.setImageDrawable(null);
+                    }
+                } else {
+                    cameraView.setImageBitmap(frame.picture);
+                    if (frame.fromAr) {
+                        ArMeter.frameShown();
+                    }
                 }
+                arScreen.show(frame.onGpu);
                 shownFrame = frame;
-                if (before == null || before.fromAr != frame.fromAr || before.picture.getWidth() != frame.picture.getWidth() || before.picture.getHeight() != frame.picture.getHeight()) {
+                if (!frame.sameShape(before)) {
                     showZoomed();
                 }
             }
@@ -1188,7 +1199,7 @@ public class ConversationActivity extends Activity {
             return;
         }
         FocusSpot spot = FocusSpot.underTouch(x, y, cameraView.getWidth(), cameraView.getHeight(), 0,
-            frame.picture.getWidth(), frame.picture.getHeight(), frame.rotation);
+            frame.width, frame.height, frame.rotation);
         if (spot != null && service.focusOn(spot)) {
             FocusRing.showOn(cameraView, x, y, getResources().getDisplayMetrics().density);
         }

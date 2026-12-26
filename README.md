@@ -360,9 +360,9 @@ How it works:
 
 - `ArVision` runs a plain ARCore `Session` on its own offscreen EGL thread inside the camera service (`OffscreenGl`, as
   the probe proved). Plane finding is off; depth is `AUTOMATIC`.
-- Preview: ARCore's CPU image (640x480 YUV, `acquireCameraImage`) is turned upright and handed to the same preview
-  sinks LiveCamera feeds, about 15 times a second. Both panes keep their image views and overlay unchanged; nothing
-  is drawn with GL.
+- Preview: drawn with GL from ARCore's camera texture (the GPU path, see AR NPC, Drawing). Without GL, ARCore's CPU
+  image (640x480 YUV, `acquireCameraImage`) is turned upright and handed to the same preview sinks LiveCamera feeds,
+  about 15 times a second. Both panes keep their overlay unchanged either way.
 - Interval pictures come from the same CPU image. Each one keeps the camera pose, the camera model of that image
   (`CameraIntrinsics` as shares of the picture), its upright turn and a copy of the 16-bit depth image. These are
   dropped when the queue item is done.
@@ -484,9 +484,25 @@ How it works:
   pane's camera goes off. The floating camera pane shows the Camera2 zoom too, but has no pinch of its own.
 - Rotation: the conversation page handles orientation changes itself (`configChanges` in the manifest), so it is not
   recreated; the camera and AR run in the camera service anyway, and the figures live in `NpcStage`.
-- Drawing: each AR frame publishes the anchors' points; the overlay projects the feet and a point the figure's height
-  straight above them (world up) through the frame's pose and camera model, and draws the cut-out between them, so it
-  shrinks with distance and turns with the phone's roll. Faded while tracking is lost.
+- Drawing (GPU path): the camera picture and the figures are drawn by OpenGL ES on the AR thread, into a TextureView
+  in the chat camera pane and in the floating camera box (`ArScreen`, `ArGlRenderer`). ARCore writes the camera into
+  an external (OES) texture (`setCameraTextureName`); the display geometry follows the display rotation and has the
+  shape of the upright CPU image, and the picture's texture corners come from `transformCoordinates2d` (OpenGL NDC to
+  texture). Each placed figure is a textured, alpha-blended quad standing on its anchor, facing the camera across the
+  ground, as tall as the set height, through ARCore's view and projection matrices; the movable one gets a dashed
+  yellow edge in the same draw. The pane's picture rectangle (`PictureFit.shown`, pinch zoom included) is the same one
+  the Canvas overlay and the taps use, so chips, Fix, the AR symbol, the zoom label, vision boxes, draw API shapes,
+  tap to place or move and long press to remove stay on the Canvas on top, unchanged. The CPU image is taken only
+  for interval pictures and the camera button's AR frame; placing still uses ARCore's hit test and depth. A camera
+  config whose texture has the CPU image's shape is chosen, so the GL picture and the overlay see the same view; when
+  ARCore's own mapping still differs from the CPU image's camera model, the picture and figures use a mapping made
+  from that model instead (`ar gpu geometry arcore|own ...` in the log). Depth stays on; a depth texture for
+  occlusion can later be one more input of the figure program.
+- Fallback: when the GL context cannot draw on screen or its programs fail, or screens keep failing while AR runs, the
+  log has `ar gpu off, CPU picture path: <why>` and AR feeds the panes as before: each frame's CPU image turned
+  upright (by gravity) as a bitmap, and the overlay projects each figure's feet and a point its height straight above
+  them through the frame's pose and camera model and draws the cut-out between them. Faded while tracking is lost in
+  both paths.
 - Views: each figure keeps a list of pictures by angle around it (0 degrees: the side seen when it was placed); the
   overlay picks the one nearest the camera's current angle. There is one view for now; more can be made ahead of time.
 - AR without vision: a figure cutting, waiting or placed asks the camera service for AR (`NpcStage.wantsAr`,
@@ -503,12 +519,14 @@ or unlock), `npc_locked` (it is fixed), `camera_zoom` (the pane's pinch zoom) an
 `pcphone npc status`.
 
 Performance: every 10 s while AR runs, beside the `ar heap MB` line, the app log has
-`ar perf fps shown=S updates=U ms avg/max update=A/M picture=A/M (n=N) draw=A/M (n=N) cpu=P% of one core (C cores)`:
-AR frames shown in the chat pane per second, `session.update` calls per second, the time per call of
-`session.update`, of the CPU picture path (camera image to NV21 to the upright bitmap handed to the panes) and of the
-pane's overlay draw, and the app's whole process CPU time over the interval as a share of one core (100% is one core
-fully busy; it can go above 100). `pcphone npc status` shows the latest interval as `ar_fps`, `ar_update_fps`,
-`ar_cpu_pct`, `ar_ms_update`, `ar_ms_picture` and `ar_ms_draw` (averages; they keep their last values after AR ends).
+`ar perf fps shown=S updates=U ms avg/max update=A/M picture=A/M (n=N) draw=A/M (n=N) gl=A/M (n=N) cpu=P% of one core (C cores)`:
+AR frames shown in the chat pane per second (GL frames swapped into it, or CPU bitmaps set), `session.update` calls
+per second, the time per call of `session.update`, of the CPU picture path (camera image to NV21 to the upright
+bitmap handed to the panes; 0 on the GPU path), of the pane's Canvas overlay draw and of the GL draw into all shown
+panes, and the app's whole process CPU time over the interval as a share of one core (100% is one core fully busy;
+it can go above 100). `pcphone npc status` shows the latest interval as `ar_fps`, `ar_update_fps`, `ar_cpu_pct`,
+`ar_ms_update`, `ar_ms_picture`, `ar_ms_draw` and `ar_ms_gl` (averages; they keep their last values after AR ends),
+plus `ar_preview` (`gl`, `cpu` or `off`: how AR's picture reaches the panes now).
 
 Known limits: one figure per upload; only the latest placed figure can be moved; the cut-out keeps every salient thing in
 busy pictures; feet go where you tap, so tap the floor; the figure is flat (a billboard), with no shadow or occlusion;

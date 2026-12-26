@@ -27,7 +27,7 @@ import java.util.concurrent.Executors;
 // unlocking makes it movable again. A new upload replaces a movable figure and leaves a fixed one standing for good.
 // A figure waiting or placed asks the camera for AR by itself, without Scan frame; nothing here reaches the AI.
 // Everything is transient: it goes when the conversation or session ends, the camera turns off, or (for placed ones)
-// AR ends. Main thread only, except the status getters and sprites().
+// AR ends. Main thread only, except the status getters, sprites(), pictureFor() and outlined().
 final class NpcStage {
 
     enum State { IDLE, CUTTING, READY, PLACING, FAILED }
@@ -331,6 +331,20 @@ final class NpcStage {
             }
         }
         return false;
+    }
+
+    // For the GL drawing on the AR thread: the picture a placed NPC shows from this camera position (the view nearest
+    // the camera's angle around it), or null when it is not placed.
+    Bitmap pictureFor(long id, float[] feet, float[] camera) {
+        Placed one = placedNow.get(id);
+        if (one == null) {
+            return null;
+        }
+        return one.figure.facing(NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth).picture;
+    }
+
+    boolean outlined(long id) {
+        return id == outlinedNow;
     }
 
     // The placed NPCs as this AR frame shows them, each with the view nearest the camera's angle around it.
