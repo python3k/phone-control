@@ -24,6 +24,9 @@ public final class KeyboardFoldCheck {
         expect("half the page", 1000, PaneFoldRule.expandedHeight(2000));
         expect("half of a split-screen page", 450, PaneFoldRule.expandedHeight(900));
         expect("no page yet, no pane", 0, PaneFoldRule.expandedHeight(0));
+        expect("half the page plus the freed header band", 1055, PaneFoldRule.expandedHeight(2000, 55));
+        expect("no page yet, no pane, freed band or not", 0, PaneFoldRule.expandedHeight(0, 55));
+        expect("nothing freed: half the page", 1000, PaneFoldRule.expandedHeight(2000, 0));
         expect("folded is zero", 0, PaneFoldRule.shownHeight(1000, 0f));
         expect("open is the full half", 1000, PaneFoldRule.shownHeight(1000, 1f));
         expect("half way through the fold", 500, PaneFoldRule.shownHeight(1000, 0.5f));
@@ -69,7 +72,13 @@ public final class KeyboardFoldCheck {
         expect("folding leaves the camera running", false, keyboard.contains("showCameraPane(") || keyboard.contains("setVisibility("));
         String folding = read("src/local/pcphone/FoldingPage.java");
         expect("the height is set while measuring", true, folding.contains("pane.getLayoutParams().height = PaneFoldRule.shownHeight(expanded, paneShown);"));
-        expect("measured from the page itself", true, folding.contains("PaneFoldRule.expandedHeight(MeasureSpec.getSize(heightMeasureSpec))"));
+        expect("measured from the page itself", true, folding.contains("PaneFoldRule.expandedHeight(MeasureSpec.getSize(heightMeasureSpec), headerFreed)"));
+        String header = read("src/local/pcphone/ConversationActivity.java");
+        expect("header top padding 8 dp", true, header.contains("bar.setPadding(dp(16), dp(HEADER_TOP_DP), dp(16), dp(12));")
+            && header.contains("HEADER_TOP_DP = 8;") && header.contains("OLD_HEADER_TOP_DP = 28;"));
+        expect("the pane takes the freed 20 dp, so its bottom stays", true, header.contains("page.headerFreed(dp(OLD_HEADER_TOP_DP - HEADER_TOP_DP));"));
+        expect("full screen keeps its own size", true, body(folding, "protected void onMeasure(").indexOf("if (pane != null && paneFills) {")
+            < body(folding, "protected void onMeasure(").indexOf("headerFreed)"));
         expect("a short fold", 150L, FoldingPage.FOLD_MS);
         expect("button gaps are not shrunk by the folded size", true, folding.contains("if (!folded && expanded != expandedHeight)"));
         String drawing = read("src/local/pcphone/PictureFit.java");

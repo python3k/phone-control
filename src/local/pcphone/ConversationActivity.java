@@ -100,6 +100,9 @@ public class ConversationActivity extends Activity {
     private static final int PANE_RING = 0xFFFFD400;
     private static final float DISABLED_ALPHA = 0.35f;
     private static final long UNDO_BAR_MS = 5000;
+    private static final int HEADER_TOP_DP = 8;
+    // The header's top padding before; the camera pane's bottom stays where this left it.
+    private static final int OLD_HEADER_TOP_DP = 28;
     private static final long TRAY_NOTE_MS = 2000;
     private final Runnable refreshTask = this::refresh;
     private final Runnable saveDraftsTask = this::saveDrafts;
@@ -383,7 +386,8 @@ public class ConversationActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(16), dp(28), dp(16), dp(12));
+        bar.setPadding(dp(16), dp(HEADER_TOP_DP), dp(16), dp(12));
+        page.headerFreed(dp(OLD_HEADER_TOP_DP - HEADER_TOP_DP));
         TextView menuButton = text("\u2630", 24, TEXT);
         menuButton.setPadding(dp(12), dp(8), dp(16), dp(8));
         menuButton.setContentDescription("Menu");

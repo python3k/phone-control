@@ -11,6 +11,11 @@ final class PaneFoldRule {
         return Math.max(0, pageHeight / 2);
     }
 
+    // Half the page plus what the header gave up above the pane, so the pane's bottom stays at half the page.
+    static int expandedHeight(int pageHeight, int headerFreed) {
+        return pageHeight <= 0 ? 0 : Math.max(0, pageHeight / 2 + headerFreed);
+    }
+
     static int shownHeight(int expandedHeight, float shown) {
         return Math.round(expandedHeight * Math.max(0f, Math.min(1f, shown)));
     }

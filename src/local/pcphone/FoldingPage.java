@@ -20,6 +20,7 @@ final class FoldingPage extends LinearLayout {
     private float paneShown = 1f;
     private boolean folded;
     private boolean paneFills;
+    private int headerFreed;
     private ValueAnimator fold;
 
     FoldingPage(Context context) {
@@ -31,6 +32,12 @@ final class FoldingPage extends LinearLayout {
         this.pane = pane;
         this.expandedHeightChanged = expandedHeightChanged;
         addView(pane, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0));
+    }
+
+    // The header above the pane is this much lower than it used to be; the expanded pane takes it.
+    void headerFreed(int pixels) {
+        headerFreed = pixels;
+        requestLayout();
     }
 
     boolean folded() {
@@ -89,7 +96,7 @@ final class FoldingPage extends LinearLayout {
             return;
         }
         if (pane != null) {
-            int expanded = PaneFoldRule.expandedHeight(MeasureSpec.getSize(heightMeasureSpec));
+            int expanded = PaneFoldRule.expandedHeight(MeasureSpec.getSize(heightMeasureSpec), headerFreed);
             if (!folded && expanded != expandedHeight) {
                 expandedHeight = expanded;
             }
