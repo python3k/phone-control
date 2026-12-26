@@ -16,6 +16,8 @@ public final class ArMeterCheck {
         cpuTicksFromStat();
         cpuShare();
         rates();
+        staleFramesAreSkipped();
+        pacedToTheCamera();
         wiring();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
@@ -64,6 +66,54 @@ public final class ArMeterCheck {
         expect("frames per second", 15.0, ProcessCpu.perSecond(150, 10_000_000_000L));
         expect("no wall time", 0.0, ProcessCpu.perSecond(5, 0));
         expect("rounded", 12.3, ArMeter.rounded(12.34));
+    }
+
+    private static void staleFramesAreSkipped() {
+        ArPace pace = new ArPace();
+        expect("no timestamp yet is not a frame", false, pace.fresh(0, 0));
+        expect("a first timestamp is a frame", true, pace.fresh(1_000_000_000L, 0));
+        expect("the same timestamp again is skipped", false, pace.fresh(1_000_000_000L, 5_000_000L));
+        expect("and again", false, pace.fresh(1_000_000_000L, 9_000_000L));
+        expect("a new timestamp is processed", true, pace.fresh(1_033_333_333L, 33_000_000L));
+        int processed = 0;
+        long timestamp = 2_000_000_000L;
+        for (int call = 0; call < 120; call++) {
+            if (call % 4 == 0) {
+                timestamp += 33_333_333L;
+            }
+            if (pace.fresh(timestamp, call * 8_000_000L)) {
+                processed++;
+            }
+        }
+        expect("120 update calls over 30 camera frames process 30", 30, processed);
+    }
+
+    private static void pacedToTheCamera() {
+        ArPace pace = new ArPace();
+        long t = 1_000_000_000L;
+        for (int i = 0; i < 20; i++) {
+            pace.fresh(t + i * 33_333_333L, i * 33_333_333L);
+        }
+        expect("interval learned from the timestamps (ms)", 33L, pace.intervalNs() / 1_000_000L);
+        long seen = 19 * 33_333_333L;
+        expect("right after a frame: sleep until just before the next", 33L, pace.sleepMs(seen + 1_000L));
+        expect("after work of 20 ms: the rest", 13L, pace.sleepMs(seen + 20_000_000L));
+        expect("stale and late: at least the minimum", ArPace.MIN_SLEEP_MS, pace.sleepMs(seen + 40_000_000L));
+        expect("never longer than one interval", true, pace.sleepMs(seen - 100_000_000L) <= 33L);
+        ArPace odd = new ArPace();
+        odd.fresh(1_000L, 0);
+        odd.fresh(1_000L + 500_000_000L, 0);
+        expect("a long gap is capped", true, odd.intervalNs() <= ArPace.MAX_INTERVAL_NS);
+        String vision = read("src/local/pcphone/ArVision.java");
+        String loop = vision.substring(vision.indexOf("private void loop(Session session)"), vision.indexOf("private void runTasks("));
+        expect("freshness decided by the camera timestamp", true, loop.contains("boolean fresh = pace.fresh(frame.getTimestamp(), System.nanoTime());"));
+        expect("only new frames are processed and counted", true, loop.contains("if (fresh) {\n                ArMeter.frameNew();"));
+        expect("picture and publish only inside a new frame", true, loop.indexOf("publish(frame, camera, tracking)") > loop.indexOf("if (fresh) {"));
+        expect("the loop sleeps until the next frame", true, loop.contains("Thread.sleep(pace.sleepMs(System.nanoTime()));"));
+        expect("no fixed idle sleep", false, vision.contains("IDLE_SLEEP_MS"));
+        String meter = read("src/local/pcphone/ArMeter.java");
+        expect("frames= in the perf line", true, meter.contains("updates=%.1f frames=%.1f"));
+        expect("ar_frame_fps in npc status", true, read("src/local/pcphone/NpcCommand.java").contains(".put(\"ar_frame_fps\", ArMeter.rounded(ArMeter.frameFps))"));
     }
 
     private static void wiring() {

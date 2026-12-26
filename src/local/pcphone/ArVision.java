@@ -14,7 +14,6 @@ import android.os.Debug;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.view.Surface;
 
 import com.google.ar.core.Anchor;
 import com.google.ar.core.ArCoreApk;
@@ -83,13 +82,13 @@ final class ArVision implements Runnable {
     private static final long RESUME_RETRY_MS = 300;
     private static final long AVAILABILITY_WAIT_MS = 3000;
     private static final long AVAILABILITY_POLL_MS = 200;
-    private static final long IDLE_SLEEP_MS = 4;
     private static final long PAUSED_SLEEP_MS = 20;
     private static final int DISPLAY_WIDTH = 480;
     private static final int DISPLAY_HEIGHT = 640;
     private static final int PREVIEW_JPEG_QUALITY = 60;
     private static final int FRAME_JPEG_QUALITY = 95;
     private static final int DEFAULT_SENSOR_ORIENTATION = 90;
+    private static final int NO_GEOMETRY = -1;
     private static final float BYTES_PER_MB = 1024f * 1024f;
 
     private static final class Held {
@@ -134,6 +133,7 @@ final class ArVision implements Runnable {
     private volatile int deviceTurn;
     private volatile FrameRequest pendingFrame;
     private int sensorOrientation = DEFAULT_SENSOR_ORIENTATION;
+    private int geometryDegrees = NO_GEOMETRY;
     private boolean everTracked;
     private ArStatus.Mode shownMode;
     private String shownReason = "";
@@ -377,7 +377,7 @@ final class ArVision implements Runnable {
             }
             session.configure(config);
             session.setCameraTextureName(texture);
-            session.setDisplayGeometry(Surface.ROTATION_0, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+            followDisplay(session);
             sensorOrientation = sensorOrientationOf(session);
             AppLog.info("ar vision session configured: GLES " + gl.version() + ", depth " + depth + ", planes DISABLED, sensor " + sensorOrientation);
             session.resume();
@@ -391,7 +391,7 @@ final class ArVision implements Runnable {
     }
 
     private void loop(Session session) throws Exception {
-        long lastTimestamp = 0;
+        ArPace pace = new ArPace();
         nextHeapLogAtMs = SystemClock.elapsedRealtime() + HEAP_LOG_EVERY_MS;
         ArMeter.start();
         while (wanted) {
@@ -406,12 +406,13 @@ final class ArVision implements Runnable {
                 Thread.sleep(PAUSED_SLEEP_MS);
                 continue;
             }
+            followDisplay(session);
             long updateFrom = System.nanoTime();
             Frame frame = session.update();
             ArMeter.update.add(System.nanoTime() - updateFrom);
-            boolean fresh = frame.getTimestamp() != lastTimestamp && frame.getTimestamp() != 0;
+            boolean fresh = pace.fresh(frame.getTimestamp(), System.nanoTime());
             if (fresh) {
-                lastTimestamp = frame.getTimestamp();
+                ArMeter.frameNew();
                 Camera camera = frame.getCamera();
                 boolean tracking = camera.getTrackingState() == TrackingState.TRACKING;
                 trackingChanged(camera, tracking);
@@ -426,9 +427,7 @@ final class ArVision implements Runnable {
             }
             runTasks(session, frame);
             giveUpFrameIfLate(now);
-            if (!fresh) {
-                Thread.sleep(IDLE_SLEEP_MS);
-            }
+            Thread.sleep(pace.sleepMs(System.nanoTime()));
         }
     }
 
@@ -544,7 +543,8 @@ final class ArVision implements Runnable {
         }
         float[] pose = new float[16];
         camera.getPose().toMatrix(pose, 0);
-        ArView view = new ArView(pose, model(camera), uprightTurn(), deviceTurn, tracking, anchorPoints(), npcPoints());
+        ArView view = new ArView(pose, model(camera), DisplayTurn.pictureTurn(sensorOrientation, geometryDegrees),
+            DisplayTurn.shownTurn(geometryDegrees), tracking, anchorPoints(), npcPoints());
         long onArThreadNs = System.nanoTime() - pictureFrom;
         pictures.execute(() -> {
             long convertFrom = System.nanoTime();
@@ -642,6 +642,19 @@ final class ArVision implements Runnable {
         Matrix matrix = new Matrix();
         matrix.postRotate(turn);
         return Bitmap.createBitmap(decoded, 0, 0, decoded.getWidth(), decoded.getHeight(), matrix, true);
+    }
+
+    // ARCore's view follows the display's rotation, sized like the camera image turned that way, so its view is the
+    // whole picture; the shown picture is turned the same way.
+    private void followDisplay(Session session) {
+        int degrees = DisplayTurn.degrees();
+        if (degrees == geometryDegrees) {
+            return;
+        }
+        int[] size = DisplayTurn.viewSize(degrees, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+        session.setDisplayGeometry(degrees / 90, size[0], size[1]);
+        geometryDegrees = degrees;
+        AppLog.info("ar display geometry rotation " + degrees + " size " + size[0] + "x" + size[1]);
     }
 
     private int uprightTurn() {

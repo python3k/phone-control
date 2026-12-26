@@ -433,14 +433,19 @@ How to use it:
    tracks.
 6. Placing: the new figure has a thin dashed yellow outline and a red "✓ Fix here" button shows at the bottom centre
    of the pane. Every tap on the picture now moves the figure to that spot (a new AR anchor; no new cut-out, nothing
-   uploaded).
-7. Tap "✓ Fix here" to fix it: taps no longer move it (they focus the camera again), the outline goes and the button
-   becomes a small dark chip "🔒 Fixed · tap to move". Tap the chip to make it movable again.
-8. Long press on a placed figure removes it, fixed or not.
-9. Pinch with two fingers on the picture to zoom (1x to 4x); a small "2.0x" label shows while pinching and fades. A
-   pinch never counts as a tap, so it never places or moves a figure. There are no zoom buttons.
-10. The button with a phone and a curved arrow turns the conversation page to landscape; tap
-    it again for portrait. While one is chosen, auto-rotate is ignored. The camera, AR and the figure stay through the
+   uploaded). Pinch with two fingers to make the figure taller or shorter (0.2 m to 5 m, in step with the fingers'
+   distance; its feet stay put, it grows upward); a small "1.7 m" label shows while pinching and fades. The height
+   belongs to that figure; `pcphone npc height M` only sets the height new figures start with.
+7. Tap "✓ Fix here" to fix it, for good: taps no longer move it (they focus the camera again), a pinch zooms the
+   camera again, the outline goes and nothing shows at the bottom of the pane.
+8. Long press on a placed figure removes it, fixed or not; then a new photo can be picked.
+9. When no figure is being placed, pinch with two fingers on the picture to zoom (1x to 4x); a small "2.0x" label shows
+   while pinching and fades. A pinch never counts as a tap, so it never places or moves a figure. There are no zoom
+   buttons.
+10. The button with a phone and a curved arrow turns the conversation page to landscape; tap it again for portrait.
+    Within the chosen one the page follows the phone to either side (turn it over and the page flips 180 degrees),
+    even with auto-rotate off. The camera picture, the figures, the vision boxes, the draw API shapes and taps follow
+    the screen's actual rotation, so the picture is never upside down. The camera, AR and the figure stay through the
     turn. In a low landscape pane the buttons wrap into two or three columns.
 11. The last button in the pane's column (four corners pointing out) makes the camera pane fill the whole screen,
     edge to edge: the title bar, the chat list, the input row and Android's status and navigation bars go (a swipe
@@ -451,8 +456,9 @@ How to use it:
     camera turns off, the conversation changes or the keyboard shows. It is only a layout change: the camera, AR and
     the figures carry on, and the rotate button works in both views.
 
-One figure is movable at a time: the latest placed one. Picking a new photo while it is still movable replaces it (it
-goes at once); a fixed figure stays where it is, for good, and the new one becomes the movable one once placed.
+One figure is movable at a time: the latest placed one, until it is fixed. Picking a new photo while it is still
+movable replaces it (it goes at once); a fixed figure stays where it is, for good, and the new one becomes the movable
+one once placed.
 
 AR runs while a figure is being cut out, waits to be placed or stands placed. It stops when the last figure is
 discarded (X), removed (long press) or cleared (`pcphone npc clear`), when the camera turns off and when the
@@ -475,15 +481,24 @@ How it works:
 - Placing: the tap's point in the picture goes to ARCore's CPU image, then ARCore's hit test there (depth point,
   feature point or plane); failing that, the depth image around that pixel; failing that, 2 m along the ray. An
   anchor is made at that point (the feet). A move does the same for the same figure: the new anchor replaces the old
-  one, which is detached. The app log has `npc placed`, `npc moved`, `npc fixed` and `npc movable again`.
-- Zoom: outside AR the pinch goes to the camera (Camera2 `CONTROL_ZOOM_RATIO` from API 30, else a centred
+  one, which is detached. The app log has `npc placed`, `npc moved`, `npc height id=N m=H (pinch)` and `npc fixed`.
+- Zoom: while no figure is being placed (then the pinch sizes the figure, `FigurePinch`), outside AR the pinch goes to the camera (Camera2 `CONTROL_ZOOM_RATIO` from API 30, else a centred
   `SCALER_CROP_REGION`), times the tele lens's own zoom and within the camera's range; pictures for the AI are zoomed
   the same way. In AR, ARCore owns a fixed lens, so the pane zooms the picture digitally around its centre and draws
   the figures, vision boxes and draw API shapes with the same transform; a tap is mapped back through it before it
   places or moves a figure. The AR chip stays in the visible top-left corner. The zoom goes back to 1x when the
   pane's camera goes off. The floating camera pane shows the Camera2 zoom too, but has no pinch of its own.
 - Rotation: the conversation page handles orientation changes itself (`configChanges` in the manifest), so it is not
-  recreated; the camera and AR run in the camera service anyway, and the figures live in `NpcStage`.
+  recreated; the camera and AR run in the camera service anyway, and the figures live in `NpcStage`. The rotate button
+  asks for `SCREEN_ORIENTATION_SENSOR_LANDSCAPE` or `SCREEN_ORIENTATION_SENSOR_PORTRAIT`. While the camera service
+  runs, `DisplayTurn` keeps the display's rotation (`Display.getRotation`) current with a `DisplayListener`, which also
+  sees a 180 degree flip (that changes no screen size and calls no `onConfigurationChanged`). The preview picture, in AR
+  and from Camera2, in the chat pane and the floating camera box, is turned by the camera's sensor orientation minus
+  the display rotation (the Camera2 formula), so it stands upright on the screen; the overlay, the figures and tap
+  mapping use the same turn. In AR, `session.setDisplayGeometry` follows the display rotation before each update (with
+  a view the size of the camera image turned that way). Pictures for the AI keep their turn from the phone's
+  orientation sensor, upright to gravity. The app log has `display rotation N` and `ar display geometry rotation N`.
+  A change of the picture's turn clears the draw API's camera shapes, as before.
 - Drawing: each AR frame publishes the anchors' points; the overlay projects the feet and a point the figure's height
   straight above them (world up) through the frame's pose and camera model, and draws the cut-out between them, so it
   shrinks with distance and turns with the phone's roll. Faded while tracking is lost.
@@ -497,20 +512,25 @@ How it works:
 - Transient: the waiting figure and the placed ones go when the conversation changes, the app
   quits or the camera turns off; placed ones also go whenever AR ends.
 
-Commands: `pcphone npc status|clear|height M`. Status fields: `npc_pending`, `npc_placed`, `npc_cutout_ms` (also in
-`pcphone status`), plus `npc_height_m`, `npc_state`, `npc_message`, `npc_movable` (a placed figure that taps can move
-or unlock), `npc_locked` (it is fixed), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fills the screen) in
-`pcphone npc status`.
+Commands: `pcphone npc status|clear|height M` (`height` sets the height new figures start with, 0.1 to 10 m).
+Status fields: `npc_pending`, `npc_placed`, `npc_cutout_ms` (also in `pcphone status`), plus `npc_height_m` (the
+height of the figure being placed, else of the latest placed one, else the starting height), `npc_default_height_m`
+(the starting height), `npc_state`, `npc_message`, `npc_movable` (a placed figure that taps and pinches still move and
+size), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fills the screen) in `pcphone npc status`.
 
 Performance: every 10 s while AR runs, beside the `ar heap MB` line, the app log has
-`ar perf fps shown=S updates=U ms avg/max update=A/M picture=A/M (n=N) draw=A/M (n=N) cpu=P% of one core (C cores)`:
-AR frames shown in the chat pane per second, `session.update` calls per second, the time per call of
+`ar perf fps shown=S updates=U frames=F ms avg/max update=A/M picture=A/M (n=N) draw=A/M (n=N) cpu=P% of one core (C cores)`:
+AR frames shown in the chat pane per second, `session.update` calls per second, camera frames with a new timestamp
+per second (only these are processed), the time per call of
 `session.update`, of the CPU picture path (camera image to NV21 to the upright bitmap handed to the panes) and of the
 pane's overlay draw, and the app's whole process CPU time over the interval as a share of one core (100% is one core
-fully busy; it can go above 100). `pcphone npc status` shows the latest interval as `ar_fps`, `ar_update_fps`,
+fully busy; it can go above 100). The AR loop is paced to the camera (`ArPace`): an update that returns the same
+camera timestamp as the last one gets no work (no picture, no publish, no redraw), and the loop sleeps until about 1 ms
+before the next frame is due (the interval learned from the timestamps, at least 2 ms), so `updates` should come close
+to `frames`. `pcphone npc status` shows the latest interval as `ar_fps`, `ar_update_fps`, `ar_frame_fps`,
 `ar_cpu_pct`, `ar_ms_update`, `ar_ms_picture` and `ar_ms_draw` (averages; they keep their last values after AR ends).
 
-Known limits: one figure per upload; only the latest placed figure can be moved; the cut-out keeps every salient thing in
+Known limits: one figure per upload; only the latest placed figure can be moved or sized, and only until it is fixed; the cut-out keeps every salient thing in
 busy pictures; feet go where you tap, so tap the floor; the figure is flat (a billboard), with no shadow or occlusion;
 the APK grows by about 176 MB (model) plus the runtime, and the model takes about as much again in the app's files.
 

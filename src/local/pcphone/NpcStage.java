@@ -23,8 +23,8 @@ import java.util.concurrent.Executors;
 
 // NPCs for the session: a picture the user uploads is cut out ahead of time on a worker thread and kept ready; a tap
 // on the camera picture anchors it there with ARCore and the overlay draws it as an upright billboard each AR frame.
-// The latest placed figure stays movable: each tap re-anchors it at the new spot (no new cut-out) until it is fixed;
-// unlocking makes it movable again. A new upload replaces a movable figure and leaves a fixed one standing for good.
+// The latest placed figure stays movable: each tap re-anchors it at the new spot (no new cut-out) and a pinch sets its
+// height, until it is fixed for good. A new upload replaces a movable figure and leaves a fixed one standing.
 // A figure waiting or placed asks the camera for AR by itself, without Scan frame; nothing here reaches the AI.
 // Everything is transient: it goes when the conversation or session ends, the camera turns off, or (for placed ones)
 // AR ends. Main thread only, except the status getters and sprites().
@@ -56,10 +56,12 @@ final class NpcStage {
     private static final class Placed {
         final NpcFigure figure;
         final double frontAzimuth;
+        volatile double heightM;
 
-        Placed(NpcFigure figure, double frontAzimuth) {
+        Placed(NpcFigure figure, double frontAzimuth, double heightM) {
             this.figure = figure;
             this.frontAzimuth = frontAzimuth;
+            this.heightM = heightM;
         }
     }
 
@@ -94,10 +96,10 @@ final class NpcStage {
     private volatile boolean wantsArNow;
     private double[] tapWaiting;
     private long movableId = NONE;
-    private boolean locked;
+    private long latestId = NONE;
     private volatile long outlinedNow = NONE;
     private volatile boolean movableNow;
-    private volatile boolean lockedNow;
+    private volatile double currentHeightNow = DEFAULT_HEIGHT_M;
     private String shownMessage = "";
     private volatile long cutoutMs;
     private volatile double heightM = DEFAULT_HEIGHT_M;
@@ -115,6 +117,7 @@ final class NpcStage {
         worker.execute(() -> deleteOldCache(oldCache));
         heightM = context.getSharedPreferences(VoiceService.SETTINGS, Context.MODE_PRIVATE)
             .getFloat(HEIGHT_KEY, (float) DEFAULT_HEIGHT_M);
+        currentHeightNow = heightM;
     }
 
     void listen(Runnable listener) {
@@ -158,22 +161,38 @@ final class NpcStage {
         return placedNow.size();
     }
 
-    // A placed figure follows taps: the pane shows "Fix here".
+    // A placed figure follows taps and pinches: the pane shows "Fix here".
     boolean placing() {
-        return movable() && !locked;
-    }
-
-    // The movable figure is fixed: the pane shows "Fixed, tap to move".
-    boolean fixed() {
-        return movable() && locked;
+        return movable();
     }
 
     boolean movableNow() {
         return movableNow;
     }
 
-    boolean lockedNow() {
-        return lockedNow;
+    // The height of the movable figure, else of the latest placed one, else the default for the next one.
+    double currentHeightNow() {
+        return currentHeightNow;
+    }
+
+    // The movable figure's height; the default when none is movable.
+    double movableHeightM() {
+        return placing() ? placed.get(movableId).heightM : heightM;
+    }
+
+    // A pinch while placing: the movable figure's own height, clamped; it grows from its feet.
+    void setMovableHeight(double metres) {
+        if (!placing()) {
+            return;
+        }
+        placed.get(movableId).heightM = FigurePinch.clamp(metres);
+        currentHeightNow = placed.get(movableId).heightM;
+    }
+
+    void movableHeightDone() {
+        if (placing()) {
+            AppLog.info(String.format(java.util.Locale.ROOT, "npc height id=%d m=%.2f (pinch)", movableId, placed.get(movableId).heightM));
+        }
     }
 
     // True when a tap goes to a figure: one waiting to be placed, or the movable one while it is not fixed.
@@ -181,22 +200,14 @@ final class NpcStage {
         return pending != null || placing();
     }
 
+    // Final: the figure stays where it is and as tall as it is; only a long press removes it.
     void fix() {
         if (!placing()) {
             return;
         }
-        locked = true;
         tapWaiting = null;
         AppLog.info("npc fixed id=" + movableId);
-        changed();
-    }
-
-    void unlock() {
-        if (!fixed()) {
-            return;
-        }
-        locked = false;
-        AppLog.info("npc movable again id=" + movableId);
+        forgetMovable();
         changed();
     }
 
@@ -218,6 +229,7 @@ final class NpcStage {
             context.getSharedPreferences(VoiceService.SETTINGS, Context.MODE_PRIVATE).edit().putFloat(HEIGHT_KEY, (float) metres).apply();
         }
         AppLog.info("npc height " + metres + " m");
+        changed();
         return null;
     }
 
@@ -346,11 +358,11 @@ final class NpcStage {
             if (feet == null) {
                 continue;
             }
-            NpcMath.Billboard billboard = NpcMath.billboard(feet, heightM, view.pose, view.model, view.turn);
+            Placed one = entry.getValue();
+            NpcMath.Billboard billboard = NpcMath.billboard(feet, one.heightM, view.pose, view.model, view.turn);
             if (billboard == null) {
                 continue;
             }
-            Placed one = entry.getValue();
             double angle = NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth;
             sprites.add(new Sprite(entry.getKey(), billboard, one.figure.facing(angle).picture, view.tracking, entry.getKey() == outlinedNow));
         }
@@ -427,15 +439,16 @@ final class NpcStage {
             CameraService.npcRemove(figure.id);
             return;
         }
-        placed.put(figure.id, new Placed(figure, NpcMath.azimuthDegrees(feet, camera)));
+        double height = moved ? placed.get(figure.id).heightM : heightM;
+        placed.put(figure.id, new Placed(figure, NpcMath.azimuthDegrees(feet, camera), height));
         publishPlaced();
         if (!moved) {
             pending = null;
             movableId = figure.id;
-            locked = false;
         }
+        latestId = figure.id;
         AppLog.info(String.format(java.util.Locale.ROOT, "npc %s id=%d source=%s feet=%.2f,%.2f,%.2f height=%.2f", moved ? "moved" : "placed",
-            figure.id, source, feet[0], feet[1], feet[2], heightM));
+            figure.id, source, feet[0], feet[1], feet[2], height));
         show(State.IDLE, "");
     }
 
@@ -452,9 +465,9 @@ final class NpcStage {
         }
     }
 
-    // A new upload: a movable figure is replaced, a fixed one stays where it is, no longer movable.
+    // A new upload: a movable figure is replaced; a fixed one stays where it is.
     private void replaceMovable() {
-        if (movableId != NONE && !locked && placed.remove(movableId) != null) {
+        if (movableId != NONE && placed.remove(movableId) != null) {
             publishPlaced();
             CameraService.npcRemove(movableId);
             AppLog.info("npc replaced id=" + movableId + " (new picture)");
@@ -464,7 +477,6 @@ final class NpcStage {
 
     private void forgetMovable() {
         movableId = NONE;
-        locked = false;
     }
 
     private boolean movable() {
@@ -480,8 +492,9 @@ final class NpcStage {
     private void changed() {
         pendingNow = pending != null;
         movableNow = movable();
-        lockedNow = movableNow && locked;
         outlinedNow = placing() ? movableId : NONE;
+        long current = movableNow ? movableId : latestId;
+        currentHeightNow = placed.containsKey(current) ? placed.get(current).heightM : heightM;
         shownMessage = message();
         boolean wanted = pending != null || state == State.CUTTING || state == State.PLACING || !placed.isEmpty();
         if (wanted != wantsArNow) {

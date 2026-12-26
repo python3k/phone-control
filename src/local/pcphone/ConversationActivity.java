@@ -92,7 +92,6 @@ public class ConversationActivity extends Activity {
     private static final int PANE_BUTTON_MIN_GAP_DP = 4;
     private static final int TOUCH_TARGET_DP = 48;
     private static final String FIX_TEXT = "\u2713 Fix here";
-    private static final String FIXED_TEXT = "\uD83D\uDD12 Fixed \u00B7 tap to move";
     private static final long ZOOM_LABEL_MS = 900;
     private static final int PANE_RING_DP = 3;
     private static final int PANE_RING = 0xFFFFD400;
@@ -116,6 +115,7 @@ public class ConversationActivity extends Activity {
     private TextView npcFix;
     private TextView zoomLabel;
     private final PaneZoom paneZoom = new PaneZoom();
+    private final FigurePinch figurePinch = new FigurePinch();
     private final android.graphics.Matrix pictureMatrix = new android.graphics.Matrix();
     private LinearLayout npcTray;
     private ImageView npcThumb;
@@ -744,7 +744,7 @@ public class ConversationActivity extends Activity {
         return cameraPane;
     }
 
-    // While a placed figure follows taps: a red "Fix here" pill; once fixed, a dark chip that makes it movable again.
+    // While a placed figure follows taps: a red "Fix here" pill; once fixed nothing shows.
     private View npcFixButton() {
         npcFix = text(FIX_TEXT, 15, Color.WHITE);
         npcFix.setGravity(Gravity.CENTER);
@@ -752,13 +752,12 @@ public class ConversationActivity extends Activity {
         npcFix.setMinWidth(dp(TOUCH_TARGET_DP));
         npcFix.setPadding(dp(20), 0, dp(20), 0);
         npcFix.setVisibility(View.GONE);
-        npcFix.setOnClickListener(view -> {
-            if (NpcStage.shared.fixed()) {
-                NpcStage.shared.unlock();
-            } else {
-                NpcStage.shared.fix();
-            }
-        });
+        npcFix.setContentDescription("Fix the figure here");
+        GradientDrawable look = new GradientDrawable();
+        look.setColor(BUTTON_RED);
+        look.setCornerRadius(dp(TOUCH_TARGET_DP / 2));
+        npcFix.setBackground(look);
+        npcFix.setOnClickListener(view -> NpcStage.shared.fix());
         return npcFix;
     }
 
@@ -770,21 +769,11 @@ public class ConversationActivity extends Activity {
     }
 
     private void showNpcFix(boolean trayShown) {
-        NpcStage stage = NpcStage.shared;
-        boolean placing = stage.placing();
-        boolean fixed = stage.fixed();
-        npcFix.setVisibility(placing || fixed ? View.VISIBLE : View.GONE);
-        if (!placing && !fixed) {
+        boolean placing = NpcStage.shared.placing();
+        npcFix.setVisibility(placing ? View.VISIBLE : View.GONE);
+        if (!placing) {
             return;
         }
-        npcFix.setText(fixed ? FIXED_TEXT : FIX_TEXT);
-        npcFix.setTextSize(fixed ? 14 : 15);
-        npcFix.setContentDescription(fixed ? "Figure fixed, tap to move it again" : "Fix the figure here");
-        GradientDrawable look = new GradientDrawable();
-        look.setColor(fixed ? 0xA6000000 : BUTTON_RED);
-        look.setCornerRadius(dp(TOUCH_TARGET_DP / 2));
-        npcFix.setBackground(look);
-        npcFix.setPadding(dp(fixed ? 16 : 20), 0, dp(fixed ? 16 : 20), 0);
         FrameLayout.LayoutParams place = (FrameLayout.LayoutParams) npcFix.getLayoutParams();
         int bottom = npcFixPlace(trayShown).bottomMargin;
         if (place.bottomMargin != bottom) {
@@ -793,7 +782,7 @@ public class ConversationActivity extends Activity {
         }
     }
 
-    // A small transient zoom label at the pane's top centre while pinching.
+    // A small transient label at the pane's top centre while pinching: the zoom, or the figure's height.
     private View zoomLabel() {
         zoomLabel = text("", 12, Color.WHITE);
         GradientDrawable chip = new GradientDrawable();
@@ -813,14 +802,15 @@ public class ConversationActivity extends Activity {
         return place;
     }
 
-    private void flashZoomLabel() {
-        zoomLabel.setText(PaneZoom.label(paneZoom.zoom()));
+    private void flashZoomLabel(String text) {
+        zoomLabel.setText(text);
         zoomLabel.animate().cancel();
         zoomLabel.setAlpha(1f);
         zoomLabel.animate().alpha(0f).setStartDelay(ZOOM_LABEL_MS).setDuration(300).start();
     }
 
-    // Two fingers zoom; a touch that had two fingers is never a tap or a long press, so a pinch cannot move a figure.
+    // Two fingers zoom, or while a figure is being placed set its height; a touch that had two fingers is never a tap
+    // or a long press, so a pinch cannot move a figure.
     private void touchOnPicture(MotionEvent motion) {
         switch (motion.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
@@ -828,17 +818,19 @@ public class ConversationActivity extends Activity {
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
                 if (motion.getPointerCount() == 2) {
-                    paneZoom.pinchStart(span(motion));
+                    pinchStart(span(motion));
                 }
                 break;
             case MotionEvent.ACTION_MOVE:
-                if (motion.getPointerCount() >= 2 && paneZoom.pinchMove(span(motion))) {
+                if (motion.getPointerCount() >= 2 && figurePinch.active()) {
+                    figureHeightChanged(figurePinch.heightFor(span(motion)));
+                } else if (motion.getPointerCount() >= 2 && paneZoom.pinchMove(span(motion))) {
                     zoomChanged();
                 }
                 break;
             case MotionEvent.ACTION_POINTER_UP:
                 if (motion.getPointerCount() == 2) {
-                    paneZoom.pinchEnd();
+                    pinchEnd();
                 }
                 break;
             case MotionEvent.ACTION_UP:
@@ -852,11 +844,33 @@ public class ConversationActivity extends Activity {
                 }
                 break;
             case MotionEvent.ACTION_CANCEL:
-                paneZoom.pinchEnd();
+                pinchEnd();
                 break;
             default:
                 break;
         }
+    }
+
+    private void pinchStart(float span) {
+        if (NpcStage.shared.placing()) {
+            paneZoom.pinchElsewhere();
+            figurePinch.start(NpcStage.shared.movableHeightM(), span);
+        } else {
+            paneZoom.pinchStart(span);
+        }
+    }
+
+    private void pinchEnd() {
+        paneZoom.pinchEnd();
+        if (figurePinch.end()) {
+            NpcStage.shared.movableHeightDone();
+        }
+    }
+
+    private void figureHeightChanged(double metres) {
+        NpcStage.shared.setMovableHeight(metres);
+        cameraDrawing.invalidate();
+        flashZoomLabel(FigurePinch.label(NpcStage.shared.movableHeightM()));
     }
 
     private static float span(MotionEvent motion) {
@@ -866,7 +880,7 @@ public class ConversationActivity extends Activity {
     private void zoomChanged() {
         CameraService.setPinchZoom(paneZoom.zoom());
         showZoomed();
-        flashZoomLabel();
+        flashZoomLabel(PaneZoom.label(paneZoom.zoom()));
     }
 
     // AR frames are zoomed here around the pane's centre; Camera2 frames arrive zoomed by the camera.
@@ -901,10 +915,10 @@ public class ConversationActivity extends Activity {
         }
     }
 
-    // Two states: portrait and landscape; auto-rotate is ignored while one is chosen.
+    // Two states: portrait and landscape, each following the phone to either of its two sides (a 180 degree flip).
     private void toggleOrientation() {
         boolean landscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
-        setRequestedOrientation(landscape ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        setRequestedOrientation(landscape ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         AppLog.info("conversation page asks for " + (landscape ? "portrait" : "landscape"));
     }
 

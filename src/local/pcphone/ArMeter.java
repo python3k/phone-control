@@ -18,9 +18,11 @@ final class ArMeter {
     static final ArTiming picture = new ArTiming();
     static final ArTiming draw = new ArTiming();
     private static final AtomicInteger shown = new AtomicInteger();
+    private static final AtomicInteger frames = new AtomicInteger();
 
     static volatile double shownFps;
     static volatile double updateFps;
+    static volatile double frameFps;
     static volatile double cpuPercent;
     static volatile double updateMs;
     static volatile double pictureMs;
@@ -36,11 +38,17 @@ final class ArMeter {
         shown.incrementAndGet();
     }
 
+    // A session.update that brought a camera frame with a new timestamp.
+    static void frameNew() {
+        frames.incrementAndGet();
+    }
+
     static void start() {
         update.take();
         picture.take();
         draw.take();
         shown.set(0);
+        frames.set(0);
         fromNanos = System.nanoTime();
         fromTicks = ProcessCpu.ticks(statLine());
     }
@@ -55,14 +63,15 @@ final class ArMeter {
         ArTiming.Reading draws = draw.take();
         shownFps = ProcessCpu.perSecond(shown.getAndSet(0), wall);
         updateFps = ProcessCpu.perSecond(updates.count, wall);
+        frameFps = ProcessCpu.perSecond(frames.getAndSet(0), wall);
         cpuPercent = ticks < 0 || fromTicks < 0 ? 0 : ProcessCpu.percentOfOneCore(ticks - fromTicks, Os.sysconf(OsConstants._SC_CLK_TCK), wall);
         updateMs = updates.averageMs;
         pictureMs = pictures.averageMs;
         drawMs = draws.averageMs;
         fromNanos = now;
         fromTicks = ticks;
-        return String.format(Locale.ROOT, "ar perf fps shown=%.1f updates=%.1f ms avg/max update=%.1f/%.1f picture=%.1f/%.1f (n=%d) draw=%.1f/%.1f (n=%d) cpu=%.0f%% of one core (%d cores)",
-            shownFps, updateFps, updates.averageMs, updates.maxMs, pictures.averageMs, pictures.maxMs, pictures.count,
+        return String.format(Locale.ROOT, "ar perf fps shown=%.1f updates=%.1f frames=%.1f ms avg/max update=%.1f/%.1f picture=%.1f/%.1f (n=%d) draw=%.1f/%.1f (n=%d) cpu=%.0f%% of one core (%d cores)",
+            shownFps, updateFps, frameFps, updates.averageMs, updates.maxMs, pictures.averageMs, pictures.maxMs, pictures.count,
             draws.averageMs, draws.maxMs, draws.count, cpuPercent, Runtime.getRuntime().availableProcessors());
     }
 

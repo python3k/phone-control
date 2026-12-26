@@ -90,6 +90,7 @@ public class CameraService extends Service {
         }
         lastStartError = "";
         current = this;
+        DisplayTurn.watch(this);
         if (ar != null || arSwitching) {
             announceChange();
             return START_NOT_STICKY;
@@ -448,6 +449,7 @@ public class CameraService extends Service {
         AppLog.info("camera service is stopping");
         ArProbe.stopAndWait("the camera service is stopping");
         current = null;
+        DisplayTurn.unwatch();
         mainHandler.removeCallbacks(speedCheck);
         if (speedWatch != null) {
             speedWatch.stop();

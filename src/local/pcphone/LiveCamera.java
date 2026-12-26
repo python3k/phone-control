@@ -72,6 +72,7 @@ final class LiveCamera {
     private volatile Size frameSize;
     private Size jpegSize;
     private Bitmap latestUpright;
+    private int latestShownTurn;
     private Consumer<CapturedPhoto> pendingFrame;
     private Consumer<String> pendingFrameFailure;
     private int sensorOrientation;
@@ -440,13 +441,14 @@ final class LiveCamera {
 
     private void deliverPaneFrame(Consumer<CapturedPhoto> onPhoto, Consumer<String> onFailure) {
         Bitmap upright = latestUpright;
+        int shownTurn = latestShownTurn;
         if (upright == null) {
             onFailure.accept("no preview frame yet");
             return;
         }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         upright.compress(Bitmap.CompressFormat.JPEG, FRAME_JPEG_QUALITY, out);
-        onPhoto.accept(new CapturedPhoto(out.toByteArray(), upright.getWidth(), upright.getHeight(), 0, SystemClock.elapsedRealtime(), CameraSource.PREVIEW, deviceOrientation));
+        onPhoto.accept(new CapturedPhoto(out.toByteArray(), upright.getWidth(), upright.getHeight(), 0, SystemClock.elapsedRealtime(), CameraSource.PREVIEW, shownTurn));
     }
 
     private void finishFrame(CapturedPhoto frame) {
@@ -478,10 +480,11 @@ final class LiveCamera {
             return;
         }
         lastPreviewAtMs = now;
-        int rotation = uprightRotation();
+        int rotation = shownRotation();
         Bitmap upright = uprightBitmap(image, rotation);
         image.close();
         latestUpright = upright;
+        latestShownTurn = DisplayTurn.shownTurn(DisplayTurn.degrees());
         onPreview.accept(new PreviewFrame(upright, rotation, false));
     }
 
@@ -540,8 +543,14 @@ final class LiveCamera {
         return fov;
     }
 
+    // The quarter turn of the shown preview beyond the natural portrait picture: it follows the display.
     int deviceTurn() {
-        return deviceOrientation;
+        return DisplayTurn.shownTurn(DisplayTurn.degrees());
+    }
+
+    // The preview stands upright on the display as the page is shown; photos for the AI stay upright to gravity.
+    private int shownRotation() {
+        return DisplayTurn.pictureTurn(sensorOrientation, DisplayTurn.degrees());
     }
 
     private int uprightRotation() {

@@ -32,6 +32,12 @@ final class PaneZoom {
         startZoom = zoom;
     }
 
+    // A second finger whose pinch goes elsewhere (a figure being placed): still never a tap, but no zoom.
+    void pinchElsewhere() {
+        pinched = true;
+        pinching = false;
+    }
+
     // true when the zoom changed
     boolean pinchMove(float span) {
         if (!pinching || span <= 0) {
