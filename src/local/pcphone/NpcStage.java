@@ -135,6 +135,9 @@ final class NpcStage {
     private long buildingId = NONE;
     private volatile int buildPercentNow = -1;
     private volatile String viewCountsNow = "";
+    private volatile String buildSourceNow = "";
+    private volatile int buildTrianglesNow;
+    private volatile int buildViewsNow;
     private volatile boolean pendingNow;
     private volatile boolean wantsArNow;
     private double[] tapWaiting;
@@ -244,6 +247,20 @@ final class NpcStage {
     // The 3D build's progress (0 to 100) while one runs, else -1.
     int buildPercent() {
         return buildPercentNow;
+    }
+
+    // Status: what the latest 3D build was made from (pictures or file; empty before any), the triangles of its mesh
+    // file (0 for pictures) and its views once built (0 while it runs or when it failed).
+    String buildSource() {
+        return buildSourceNow;
+    }
+
+    int buildTriangles() {
+        return buildTrianglesNow;
+    }
+
+    int buildViews() {
+        return buildViewsNow;
     }
 
     // Status: the views of every figure in attach order, the waiting one last ("1,8"); empty when there is none.
@@ -522,12 +539,38 @@ final class NpcStage {
     }
 
     // 3D+: the pictures, each with its {azimuth, elevation}, become one 3D figure through the chosen FigureBuilder on
-    // the worker, decoded one at a time no taller than VIEW_MAX_HEIGHT; as with upload(), the figure being placed is
-    // fixed and a waiting one gives way. Progress shows on the new thumbnail.
+    // the worker, decoded one at a time no taller than VIEW_MAX_HEIGHT.
     void uploadViews(List<Uri> pictures, double[][] angles) {
         if (context == null || pictures.isEmpty()) {
             return;
         }
+        ContentResolver resolver = context.getContentResolver();
+        List<AngledPicture> angled = new ArrayList<>();
+        for (int i = 0; i < pictures.size(); i++) {
+            Uri picture = pictures.get(i);
+            angled.add(new AngledPicture(() -> decode(resolver, picture, VIEW_MAX_WIDTH, VIEW_MAX_HEIGHT), angles[i][0], angles[i][1]));
+        }
+        build(FigureInput.pictures(angled), "pictures=" + pictures.size());
+    }
+
+    // 3D+ long press: one 3D file (OBJ or PLY; bytes -1 when unknown) becomes one 3D figure through MeshFileBuilder.
+    void uploadFile(Uri file, String name, long bytes) {
+        if (context == null) {
+            return;
+        }
+        ContentResolver resolver = context.getContentResolver();
+        build(FigureInput.file(name, bytes, () -> {
+            InputStream stream = resolver.openInputStream(file);
+            if (stream == null) {
+                throw new IOException("the file could not be opened");
+            }
+            return stream;
+        }), "file bytes=" + bytes);
+    }
+
+    // As with upload(), the figure being placed is fixed and a waiting one gives way. Progress shows on the new
+    // thumbnail.
+    private void build(FigureInput input, String what) {
         int ticket = ++generation;
         long id = nextId++;
         if (placing()) {
@@ -540,15 +583,13 @@ final class NpcStage {
         endGestures();
         buildingId = id;
         buildPercentNow = 0;
+        buildSourceNow = input.kind();
+        buildTrianglesNow = 0;
+        buildViewsNow = 0;
         show(State.CUTTING, BUILDING_TEXT);
-        ContentResolver resolver = context.getContentResolver();
         FigureBuilders.Kind kind = FigureBuilders.stored(context);
-        List<AngledPicture> angled = new ArrayList<>();
-        for (int i = 0; i < pictures.size(); i++) {
-            Uri picture = pictures.get(i);
-            angled.add(new AngledPicture(() -> decode(resolver, picture, VIEW_MAX_WIDTH, VIEW_MAX_HEIGHT), angles[i][0], angles[i][1]));
-        }
-        AppLog.info("npc 3d build id=" + id + " pictures=" + pictures.size() + " builder=" + kind.code());
+        FigureBuilder builder = FigureBuilders.create(kind, cutout, input, MeshFit.stored(context));
+        AppLog.info("npc 3d build id=" + id + " " + what + " builder=" + (input.isFile() ? "file" : kind.code()));
         FigureBuilder.Progress progress = new FigureBuilder.Progress() {
             @Override
             public void at(int done, int total) {
@@ -564,8 +605,11 @@ final class NpcStage {
         worker.execute(() -> {
             long startedAt = SystemClock.elapsedRealtime();
             try {
-                NpcFigure figure = FigureBuilders.create(kind, cutout).build(id, angled, progress);
+                NpcFigure figure = builder.build(id, input, progress);
                 long took = SystemClock.elapsedRealtime() - startedAt;
+                if (builder instanceof MeshFileBuilder) {
+                    buildTrianglesNow = ((MeshFileBuilder) builder).triangles();
+                }
                 AppLog.info("npc 3d built id=" + id + " views=" + figure.views().size() + " ms=" + took);
                 handler.post(() -> buildDone(ticket, figure, took));
             } catch (Exception | OutOfMemoryError problem) {
@@ -589,6 +633,7 @@ final class NpcStage {
         if (ticket != generation) {
             return;
         }
+        buildViewsNow = figure.views().size();
         buildingId = NONE;
         buildPercentNow = -1;
         cutDone(ticket, figure, took);

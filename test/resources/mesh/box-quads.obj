@@ -1,0 +1,22 @@
+# a box 1 wide, 2 tall, 1 deep, made of quads in the index forms OBJ allows
+mtllib box.mtl
+o box
+v -0.5 0 -0.5
+v 0.5 0 -0.5
+v 0.5 2 -0.5
+v -0.5 2 -0.5
+v -0.5 0 0.5
+v 0.5 0 0.5
+v 0.5 2 0.5
+v -0.5 2 0.5
+vt 0 0
+vt 1 0
+vt 1 1
+vn 0 0 1
+usemtl wood
+f 1 4 3 2
+f 5/1 6/2 7/3 8/1
+f 1//1 2//1 6//1 5//1
+f 4/1/1 8/2/1 7/3/1 3/1/1
+f -8 -4 -1 -5
+f -7 -6 -2 -3

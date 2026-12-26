@@ -16,7 +16,8 @@ final class TriposrBuilder implements FigureBuilder {
     }
 
     @Override
-    public NpcFigure build(long id, List<AngledPicture> pictures, Progress progress) throws Exception {
+    public NpcFigure build(long id, FigureInput input, Progress progress) throws Exception {
+        List<AngledPicture> pictures = input.pictures;
         int front = FigureBuilders.frontIndex(pictures);
         if (front < 0) {
             throw new IOException("no picture");

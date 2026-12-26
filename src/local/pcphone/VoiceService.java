@@ -1565,6 +1565,8 @@ public class VoiceService extends Service {
             setArSteady(trimmed.substring("config ar-steady ".length()).trim());
         } else if (trimmed.startsWith("config figure-builder ")) {
             setFigureBuilder(trimmed.substring("config figure-builder ".length()).trim());
+        } else if (trimmed.startsWith("config figure-file-up ")) {
+            setFigureFileUp(trimmed.substring("config figure-file-up ".length()).trim());
         } else if (trimmed.startsWith("config mesh-")) {
             setMesh(trimmed.substring("config mesh-".length()).trim());
         } else if (trimmed.startsWith("config debug-log ")) {
@@ -1969,6 +1971,18 @@ public class VoiceService extends Service {
         }
         FigureBuilders.store(this, kind);
         AppLog.info("figure builder " + kind.code());
+        broadcast(event("state"));
+    }
+
+    // config figure-file-up y|z: the up axis of 3D files (OBJ, PLY) given to the 3D+ button.
+    private void setFigureFileUp(String value) {
+        MeshFit.Up up = MeshFit.Up.of(value);
+        if (up == null) {
+            broadcast(event("error").put("where", "config").put("message", "figure-file-up must be y or z"));
+            return;
+        }
+        MeshFit.store(this, up);
+        AppLog.info("figure file up " + up.code());
         broadcast(event("state"));
     }
 
@@ -2439,6 +2453,10 @@ public class VoiceService extends Service {
         builder.put("figure_builder", FigureBuilders.stored(this).code());
         builder.put("npc_views", NpcStage.shared.viewCountsText());
         builder.put("npc_build_pct", NpcStage.shared.buildPercent());
+        builder.put("figure_file_up", MeshFit.stored(this).code());
+        builder.put("npc_3d_source", NpcStage.shared.buildSource());
+        builder.put("npc_3d_triangles", NpcStage.shared.buildTriangles());
+        builder.put("npc_3d_views", NpcStage.shared.buildViews());
         builder.put("mesh_queue", NpcMeshes.shared.waitingCount());
         builder.put("mesh_building", NpcMeshes.shared.buildingText());
         builder.put("mesh_grid", MeshSettings.grid(this) == MeshSettings.GRID_AUTO ? "auto" : String.valueOf(MeshSettings.grid(this)));

@@ -203,7 +203,8 @@ public final class FigureViewsCheck {
         expect("both are builders", true, read("src/local/pcphone/TriposrBuilder.java").contains("implements FigureBuilder")
             && read("src/local/pcphone/ViewSetBuilder.java").contains("implements FigureBuilder"));
         expect("the interface gets every picture with its angles", true, read("src/local/pcphone/FigureBuilder.java")
-            .contains("NpcFigure build(long id, List<AngledPicture> pictures, Progress progress)")
+            .contains("NpcFigure build(long id, FigureInput input, Progress progress)")
+            && read("src/local/pcphone/FigureInput.java").contains("final List<AngledPicture> pictures;")
             && read("src/local/pcphone/AngledPicture.java").contains("final double azimuthDegrees;")
             && read("src/local/pcphone/AngledPicture.java").contains("final double elevationDegrees;"));
         List<AngledPicture> pictures = new ArrayList<>();
@@ -217,10 +218,13 @@ public final class FigureViewsCheck {
         expect("view counts in the status", true, voice.contains("builder.put(\"npc_views\", NpcStage.shared.viewCountsText())"));
         String stage = read("src/local/pcphone/NpcStage.java");
         String upload = body(stage, "void uploadViews(");
-        expect("built by the chosen builder on the worker", true, upload.contains("FigureBuilders.create(kind, cutout).build(id, angled, progress)") && upload.contains("worker.execute("));
+        String build = body(stage, "private void build(FigureInput input, String what)");
+        expect("built by the chosen builder on the worker", true, upload.contains("build(FigureInput.pictures(angled)")
+            && build.contains("FigureBuilders.create(kind, cutout, input, MeshFit.stored(context))")
+            && build.contains("builder.build(id, input, progress)") && build.contains("worker.execute("));
         expect("pictures decoded no taller than the view cap", true, upload.contains("decode(resolver, picture, VIEW_MAX_WIDTH, VIEW_MAX_HEIGHT)"));
-        expect("the U2-Net model is released after the build", true, upload.contains("} finally {\n                cutout.release();"));
-        expect("a later picture or the X cancels the build", true, upload.contains("return ticket != generation;"));
+        expect("the U2-Net model is released after the build", true, build.contains("} finally {\n                cutout.release();"));
+        expect("a later picture or the X cancels the build", true, build.contains("return ticket != generation;"));
         String views = read("src/local/pcphone/ViewSetBuilder.java");
         expect("sources freed once cut", true, body(views, "static Bitmap cutOut(").contains("source.recycle();"));
         expect("pictures with a cut-out skip U2-Net", true, body(views, "static Bitmap cutOut(").contains("ViewFrame.hasTransparency(alpha)"));

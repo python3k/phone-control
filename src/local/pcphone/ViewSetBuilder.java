@@ -21,7 +21,8 @@ final class ViewSetBuilder implements FigureBuilder {
     }
 
     @Override
-    public NpcFigure build(long id, List<AngledPicture> pictures, Progress progress) throws Exception {
+    public NpcFigure build(long id, FigureInput input, Progress progress) throws Exception {
+        List<AngledPicture> pictures = input.pictures;
         int total = pictures.size() + 1;
         List<Bitmap> cuts = new ArrayList<>();
         List<ViewFrame.Extent> extents = new ArrayList<>();

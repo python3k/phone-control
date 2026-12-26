@@ -7,7 +7,7 @@ import java.util.Locale;
 
 // Which FigureBuilder makes 3D figures (pcphone config figure-builder views|triposr): views (the default) keeps the
 // pictures as views around the figure; triposr builds a TripoSR mesh from the picture nearest the front and draws its
-// views all around.
+// views all around. A 3D file (OBJ or PLY) is not a choice: it always goes to MeshFileBuilder.
 final class FigureBuilders {
 
     static final String KEY = "figure_builder";
@@ -45,7 +45,11 @@ final class FigureBuilders {
         context.getSharedPreferences(VoiceService.SETTINGS, Context.MODE_PRIVATE).edit().putString(KEY, kind.code()).apply();
     }
 
-    static FigureBuilder create(Kind kind, NpcCutout cutout) {
+    // A 3D file always goes to MeshFileBuilder (up: its up axis); pictures to the chosen kind.
+    static FigureBuilder create(Kind kind, NpcCutout cutout, FigureInput input, MeshFit.Up up) {
+        if (input.isFile()) {
+            return new MeshFileBuilder(up);
+        }
         return kind == Kind.TRIPOSR ? new TriposrBuilder(cutout) : new ViewSetBuilder(cutout);
     }
 

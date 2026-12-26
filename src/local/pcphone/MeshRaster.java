@@ -5,7 +5,9 @@ package local.pcphone;
 // are smooth and the background stays transparent. Every view has the same size: the figure's full height fills the
 // picture and the width spans its widest turn around the vertical axis, which stands at the picture's centre, so a
 // figure keeps its size and its feet as the views change. Angle 0 is the side the photo shows; a positive angle is the
-// camera moved counterclockwise around the figure seen from above (NpcMath.azimuthDegrees).
+// camera moved counterclockwise around the figure seen from above (NpcMath.azimuthDegrees). A view from above or
+// below (elevation, degrees, + from above) is drawn straight on (orthographic); its picture holds the figure's
+// bounding cylinder at that elevation, so all views at one elevation line up, and it is centred in the given width.
 final class MeshRaster {
 
     static final int SUPERSAMPLE = 2;
@@ -72,15 +74,51 @@ final class MeshRaster {
         return Math.max(1, Math.round(height * 2 * reach / tall));
     }
 
+    // The width that holds the figure at every one of the elevations at this height.
+    int widthFor(int height, double[] elevations) {
+        int widest = 1;
+        for (double elevation : elevations) {
+            widest = Math.max(widest, ownWidth(height, elevation));
+        }
+        return widest;
+    }
+
+    private int ownWidth(int height, double elevationDegrees) {
+        float tall = spanAt(elevationDegrees);
+        if (tall <= 0) {
+            return 1;
+        }
+        return Math.max(1, Math.round(height * 2 * reach / tall));
+    }
+
+    // The picture's top, in the view's upward direction, of the bounding cylinder at this elevation.
+    private float topAt(double elevationDegrees) {
+        double e = Math.toRadians(elevationDegrees);
+        return (float) (top * Math.cos(e) + reach * Math.abs(Math.sin(e)));
+    }
+
+    private float spanAt(double elevationDegrees) {
+        double e = Math.toRadians(elevationDegrees);
+        return (float) ((top - bottom) * Math.cos(e) + 2 * reach * Math.abs(Math.sin(e)));
+    }
+
     Picture draw(double angleDegrees, int height) {
-        int width = widthFor(height);
+        return draw(angleDegrees, 0, height, widthFor(height));
+    }
+
+    Picture draw(double angleDegrees, double elevationDegrees, int height, int width) {
         int bigWidth = width * SUPERSAMPLE;
         int bigHeight = height * SUPERSAMPLE;
-        float tall = top - bottom;
+        float tall = spanAt(elevationDegrees);
         float scale = tall <= 0 ? 0 : bigHeight / tall;
+        float upper = topAt(elevationDegrees);
+        float shift = (width - ownWidth(height, elevationDegrees)) / 2 * SUPERSAMPLE;
         double turn = Math.toRadians(-angleDegrees);
         float cos = (float) Math.cos(turn);
         float sin = (float) Math.sin(turn);
+        double tilt = Math.toRadians(elevationDegrees);
+        float tiltCos = (float) Math.cos(tilt);
+        float tiltSin = (float) Math.sin(tilt);
         int count = mesh.vertexCount();
         float[] screenX = new float[count];
         float[] screenY = new float[count];
@@ -92,15 +130,18 @@ final class MeshRaster {
             float fx = -(p[v * 3] - centreX);
             float fz = -(p[v * 3 + 2] - centreZ);
             float x = fx * cos + fz * sin;
-            float z = -fx * sin + fz * cos;
-            screenX[v] = (x + reach) * scale;
-            screenY[v] = (top - p[v * 3 + 1]) * scale;
-            depth[v] = z;
+            float toward = -fx * sin + fz * cos;
+            float y = p[v * 3 + 1];
+            screenX[v] = (x + reach) * scale + shift;
+            screenY[v] = (upper - (y * tiltCos - toward * tiltSin)) * scale;
+            depth[v] = toward * tiltCos + y * tiltSin;
             float nfx = -normals[v * 3];
             float nfz = -normals[v * 3 + 2];
             float nx = nfx * cos + nfz * sin;
-            float nz = -nfx * sin + nfz * cos;
-            float ny = normals[v * 3 + 1];
+            float nToward = -nfx * sin + nfz * cos;
+            float nUp = normals[v * 3 + 1];
+            float ny = nUp * tiltCos - nToward * tiltSin;
+            float nz = nToward * tiltCos + nUp * tiltSin;
             float shade = AMBIENT + (1 - AMBIENT) * Math.abs(nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
             for (int c = 0; c < 3; c++) {
                 lit[v * 3 + c] = (coloured ? clamp(mesh.colours[v * 3 + c]) : 0.8f) * shade;

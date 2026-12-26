@@ -89,6 +89,10 @@ public class ConversationActivity extends Activity {
     private static final long BUSY_RECHECK_MS = 60 * 1000;
     private static final int PICK_NPC_PICTURE = 41;
     private static final int PICK_NPC_VIEWS = 42;
+    private static final int PICK_NPC_FILE = 43;
+    // Android has no settled MIME type for OBJ or PLY, so providers report many; the name or header is checked after.
+    static final String[] MESH_FILE_TYPES = {"model/obj", "model/x-obj", "application/x-tgif", "application/x-ply", "model/x-ply",
+        "application/ply", "text/plain", "application/octet-stream"};
     private static final int NPC_SHEET_THUMB_PX = 160;
     private static final int NPC_THUMB_DP = 64;
     private static final int NPC_THUMB_WIDTH_DP = 52;
@@ -767,8 +771,12 @@ public class ConversationActivity extends Activity {
         buttons.addButton(npcButton);
         GlyphView npc3dIcon = new GlyphView(this);
         npc3dIcon.setGlyph(GlyphView.Glyph.ADD_3D);
-        npc3dButton = roundButton(npc3dIcon, "Build a 3D figure from several pictures");
+        npc3dButton = roundButton(npc3dIcon, "Build a 3D figure from several pictures; long press: from a 3D file (OBJ, PLY)");
         npc3dButton.setOnClickListener(view -> pickNpcViews());
+        npc3dButton.setOnLongClickListener(view -> {
+            pickNpcMeshFile();
+            return true;
+        });
         buttons.addButton(npc3dButton);
         fullscreenIcon = new GlyphView(this);
         fullscreenIcon.setGlyph(GlyphView.Glyph.FULLSCREEN);
@@ -1386,6 +1394,46 @@ public class ConversationActivity extends Activity {
         }
     }
 
+    // 3D+ long press: the document picker for one 3D file (the photo picker shows only pictures and videos).
+    private void pickNpcMeshFile() {
+        if (!CameraService.modeOn()) {
+            return;
+        }
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, MESH_FILE_TYPES);
+        try {
+            startActivityForResult(pick, PICK_NPC_FILE);
+        } catch (android.content.ActivityNotFoundException missing) {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_NPC_FILE);
+            } catch (android.content.ActivityNotFoundException none) {
+                Toast.makeText(this, "No file picker on this phone", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    // The file's name and size are read off the main thread, then the build starts.
+    private void openMeshFile(android.net.Uri file) {
+        android.content.ContentResolver resolver = getContentResolver();
+        new Thread(() -> {
+            String name = displayName(resolver, file);
+            long bytes = fileSize(resolver, file);
+            runOnUiThread(() -> NpcStage.shared.uploadFile(file, name, bytes));
+        }, "npc-mesh-file").start();
+    }
+
+    // -1 when the provider does not say.
+    private static long fileSize(android.content.ContentResolver resolver, android.net.Uri file) {
+        try (android.database.Cursor row = resolver.query(file, new String[] {android.provider.OpenableColumns.SIZE}, null, null, null)) {
+            if (row != null && row.moveToFirst() && !row.isNull(0)) {
+                return row.getLong(0);
+            }
+        } catch (RuntimeException unreadable) {
+            AppLog.info("npc file size not read: " + unreadable.getClass().getSimpleName());
+        }
+        return -1;
+    }
+
     // The picked pictures in pick order, at most NpcStage.MAX_VIEWS.
     private static List<android.net.Uri> pickedPictures(Intent data) {
         List<android.net.Uri> pictures = new ArrayList<>();
@@ -1445,6 +1493,11 @@ public class ConversationActivity extends Activity {
             if (!pictures.isEmpty()) {
                 openAngleSheet(pictures);
             }
+            return;
+        }
+        if (requestCode == PICK_NPC_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            AppLog.info("npc 3d file chosen");
+            openMeshFile(data.getData());
             return;
         }
         if (requestCode != PICK_NPC_PICTURE || resultCode != RESULT_OK || data == null || data.getData() == null) {
