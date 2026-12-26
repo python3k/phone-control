@@ -242,7 +242,8 @@ public final class FigureViewsCheck {
         expect("the attach button stays as it was", true, pane.contains("npcIcon.setGlyph(GlyphView.Glyph.PERSON_ADD)") && pane.contains("npcButton.setOnClickListener(view -> pickNpcPicture())"));
         expect("glyph drawn", true, read("src/local/pcphone/GlyphView.java").contains("glyph == Glyph.ADD_3D) {\n            drawAdd3d("));
         String pick = body(page, "private void pickNpcViews()");
-        expect("photo picker with several pictures", true, pick.contains("MediaStore.ACTION_PICK_IMAGES") && pick.contains("MediaStore.EXTRA_PICK_IMAGES_MAX"));
+        expect("document picker with folders and several pictures", true, pick.contains("Intent.ACTION_OPEN_DOCUMENT") && pick.contains("Intent.EXTRA_ALLOW_MULTIPLE, true") && pick.contains("image/*"));
+        expect("3D+ no longer uses the photo picker (no folders, no file names)", false, pick.contains("MediaStore.ACTION_PICK_IMAGES"));
         expect("older systems: several documents", true, pick.contains("Intent.ACTION_OPEN_DOCUMENT") && pick.contains("Intent.EXTRA_ALLOW_MULTIPLE"));
         expect("last resort: get content with several", true, pick.contains("Intent.ACTION_GET_CONTENT"));
         expect("only while the camera is on", true, pick.contains("CameraService.modeOn()"));

@@ -1386,20 +1386,14 @@ public class ConversationActivity extends Activity {
         }
     }
 
-    // 3D+: the photo picker with several pictures (up to NpcStage.MAX_VIEWS); older systems get the document picker
-    // with multiple selection.
+    // 3D+: the document picker with several pictures, because it browses folders and shows file names (the views carry
+    // their angle in the name); the photo picker has neither. The first NpcStage.MAX_VIEWS picked are used.
     private void pickNpcViews() {
         if (!CameraService.modeOn()) {
             return;
         }
-        Intent pick;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pick = new Intent(MediaStore.ACTION_PICK_IMAGES);
-            pick.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, Math.min(NpcStage.MAX_VIEWS, MediaStore.getPickImagesMaxLimit()));
-        } else {
-            pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        }
-        pick.setType("image/*");
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true).setType("image/*");
         try {
             startActivityForResult(pick, PICK_NPC_VIEWS);
         } catch (android.content.ActivityNotFoundException missing) {
