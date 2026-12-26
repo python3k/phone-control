@@ -515,6 +515,8 @@ public final class MeshLiveCheck {
         expect("GL: an upload error refuses the mesh", true, body(renderer, "private Uploaded uploadedFor(").contains("refuse(id, mesh"));
         expect("GL: depth test against itself only", true, body(renderer, "boolean draw(").contains("GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT)")
             && body(renderer, "boolean draw(").contains("GLES20.glEnable(GLES20.GL_DEPTH_TEST)") && body(renderer, "boolean draw(").contains("GLES20.glDisable(GLES20.GL_DEPTH_TEST)"));
+        expect("GL: a see-through mesh shows only its nearest surface", true, body(renderer, "boolean draw(").contains("if (alpha < 1) {")
+            && body(renderer, "boolean draw(").contains("GLES20.glColorMask(false, false, false, false);"));
         expect("GL: buffers unbound for the sprites' client arrays", true, body(renderer, "boolean draw(").contains("GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)"));
         expect("GL: freed with the figure", true, body(renderer, "void keepOnly(").contains("delete(entry.getValue())") && body(renderer, "void release()").contains("delete(parts)"));
         expect("GL: shade only with the switch and for lit meshes", true, body(renderer, "boolean draw(").contains("NpcMeshSettings.shade && mesh.lit"));

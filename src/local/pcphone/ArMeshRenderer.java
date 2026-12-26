@@ -93,14 +93,12 @@ final class ArMeshRenderer {
         GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "u_depthTexel"), depthTexel[0], depthTexel[1]);
         GLES20.glUniform3f(GLES20.glGetUniformLocation(program, "u_depthAcross"), depthRows[0], depthRows[1], depthRows[2]);
         GLES20.glUniform3f(GLES20.glGetUniformLocation(program, "u_depthDown"), depthRows[3], depthRows[4], depthRows[5]);
-        for (int part = 0; part < parts.vertexBuffers.length; part++) {
-            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, parts.vertexBuffers[part]);
-            GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, parts.indexBuffers[part]);
-            attribute(position, 3, GLES20.GL_FLOAT, false, MeshChunks.POSITION_OFFSET);
-            attribute(colour, 4, GLES20.GL_UNSIGNED_BYTE, true, MeshChunks.COLOUR_OFFSET);
-            attribute(normal, 3, GLES20.GL_BYTE, true, MeshChunks.NORMAL_OFFSET);
-            GLES20.glDrawElements(GLES20.GL_TRIANGLES, parts.indexCounts[part], GLES20.GL_UNSIGNED_SHORT, 0);
+        if (alpha < 1) {
+            GLES20.glColorMask(false, false, false, false);
+            drawParts(parts);
+            GLES20.glColorMask(true, true, true, true);
         }
+        drawParts(parts);
         for (int attribute : new int[] {position, colour, normal}) {
             if (attribute >= 0) {
                 GLES20.glDisableVertexAttribArray(attribute);
@@ -110,6 +108,19 @@ final class ArMeshRenderer {
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
         GLES20.glDisable(GLES20.GL_DEPTH_TEST);
         return true;
+    }
+
+    // Every part once. A see-through mesh (tracking lost) is drawn twice, first into the depth buffer only, so only its
+    // nearest surface shows through, not the ones behind it.
+    private void drawParts(Uploaded parts) {
+        for (int part = 0; part < parts.vertexBuffers.length; part++) {
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, parts.vertexBuffers[part]);
+            GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, parts.indexBuffers[part]);
+            attribute(position, 3, GLES20.GL_FLOAT, false, MeshChunks.POSITION_OFFSET);
+            attribute(colour, 4, GLES20.GL_UNSIGNED_BYTE, true, MeshChunks.COLOUR_OFFSET);
+            attribute(normal, 3, GLES20.GL_BYTE, true, MeshChunks.NORMAL_OFFSET);
+            GLES20.glDrawElements(GLES20.GL_TRIANGLES, parts.indexCounts[part], GLES20.GL_UNSIGNED_SHORT, 0);
+        }
     }
 
     private static void attribute(int location, int size, int type, boolean normalized, int offset) {
