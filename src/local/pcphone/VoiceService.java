@@ -1563,6 +1563,8 @@ public class VoiceService extends Service {
             setCameraSteady(trimmed.substring("config camera-steady ".length()).trim());
         } else if (trimmed.startsWith("config ar-steady ")) {
             setArSteady(trimmed.substring("config ar-steady ".length()).trim());
+        } else if (trimmed.startsWith("config mesh-")) {
+            setMesh(trimmed.substring("config mesh-".length()).trim());
         } else if (trimmed.startsWith("config debug-log ")) {
             setDebugLog(trimmed.substring("config debug-log ".length()).trim());
         } else if (trimmed.startsWith("say ")) {
@@ -1953,6 +1955,54 @@ public class VoiceService extends Service {
         getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putBoolean(ArDrawSettings.GPU_KEY, value.equals("on")).apply();
         AppLog.info("AR drawing switched to " + ArDrawSettings.drawCode(value.equals("on")));
         CameraService.arDrawChanged();
+        broadcast(event("state"));
+    }
+
+    // config mesh-grid auto|64..256, mesh-threads 1..4, mesh-min-mb 800..6000, mesh-model FOLDER
+    private void setMesh(String rest) {
+        String[] parts = rest.split("\\s+", 2);
+        String value = parts.length > 1 ? parts[1].trim() : "";
+        String error = null;
+        switch (parts[0]) {
+            case "grid":
+                int grid = MeshSettings.parseGrid(value);
+                if (grid < 0) {
+                    error = "mesh-grid must be auto or " + MeshSettings.GRID_MIN + " to " + MeshSettings.GRID_MAX;
+                } else {
+                    MeshSettings.store(this, MeshSettings.GRID_KEY, grid);
+                }
+                break;
+            case "threads":
+                int threads = MeshSettings.parseThreads(value);
+                if (threads < 0) {
+                    error = "mesh-threads must be 1 to " + MeshSettings.THREADS_MAX;
+                } else {
+                    MeshSettings.store(this, MeshSettings.THREADS_KEY, threads);
+                }
+                break;
+            case "min-mb":
+                long minMb = MeshSettings.parseMinMb(value);
+                if (minMb < 0) {
+                    error = "mesh-min-mb must be " + MeshSettings.MIN_MB_LOWEST + " to " + MeshSettings.MIN_MB_HIGHEST;
+                } else {
+                    MeshSettings.store(this, MeshSettings.MIN_MB_KEY, minMb);
+                }
+                break;
+            case "model":
+                if (value.isEmpty()) {
+                    error = "mesh-model needs a folder";
+                } else {
+                    MeshSettings.store(this, MeshSettings.MODEL_KEY, value);
+                }
+                break;
+            default:
+                error = "say config mesh-grid, mesh-threads, mesh-min-mb or mesh-model";
+        }
+        if (error != null) {
+            broadcast(event("error").put("where", "config").put("message", error));
+            return;
+        }
+        AppLog.info("mesh setting " + parts[0] + " " + value);
         broadcast(event("state"));
     }
 
@@ -2372,6 +2422,15 @@ public class VoiceService extends Service {
         builder.put("npc_pending", NpcStage.shared.pendingNow());
         builder.put("npc_placed", NpcStage.shared.placedCount());
         builder.put("npc_cutout_ms", NpcStage.shared.cutoutMs());
+        builder.put("npc_360", NpcMeshes.shared.readyCount());
+        builder.put("npc_view", NpcMeshes.shared.viewCode());
+        builder.put("mesh_queue", NpcMeshes.shared.waitingCount());
+        builder.put("mesh_building", NpcMeshes.shared.buildingText());
+        builder.put("mesh_grid", MeshSettings.grid(this) == MeshSettings.GRID_AUTO ? "auto" : String.valueOf(MeshSettings.grid(this)));
+        builder.put("mesh_threads", MeshSettings.threads(this));
+        builder.put("mesh_min_mb", MeshSettings.minMb(this));
+        builder.put("mesh_model", MeshSettings.modelSetting(this));
+        builder.put("mesh_model_found", MeshSettings.modelFolder(this) != null);
         builder.put("stalls", stalls);
         builder.put("queued_messages", queuedPerConversation());
         builder.put("capture_frames", whisperListening.frameCount());

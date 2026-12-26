@@ -145,6 +145,7 @@ final class NpcStage {
         }
         context = appContext.getApplicationContext();
         cutout = new NpcCutout(context);
+        NpcMeshes.shared.start(context);
         File oldCache = new File(context.getCacheDir(), OLD_CACHE_FOLDER);
         worker.execute(() -> deleteOldCache(oldCache));
         heightM = context.getSharedPreferences(VoiceService.SETTINGS, Context.MODE_PRIVATE)
@@ -615,7 +616,7 @@ final class NpcStage {
         if (one == null) {
             return null;
         }
-        return one.figure.facing(NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth).picture;
+        return NpcMeshes.shared.shown(id, one.figure).facing(NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth).picture;
     }
 
     // For the GL drawing on the AR thread: a placed NPC's own height (pinch while placing), or 0 when it is not placed.
@@ -653,7 +654,7 @@ final class NpcStage {
                 continue;
             }
             double angle = NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth;
-            sprites.add(new Sprite(id, billboard, one.figure.facing(angle).picture, view.tracking, id == outlinedNow,
+            sprites.add(new Sprite(id, billboard, NpcMeshes.shared.shown(id, one.figure).facing(angle).picture, view.tracking, id == outlinedNow,
                 one.leanDegrees, one.guessed));
         }
         return sprites;
@@ -805,6 +806,7 @@ final class NpcStage {
         currentLeanNow = placed.containsKey(current) ? placed.get(current).leanDegrees : 0;
         figuresNow = placed.size() + (pending != null ? 1 : 0);
         shownMessage = message();
+        NpcMeshes.shared.keepOnly(figureIds());
         boolean wanted = pending != null || state == State.CUTTING || state == State.PLACING || !placed.isEmpty();
         if (wanted != wantsArNow) {
             wantsArNow = wanted;
@@ -814,6 +816,23 @@ final class NpcStage {
         for (Runnable listener : new ArrayList<>(listeners)) {
             listener.run();
         }
+    }
+
+    // The flat cut-out of a placed or waiting figure, the picture its 3D build reads; null when there is none.
+    Bitmap photoOf(long id) {
+        if (pending != null && pending.id == id) {
+            return pending.front().picture;
+        }
+        Placed one = placed.get(id);
+        return one == null ? null : one.figure.front().picture;
+    }
+
+    private List<Long> figureIds() {
+        List<Long> ids = new ArrayList<>(placed.keySet());
+        if (pending != null) {
+            ids.add(pending.id);
+        }
+        return ids;
     }
 
     private void publishPlaced() {

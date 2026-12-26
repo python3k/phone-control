@@ -127,6 +127,9 @@ public class ConversationActivity extends Activity {
     private int phoneQuarter;
     private int iconsTurned;
     private View fullscreenButton;
+    private View meshViewButton;
+    private TextView meshViewLabel;
+    private final Map<Long, MeshBadge> meshBadges = new HashMap<>();
     private View eraserButton;
     private GlyphView fullscreenIcon;
     private final PaneFullscreen fullscreen = new PaneFullscreen();
@@ -151,6 +154,12 @@ public class ConversationActivity extends Activity {
     private TextView arBadge;
     private ArBadge shownBadge;
     private final Runnable npcChanged = this::showNpcTray;
+    private static final int MESH_DARK = 0xE0000000;
+    private static final int MESH_FAILED = 0xFFE57373;
+    private static final String MESH_WAITING_TEXT = "waiting";
+    private static final String MESH_MEMORY_TEXT = "waiting for memory";
+    private static final String MESH_FAILED_TEXT = "failed, tap 360 to retry";
+    static final String MESH_READY_TEXT = "3D ready: the 360 button on the right switches 3D and flat";
     private GlyphView translationIcon;
     private PreviewFrame shownFrame;
     private final Consumer<PreviewFrame> cameraSink = this::showCameraFrame;
@@ -240,6 +249,7 @@ public class ConversationActivity extends Activity {
         filter.addAction(CameraFrames.ACTION_FRAME_TAKEN);
         registerReceiver(changes, filter, Context.RECEIVER_NOT_EXPORTED);
         NpcStage.shared.listen(npcChanged);
+        NpcMeshes.shared.listen(npcChanged);
         pageResumed = true;
         refresh();
         followPhoneTurn();
@@ -252,6 +262,7 @@ public class ConversationActivity extends Activity {
         DrawingBoard.shared.detach(DrawTarget.CAMERA_CHAT, cameraDrawing);
         unregisterReceiver(changes);
         NpcStage.shared.unlisten(npcChanged);
+        NpcMeshes.shared.unlisten(npcChanged);
         pageResumed = false;
         followPhoneTurn();
         super.onPause();
@@ -758,6 +769,7 @@ public class ConversationActivity extends Activity {
         npcButton = roundButton(npcIcon, "Add a figure from a picture");
         npcButton.setOnClickListener(view -> pickNpcPicture());
         buttons.addButton(npcButton);
+        buttons.addButton(meshViewButton());
         fullscreenIcon = new GlyphView(this);
         fullscreenIcon.setGlyph(GlyphView.Glyph.FULLSCREEN);
         fullscreenButton = roundButton(fullscreenIcon, "Camera full screen");
@@ -774,6 +786,130 @@ public class ConversationActivity extends Activity {
         cameraPane.addView(zoomLabel(), zoomLabelPlace());
         cameraPane.addView(arBadge(), arBadgePlace());
         return cameraPane;
+    }
+
+    // The user's change to mockup T1: one switch for every figure with 3D, between its views around it and its flat
+    // cut-out. Always in the column, greyed out and not tappable until a figure has its 3D.
+    private View meshViewButton() {
+        FrameLayout button = new FrameLayout(this);
+        button.setBackground(paneButtonLook(false));
+        button.setContentDescription("Switch figures between 3D and flat");
+        meshViewLabel = text("360", 12, Color.WHITE);
+        meshViewLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        meshViewLabel.setGravity(Gravity.CENTER);
+        button.addView(meshViewLabel, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        button.setOnClickListener(view -> NpcMeshes.shared.toggleView());
+        meshViewButton = button;
+        showMeshViewButton();
+        return button;
+    }
+
+    // Yellow ring and text while figures show in 3D; greyed out while no figure has 3D.
+    private void showMeshViewButton() {
+        NpcMeshes meshes = NpcMeshes.shared;
+        boolean usable = meshes.readyCount() > 0;
+        boolean on = usable && meshes.view3d();
+        meshViewButton.setEnabled(usable);
+        meshViewButton.setAlpha(usable ? 1f : DISABLED_ALPHA);
+        meshViewButton.setBackground(paneButtonLook(on));
+        meshViewLabel.setTextColor(on ? PANE_RING : Color.WHITE);
+        meshViewButton.setContentDescription(!usable ? "3D view, no figure has 3D yet" : on ? "Figures in 3D, tap for flat" : "Figures flat, tap for 3D");
+    }
+
+    // A thumbnail's 360 circle: queues that figure's 3D build; a failed one is retried, a finished one stays.
+    private void meshTap(long id) {
+        NpcMeshes meshes = NpcMeshes.shared;
+        MeshQueue.Entry entry = meshes.entry(id);
+        if (entry != null && entry.state == MeshQueue.State.READY) {
+            flashTrayNote(MESH_READY_TEXT);
+            return;
+        }
+        if (entry != null && entry.state != MeshQueue.State.FAILED) {
+            return;
+        }
+        if (meshes.modelFolder() == null) {
+            flashTrayNote(meshes.missingText());
+            return;
+        }
+        meshes.request(id, NpcStage.shared.photoOf(id));
+    }
+
+    // What one thumbnail shows of its 3D build: the circle, the thin bar and the line above it.
+    private static final class MeshBadge {
+        final TextView circle;
+        final View bar;
+        final View barFill;
+        final TextView line;
+
+        MeshBadge(TextView circle, View bar, View barFill, TextView line) {
+            this.circle = circle;
+            this.bar = bar;
+            this.barFill = barFill;
+            this.line = line;
+        }
+    }
+
+    private void addMeshBadge(FrameLayout holder, long id) {
+        TextView circle = text("360", 7, Color.WHITE);
+        circle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        circle.setGravity(Gravity.CENTER);
+        circle.setPadding(0, 0, 0, 0);
+        circle.setOnClickListener(view -> meshTap(id));
+        holder.addView(circle, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP | Gravity.START));
+        FrameLayout bar = new FrameLayout(this);
+        GradientDrawable track = new GradientDrawable();
+        track.setColor(0x88000000);
+        track.setCornerRadius(dp(2));
+        bar.setBackground(track);
+        View fill = new View(this);
+        fill.setBackgroundColor(PANE_RING);
+        bar.addView(fill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams barPlace = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4), Gravity.BOTTOM);
+        barPlace.setMargins(dp(4), 0, dp(4), dp(4));
+        holder.addView(bar, barPlace);
+        TextView line = text("", 8, PANE_RING);
+        line.setGravity(Gravity.CENTER);
+        line.setShadowLayer(dp(2), 0, 0, Color.BLACK);
+        line.setMaxLines(2);
+        FrameLayout.LayoutParams linePlace = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        linePlace.bottomMargin = dp(9);
+        holder.addView(line, linePlace);
+        meshBadges.put(id, new MeshBadge(circle, bar, fill, line));
+    }
+
+    private void showMeshBadges() {
+        boolean model = NpcMeshes.shared.modelFolder() != null;
+        for (Map.Entry<Long, MeshBadge> each : meshBadges.entrySet()) {
+            MeshBadge badge = each.getValue();
+            MeshQueue.Entry entry = NpcMeshes.shared.entry(each.getKey());
+            MeshQueue.State state = entry == null ? null : entry.state;
+            boolean ready = state == MeshQueue.State.READY;
+            GradientDrawable dot = new GradientDrawable();
+            dot.setShape(GradientDrawable.OVAL);
+            dot.setColor(ready ? PANE_RING : MESH_DARK);
+            if (state == MeshQueue.State.FAILED) {
+                dot.setStroke(dp(1), MESH_FAILED);
+            }
+            badge.circle.setBackground(dot);
+            badge.circle.setTextColor(ready ? Color.BLACK : Color.WHITE);
+            badge.circle.setAlpha(model || ready ? 1f : DISABLED_ALPHA);
+            badge.circle.setContentDescription(ready ? "3D ready" : state == null ? "Build this figure in 3D" : state == MeshQueue.State.FAILED ? "3D failed, tap to retry" : "3D on its way");
+            boolean building = state == MeshQueue.State.BUILDING;
+            badge.bar.setVisibility(building ? View.VISIBLE : View.GONE);
+            if (building) {
+                int width = badge.bar.getWidth() > 0 ? badge.bar.getWidth() : dp(NPC_THUMB_WIDTH_DP - 8);
+                ViewGroup.LayoutParams fillPlace = badge.barFill.getLayoutParams();
+                fillPlace.width = width * entry.percent / 100;
+                badge.barFill.setLayoutParams(fillPlace);
+            }
+            String line = building ? MeshProgress.label(entry.percent, entry.stage)
+                : state == MeshQueue.State.QUEUED ? MESH_WAITING_TEXT
+                : state == MeshQueue.State.WAITING_MEMORY ? MESH_MEMORY_TEXT
+                : state == MeshQueue.State.FAILED ? MESH_FAILED_TEXT : "";
+            badge.line.setText(line);
+            badge.line.setTextColor(state == MeshQueue.State.FAILED ? MESH_FAILED : building ? PANE_RING : Color.WHITE);
+            badge.line.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
+        }
     }
 
     // Placement T1: the last button of the one column, only while a figure exists, tinted red as a destructive action.
@@ -1169,6 +1305,9 @@ public class ConversationActivity extends Activity {
         discard.setContentDescription("Remove this figure");
         discard.setOnClickListener(view -> removeOneFigure(id));
         holder.addView(discard, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP | Gravity.END));
+        if (picture != null) {
+            addMeshBadge(holder, id);
+        }
         return holder;
     }
 
@@ -1235,6 +1374,8 @@ public class ConversationActivity extends Activity {
             npcText.setLayoutParams(wanted);
         }
         cameraDrawing.keepLeftClear(listed ? npcListRight() : 0);
+        showMeshBadges();
+        showMeshViewButton();
         showNpcFix();
         boolean figure = stage.hasFigure();
         if ((eraserButton.getVisibility() == View.VISIBLE) != figure) {
@@ -1254,6 +1395,7 @@ public class ConversationActivity extends Activity {
         shownIds = ids;
         shownCurrent = current;
         npcThumbs.removeAllViews();
+        meshBadges.clear();
         for (int i = 0; i < pictures.size(); i++) {
             LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(NPC_THUMB_WIDTH_DP), dp(NPC_THUMB_DP));
             if (i > 0) {

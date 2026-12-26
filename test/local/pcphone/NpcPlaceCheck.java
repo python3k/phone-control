@@ -438,7 +438,7 @@ public final class NpcPlaceCheck {
         String pane = body(page, "private View cameraPane()");
         expect("no + button", false, pane.contains("\"+\"") || pane.contains("Zoom in"));
         expect("no - button", false, pane.contains("\"\\u2212\"") || pane.contains("\"-\"") || pane.contains("Zoom out"));
-        expect("eight buttons only (no zoom buttons)", 8, count(pane, "buttons.addButton("));
+        expect("nine buttons only (no zoom buttons)", 9, count(pane, "buttons.addButton("));
     }
 
     private static void statusFields() {
