@@ -20,18 +20,18 @@ const PHOTO_CHOICES = ['more', 'small', 'medium', 'large', 'full', 'discard'];
 const SCREEN_COMMANDS = ['tap', 'swipe', 'back', 'home', 'recents', 'notifications', 'click', 'type', 'read', 'shot', 'current', 'apps', 'open'];
 
 const usage = [
-  'pcphone listen [--once] [--timeout SECONDS]   print each phrase as a line of text, and [conversation renamed by the user: NAME] when the user renames it; while this is the selected session, also one [vision] {json} line per vision queue item, one at a time (not with --once): {id, kind interval|snapshot|translate, file, width, height, translate, target, waiting, known:[{id,label,kind,text,box}], texts (translate), rules}; answer each with vision-result or vision-skip',
+  'pcphone listen [--once] [--timeout SECONDS]   print each phrase as a line of text (a turn the user typed or said while this tab had no AI comes when it listens again, oldest first, as [queued at YYYY-MM-DD HH:MM] before the usual line), and [conversation renamed by the user: NAME] when the user renames it; while this is the selected session, also one [vision] {json} line per vision queue item, one at a time (not with --once): {id, kind interval|snapshot|translate, file, width, height, translate, target, waiting, known:[{id,label,kind,text,box}], texts (translate), rules}; answer each with vision-result or vision-skip',
   'pcphone events [--timeout SECONDS]            print every event as JSON',
   'pcphone say TEXT... [--spoken EXPLANATION] [--plain] [--thread ID]   show TEXT in the chat (markdown: headings, bold, lists, tables, code, links; TEXT - reads it from stdin) and speak it while a voice call is on; with --spoken the voice says only EXPLANATION (a short spoken explanation, never markup read out); --plain sends plain text; --thread ID answers in the thread of message ID (a turn typed there arrives as [typed] [thread:ID] text); prints spoke, stopped or why not spoken, then on a second line "id N", the new message\'s id',
   'pcphone edit ID TEXT... [--plain]              replace the text of message ID (an id that pcphone say printed in this same session; only your own messages) in place, without speaking; the chat marks it "edited" and keeps the earlier versions; TEXT - reads it from stdin',
   'pcphone stop-speaking                         stop the spoken answer',
-  'pcphone sessions [--full]                    list the Claude sessions (green = connected, * = selected; voice goes only to the selected one); --full shows whole ids; a name the user gave in the app wins over the tab title; only the user can rename or delete a conversation, in the app',
+  'pcphone sessions [--full]                    list the Claude sessions (green = connected, * = selected; voice goes only to the selected one); --full shows whole ids; a name the user gave in the app wins over the tab title; only the user can rename or delete a conversation, in the app; N queued = turns waiting for that tab to listen again; detached = a conversation the user started in the app, tied to no tab, whose messages are never sent',
   'pcphone tab-id                               this tab\'s id as the app knows it (a resumed Claude session keeps its earlier tab id while that tab is gone)',
   'pcphone select ID|NAME                        select the session that receives your voice and may speak',
   'pcphone camera lens [wide|ultrawide|tele]     show or switch the back camera lens while the camera is on (only when the user asks)',
   'pcphone config [wait SECONDS | audio auto|phone | barge-in on|off | rich-text on|off | call-guard on|off | echo on|off | model base|tiny (base by default) | languages auto|en,nl,... | camera-interval SECONDS | camera-source preview|photo | ar-anchor on|off]   show the settings, choose the Whisper model, set how long to wait for you to carry on (0.5 to 15), choose whether the car or headset route is used (auto) or never (phone); camera-interval sets how often the interval pictures come (1 to 60 seconds, 0 off) and camera-source where they come from (preview: a frame of the live picture, quick, about 1280x960, the default; photo: a full still with focus wait, as before); ar-anchor on runs ARCore while Scan frame is on, so the boxes stay on their objects as you move (about 250 MB memory, more battery), off (the default; AR vision is parked) keeps the plain camera for Scan frame; the microphone always listens only while an AI is attached; echo on is a test: on the phone route the voice plays in call mode, the default echo canceller of Android is switched off and barge-in is decided on sound',
   'pcphone audio                                 show which audio devices are connected and whether the car route is in use',
-  'pcphone pause | resume | status | quit',
+  'pcphone pause | resume | status | quit       status prints the app state as JSON; queued_messages counts the turns waiting per conversation ("name (id)": N)',
   'pcphone sound on|off       the voice (sound out), apart from the microphone; off at every start',
   'pcphone received                              the AI tells the app it got the request: the green dot pulses for 5 seconds and the chat shows typing dots until the AI replies (at most 5 minutes)',
   'pcphone idle                                  the AI is done without a reply in the chat: the typing dots stop',
@@ -57,7 +57,7 @@ const usage = [
   'pcphone translation on|off                     with vision on, also translate text objects into English (off by default); turning it on queues the known texts for translation',
   'pcphone vision-result ID -|JSON               the objects found in item ID: {"objects":[{"label":"..","kind":"text|object","text":"original words","translation":"English, only when the item says translate","detail":"..","box":{"x":..,"y":..,"w":..,"h":..},"same_as":KNOWN_ID}]}, box 0..1 of the picture; label people only "person"; - reads stdin',
   'pcphone arprobe start|stop|status             debug only: ARCore tracking test; start refuses while the camera view is on, logs one "arprobe" line per second to the app log (pcphone log), stops by itself after 10 minutes; status prints tracking, pose, fps, first_tracking_ms, depth, native_heap_mb and error as JSON',
-  'pcphone npc status|clear|height M             NPC figures in the camera pane (upload a picture with the pane\'s figure button, AR starts by itself, without Scan frame, then tap a spot to place it, tap again to move it, Fix here to fix it; offline, nothing goes to the AI): status prints npc_pending, npc_placed, npc_cutout_ms, npc_height_m, npc_state, npc_message, npc_movable, npc_locked, camera_zoom and pane_fullscreen as JSON; clear removes the waiting and the placed figures; height sets the figure height in metres (default 1.7)',
+  'pcphone npc status|clear|height M             NPC figures in the camera pane (upload a picture with the pane\'s figure button, AR starts by itself, without Scan frame, then tap a spot to place it, tap again to move it, pinch to size it, Fix here to fix it for good; offline, nothing goes to the AI): status prints npc_pending, npc_placed, npc_cutout_ms, npc_height_m (the current figure\'s), npc_default_height_m, npc_state, npc_message, npc_movable, camera_zoom and pane_fullscreen as JSON; clear removes the waiting and the placed figures; height sets the height new figures start with, in metres (default 1.7)',
   'pcphone vision-skip ID                        give up on item ID (nothing found or not readable); the next item comes',
   'pcphone job list | show ID | edit ID [options of add] | remove ID | on ID | off ID   list, show (full prompt and history), change, delete, switch a scheduled job on or off; one JSON line per job'
 ].join('\n');
@@ -313,8 +313,12 @@ function exitAfter(seconds) {
 
 if (command === 'listen' || command === 'events') {
   const once = rest.includes('--once');
+  let phraseTaken = false;
   const attach = () => {
     const socket = connect((event) => {
+      if (once && phraseTaken) {
+        return;
+      }
       if (command === 'events') {
         console.log(JSON.stringify(event));
         return;
@@ -325,6 +329,7 @@ if (command === 'listen' || command === 'events') {
       }
       console.log(line);
       if (event.event === 'phrase') {
+        phraseTaken = true;
         socket.write('ack ' + event.id + '\n', () => {
           if (once) {
             process.exit(0);
@@ -395,7 +400,7 @@ if (command === 'listen' || command === 'events') {
   const socket = connect((event) => {
     if (event.event === 'sessions') {
       for (const session of event.sessions) {
-        console.log((session.green ? 'green' : 'grey ') + (session.selected ? ' *' : '  ') + ' ' + (rest[0] === '--full' ? session.id : session.id.slice(0, 8)) + '  ' + session.name + '  (' + session.messages + ' messages)');
+        console.log((session.green ? 'green' : 'grey ') + (session.selected ? ' *' : '  ') + ' ' + (rest[0] === '--full' ? session.id : session.id.slice(0, 8)) + '  ' + session.name + '  (' + session.messages + ' messages' + (session.queued ? ', ' + session.queued + ' queued' : '') + ')' + (session.detached ? '  detached' : ''));
       }
       process.exit(0);
     }
@@ -1050,7 +1055,8 @@ function npcCommand() {
 function listenLine(event) {
   if (event.event === 'phrase') {
     const typed = (event.typed ? '[typed] ' : '') + (event.thread ? '[thread:' + event.thread + '] ' : '');
-    return event.queued ? `[queued, ${event.parts} phrase(s), oldest ${event.age_s}s ago] ${event.text}` : typed + event.text;
+    const offline = event.queued_at ? '[queued at ' + event.queued_at + '] ' : '';
+    return event.queued ? `[queued, ${event.parts} phrase(s), oldest ${event.age_s}s ago] ${event.text}` : offline + typed + event.text;
   }
   if (event.event === 'session_renamed') {
     return '[conversation renamed by the user: ' + event.name + ']';

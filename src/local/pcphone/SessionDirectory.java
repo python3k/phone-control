@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.LongSupplier;
 
 final class SessionDirectory {
 
@@ -18,6 +19,15 @@ final class SessionDirectory {
 
     static final int MAX_EARLIER_VERSIONS = 20;
     static final long MAIN_CHAT = 0;
+    // Where typed and spoken turns land while no conversation is selected and none was picked before. It belongs to no
+    // tab: what lands there is shown but never sent to any AI.
+    static final String OFFLINE_NOTES = "offline-notes";
+    static final String OFFLINE_NOTES_NAME = "Offline notes";
+    // A conversation the user starts from the menu, tied to no tab until linked: nothing written there is ever sent.
+    static final String DETACHED_PREFIX = "detached-";
+    static final String SUGGESTED_NAME = "Conversation";
+
+    enum LinkResult { LINKED, NO_SUCH_CONVERSATION, NOT_DETACHED, TAB_OFFLINE, TAB_ALREADY_LINKED }
 
     enum EditResult { EDITED, UNCHANGED, NO_CONVERSATION, NO_SUCH_MESSAGE, OTHER_CONVERSATION, NOT_CLAUDES, DELETED }
 
@@ -44,12 +54,15 @@ final class SessionDirectory {
         final long atMs;
         final String from;
         final boolean typed;
-        final long phraseId;
+        long phraseId;
         final long threadOf;
         String text;
         boolean markdown;
         boolean delivered;
         boolean spoken;
+        // Kept on disk and handed to its own tab when that tab listens again, until the tab acknowledges it.
+        boolean queued;
+        boolean neverSent;
         long editedAtMs;
         long deletedAtMs;
         final List<Version> earlier = new ArrayList<>();
@@ -72,6 +85,8 @@ final class SessionDirectory {
             Message moved = new Message(newId, atMs, from, text, typed, phraseId, delivered, spoken, markdown, newThreadOf);
             moved.editedAtMs = editedAtMs;
             moved.deletedAtMs = deletedAtMs;
+            moved.queued = queued;
+            moved.neverSent = neverSent;
             moved.earlier.addAll(earlier);
             return moved;
         }
@@ -102,6 +117,7 @@ final class SessionDirectory {
         int openConnections;
         boolean green;
         boolean selected;
+        boolean linked;
         long busySinceMs;
         boolean busy;
         // The thread (its first message's id) the request being worked on was typed in, or MAIN_CHAT: the dots go there.
@@ -121,6 +137,7 @@ final class SessionDirectory {
     private final long leaseMs;
     private final Map<String, Session> sessions = new LinkedHashMap<>();
     private String selectedId;
+    private String offlinePick;
     private String greyReported;
     private boolean userMustPick;
     private long nextMessageId = 1;
@@ -167,7 +184,101 @@ final class SessionDirectory {
 
     boolean green(String id, long now) {
         Session session = sessions.get(id);
-        return session != null && (session.openConnections > 0 || now - session.lastSeenMs < leaseMs);
+        return session != null && !detached(id) && (session.openConnections > 0 || now - session.lastSeenMs < leaseMs);
+    }
+
+    static boolean detached(String id) {
+        return id != null && (OFFLINE_NOTES.equals(id) || id.startsWith(DETACHED_PREFIX));
+    }
+
+    // Only the menu's New conversation calls this (never the local protocol). The page picks the id so it can show the
+    // conversation at once; a name already in use gets a number. Returns the name given, null when the id is refused.
+    String startDetached(String id, String wanted, long now) {
+        if (id == null || !id.startsWith(DETACHED_PREFIX) || sessions.containsKey(id)) {
+            return null;
+        }
+        String name = cleanName(wanted);
+        name = uniqueName(name.isEmpty() ? suggestedName(names()) : name, names());
+        sessionFor(id, name, now);
+        offlinePick = id;
+        return name;
+    }
+
+    private List<String> names() {
+        List<String> names = new ArrayList<>();
+        for (Session session : sessions.values()) {
+            names.add(session.name);
+        }
+        return names;
+    }
+
+    static String suggestedName(List<String> namesInUse) {
+        int number = 1;
+        while (containsIgnoringCase(namesInUse, SUGGESTED_NAME + " " + number)) {
+            number++;
+        }
+        return SUGGESTED_NAME + " " + number;
+    }
+
+    static String uniqueName(String wanted, List<String> namesInUse) {
+        if (!containsIgnoringCase(namesInUse, wanted)) {
+            return wanted;
+        }
+        int number = 2;
+        while (containsIgnoringCase(namesInUse, wanted + " " + number)) {
+            number++;
+        }
+        return wanted + " " + number;
+    }
+
+    private static boolean containsIgnoringCase(List<String> names, String name) {
+        for (String each : names) {
+            if (each.equalsIgnoreCase(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Only the menu's Link calls this (never the local protocol). The detached conversation's messages move into the
+    // connected tab's conversation as history, marked never sent: no phrase id and no queue, so no acknowledgement can
+    // deliver them. Only what is written after the link reaches the tab. A tab takes one link.
+    LinkResult linkByUser(String detachedId, String tabId, long now) {
+        Session from = detachedId == null ? null : sessions.get(detachedId);
+        Session to = tabId == null ? null : sessions.get(tabId);
+        if (from == null || to == null) {
+            return LinkResult.NO_SUCH_CONVERSATION;
+        }
+        if (!detachedId.startsWith(DETACHED_PREFIX) || detached(tabId)) {
+            return LinkResult.NOT_DETACHED;
+        }
+        if (!green(tabId, now)) {
+            return LinkResult.TAB_OFFLINE;
+        }
+        if (to.linked) {
+            return LinkResult.TAB_ALREADY_LINKED;
+        }
+        List<Message> merged = new ArrayList<>(from.messages);
+        for (Message message : merged) {
+            message.queued = false;
+            message.phraseId = -1;
+            message.neverSent = FROM_USER.equals(message.from) && !message.delivered;
+        }
+        merged.addAll(to.messages);
+        Collections.sort(merged, (a, b) -> Long.compare(a.atMs, b.atMs));
+        to.messages.clear();
+        to.messages.addAll(merged);
+        dropOverTheCap(to.messages);
+        if (!to.userNamed) {
+            to.name = from.name;
+            to.userNamed = !from.name.equals(to.automaticName);
+        }
+        to.linked = true;
+        sessions.remove(detachedId);
+        if (detachedId.equals(offlinePick)) {
+            offlinePick = tabId;
+        }
+        return LinkResult.LINKED;
     }
 
     boolean anyGreen(long now) {
@@ -185,10 +296,11 @@ final class SessionDirectory {
 
     boolean select(String idOrName) {
         Session session = find(idOrName);
-        if (session == null) {
+        if (session == null || detached(session.id)) {
             return false;
         }
         selectedId = session.id;
+        offlinePick = session.id;
         greyReported = null;
         userMustPick = false;
         return true;
@@ -205,6 +317,9 @@ final class SessionDirectory {
         if (selectedId == null) {
             Session newest = newestGreen(now);
             selectedId = newest == null ? null : newest.id;
+            if (selectedId != null) {
+                offlinePick = selectedId;
+            }
             greyReported = null;
             return null;
         }
@@ -221,6 +336,99 @@ final class SessionDirectory {
 
     boolean selectedReachable(long now) {
         return selectedId == null || green(selectedId, now);
+    }
+
+    // The conversation an offline turn goes to while nothing is selected: the one picked last (selected, or opened
+    // from the menu while offline), else the offline notes.
+    String offlineTarget() {
+        return offlinePick != null && sessions.containsKey(offlinePick) ? offlinePick : OFFLINE_NOTES;
+    }
+
+    void pickOffline(String id) {
+        if (id != null && (sessions.containsKey(id) || OFFLINE_NOTES.equals(id))) {
+            offlinePick = id;
+        }
+    }
+
+    // Where the user's next turn goes: the selected connected tab, else the offline target.
+    String turnTarget(long now) {
+        return selectedId != null && green(selectedId, now) ? selectedId : offlineTarget();
+    }
+
+    void ensureOfflineNotes(long now) {
+        sessionFor(OFFLINE_NOTES, OFFLINE_NOTES_NAME, now);
+    }
+
+    long addOfflineNote(String text, boolean typed, long threadOf, long now) {
+        ensureOfflineNotes(now);
+        return addNote(OFFLINE_NOTES, text, typed, threadOf, now);
+    }
+
+    // A turn in a detached conversation: shown, never queued and never sent.
+    long addNote(String id, String text, boolean typed, long threadOf, long now) {
+        if (!detached(id)) {
+            return 0;
+        }
+        long messageId = addMessage(id, FROM_USER, text, typed, -1, false, false, threadOf, now);
+        if (messageId > 0) {
+            messageIn(sessions.get(id), messageId).neverSent = true;
+        }
+        return messageId;
+    }
+
+    // A turn for a tab without a connected AI: shown at once, delivered later in the order queued.
+    long addQueued(String id, String text, boolean typed, long phraseId, long threadOf, long now) {
+        if (detached(id)) {
+            return 0;
+        }
+        long messageId = addMessage(id, FROM_USER, text, typed, phraseId, false, false, threadOf, now);
+        if (messageId > 0) {
+            messageIn(sessions.get(id), messageId).queued = true;
+        }
+        return messageId;
+    }
+
+    List<Message> queued(String id) {
+        List<Message> waiting = new ArrayList<>();
+        Session session = id == null ? null : sessions.get(id);
+        if (session != null) {
+            for (Message message : session.messages) {
+                if (message.queued && !message.deleted()) {
+                    waiting.add(message.copy());
+                }
+            }
+        }
+        return waiting;
+    }
+
+    int queuedCount(String id) {
+        return queued(id).size();
+    }
+
+    // A turn handed over but not acknowledged when its tab went away waits again, under the same phrase id.
+    boolean requeue(String id, long phraseId) {
+        Session session = id == null ? null : sessions.get(id);
+        if (session == null || phraseId < 0) {
+            return false;
+        }
+        for (Message message : session.messages) {
+            if (FROM_USER.equals(message.from) && message.phraseId == phraseId && !message.delivered && !message.deleted()) {
+                message.queued = true;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Phrase ids start again at every app start, so waiting turns get new ones in their order before any other turn.
+    void renumberQueued(LongSupplier nextPhraseId) {
+        for (Session session : sessions.values()) {
+            for (Message message : session.messages) {
+                if (message.queued) {
+                    message.phraseId = nextPhraseId.getAsLong();
+                }
+            }
+        }
     }
 
     boolean maySpeak(String id) {
@@ -334,6 +542,7 @@ final class SessionDirectory {
         message.earlier.clear();
         message.editedAtMs = 0;
         message.deletedAtMs = now;
+        message.queued = false;
         return DeleteResult.DELETED;
     }
 
@@ -368,6 +577,9 @@ final class SessionDirectory {
         if (id.equals(selectedId)) {
             selectedId = null;
         }
+        if (id.equals(offlinePick)) {
+            offlinePick = null;
+        }
         if (id.equals(greyReported)) {
             greyReported = null;
         }
@@ -401,8 +613,11 @@ final class SessionDirectory {
                 }
             }
             int oldestLeaf = 0;
-            while (oldestLeaf < messages.size() - 1 && parents.contains(messages.get(oldestLeaf).id)) {
+            while (oldestLeaf < messages.size() && (parents.contains(messages.get(oldestLeaf).id) || messages.get(oldestLeaf).queued)) {
                 oldestLeaf++;
+            }
+            if (oldestLeaf == messages.size()) {
+                return;
             }
             messages.remove(oldestLeaf);
         }
@@ -447,16 +662,23 @@ final class SessionDirectory {
         return session != null && session.busySinceMs > 0 && now - session.busySinceMs < BUSY_LIMIT_MS && green(id, now);
     }
 
-    void markDelivered(String id, long upToPhraseId) {
-        Session session = sessions.get(id);
+    // Returns the ids of the queued turns among them, which leave the queue (the caller saves at once).
+    List<Long> markDelivered(String id, long upToPhraseId) {
+        List<Long> leftTheQueue = new ArrayList<>();
+        Session session = id == null ? null : sessions.get(id);
         if (session == null) {
-            return;
+            return leftTheQueue;
         }
         for (Message message : session.messages) {
             if (FROM_USER.equals(message.from) && message.phraseId >= 0 && message.phraseId <= upToPhraseId) {
                 message.delivered = true;
+                if (message.queued) {
+                    leftTheQueue.add(message.id);
+                }
+                message.queued = false;
             }
         }
+        return leftTheQueue;
     }
 
     void clearHistory(long now) {
@@ -478,6 +700,7 @@ final class SessionDirectory {
             copy.openConnections = session.openConnections;
             copy.green = green(session.id, now);
             copy.selected = session.id.equals(selectedId);
+            copy.linked = session.linked;
             copy.busySinceMs = session.busySinceMs;
             copy.busy = busy(session.id, now);
             copy.busyThreadOf = session.busyThreadOf;
@@ -495,11 +718,17 @@ final class SessionDirectory {
         if (selectedId != null) {
             text.append("SEL\t").append(escape(selectedId)).append('\n');
         }
+        if (offlinePick != null && sessions.containsKey(offlinePick)) {
+            text.append("OFF\t").append(escape(offlinePick)).append('\n');
+        }
         for (Session session : sessions.values()) {
             text.append("S\t").append(escape(session.id)).append('\t').append(escape(session.name)).append('\t')
                 .append(session.lastSeenMs).append('\n');
             if (session.userNamed) {
                 text.append("R\t").append(escape(session.automaticName)).append('\n');
+            }
+            if (session.linked) {
+                text.append("L\t1\n");
             }
             for (Message message : session.messages) {
                 text.append("M\t").append(message.atMs).append('\t').append(escape(message.from)).append('\t')
@@ -515,6 +744,12 @@ final class SessionDirectory {
                 if (message.deleted()) {
                     text.append("D\t").append(message.deletedAtMs).append('\n');
                 }
+                if (message.queued) {
+                    text.append("Q\t1\n");
+                }
+                if (message.neverSent) {
+                    text.append("N\t1\n");
+                }
             }
         }
         return text.toString();
@@ -526,18 +761,23 @@ final class SessionDirectory {
         boolean messageOpen = false;
         for (String line : text.split("\n")) {
             String[] fields = line.split("\t", -1);
-            if (!fields[0].equals("X") && !fields[0].equals("V") && !fields[0].equals("D")) {
+            if (!fields[0].equals("X") && !fields[0].equals("V") && !fields[0].equals("D") && !fields[0].equals("Q")
+                && !fields[0].equals("N")) {
                 messageOpen = false;
             }
             try {
                 if (fields[0].equals("SEL") && fields.length == 2) {
                     directory.selectedId = unescape(fields[1]);
+                } else if (fields[0].equals("OFF") && fields.length == 2) {
+                    directory.offlinePick = unescape(fields[1]);
                 } else if (fields[0].equals("S") && fields.length == 4) {
                     current = new Session(unescape(fields[1]), unescape(fields[2]), Long.parseLong(fields[3]));
                     directory.sessions.put(current.id, current);
                 } else if (fields[0].equals("R") && fields.length == 2 && current != null) {
                     current.automaticName = unescape(fields[1]);
                     current.userNamed = true;
+                } else if (fields[0].equals("L") && fields.length == 2 && current != null) {
+                    current.linked = true;
                 } else if (fields[0].equals("M") && (fields.length == 8 || fields.length == 9) && current != null) {
                     current.messages.add(new Message(0, Long.parseLong(fields[1]), unescape(fields[2]), unescape(fields[7]),
                         fields[3].equals("1"), Long.parseLong(fields[6]), fields[4].equals("1"), fields[5].equals("1"),
@@ -557,6 +797,11 @@ final class SessionDirectory {
                     deleted.text = "";
                     deleted.earlier.clear();
                     deleted.editedAtMs = 0;
+                } else if (fields[0].equals("Q") && fields.length == 2 && messageOpen) {
+                    Message waiting = current.messages.get(current.messages.size() - 1);
+                    waiting.queued = !waiting.deleted() && FROM_USER.equals(waiting.from) && !detached(current.id);
+                } else if (fields[0].equals("N") && fields.length == 2 && messageOpen) {
+                    current.messages.get(current.messages.size() - 1).neverSent = true;
                 }
             } catch (NumberFormatException e) {
                 continue;
@@ -566,7 +811,19 @@ final class SessionDirectory {
             directory.selectedId = null;
         }
         directory.numberUnnumberedMessages();
+        directory.forgetOldPhraseIds();
         return directory;
+    }
+
+    // A phrase id from an earlier run means nothing now: a later acknowledgement must not mark that message delivered.
+    private void forgetOldPhraseIds() {
+        for (Session session : sessions.values()) {
+            for (Message message : session.messages) {
+                if (!message.delivered) {
+                    message.phraseId = -1;
+                }
+            }
+        }
     }
 
     // Conversations saved by builds without message ids get ids after the highest one in use.
@@ -599,7 +856,8 @@ final class SessionDirectory {
         while (sessions.size() > MAX_CONVERSATIONS) {
             Session oldest = null;
             for (Session session : sessions.values()) {
-                if (green(session.id, now) || session.id.equals(selectedId)) {
+                boolean keep = green(session.id, now) || session.id.equals(selectedId) || !queued(session.id).isEmpty();
+                if (keep || session.id.startsWith(DETACHED_PREFIX)) {
                     continue;
                 }
                 if (oldest == null || session.lastSeenMs < oldest.lastSeenMs) {

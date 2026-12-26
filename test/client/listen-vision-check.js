@@ -13,6 +13,10 @@ const jpeg = Buffer.from('fake jpeg').toString('base64');
 
 check('typed phrase', listenLine({ event: 'phrase', text: 'hi', typed: true, id: 1 }) === '[typed] hi');
 check('thread phrase', listenLine({ event: 'phrase', text: 'hi', typed: true, thread: 9, id: 1 }) === '[typed] [thread:9] hi');
+check('queued typed turn', listenLine({ event: 'phrase', text: 'hi', typed: true, id: 3, queued_at: '2026-12-26 14:05' }) === '[queued at 2026-12-26 14:05] [typed] hi');
+check('queued thread turn', listenLine({ event: 'phrase', text: 'hi', typed: true, thread: 9, id: 4, queued_at: '2026-12-26 14:05' }) === '[queued at 2026-12-26 14:05] [typed] [thread:9] hi');
+check('queued spoken turn', listenLine({ event: 'phrase', text: 'hi', id: 5, queued_at: '2026-12-26 14:05' }) === '[queued at 2026-12-26 14:05] hi');
+check('listen --once takes one phrase only', source.includes('if (once && phraseTaken) {'));
 check('rename', listenLine({ event: 'session_renamed', name: 'X' }) === '[conversation renamed by the user: X]');
 check('other events print nothing', listenLine({ event: 'state' }) === null);
 

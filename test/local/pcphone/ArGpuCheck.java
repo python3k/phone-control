@@ -36,12 +36,32 @@ public final class ArGpuCheck {
     }
 
     private static void displayTurns() {
-        expect("portrait, sensor 90", 90, GlGeometry.turnForDisplay(90, 0));
-        expect("display 90", 0, GlGeometry.turnForDisplay(90, 90));
-        expect("display 180", 270, GlGeometry.turnForDisplay(90, 180));
-        expect("display 270", 180, GlGeometry.turnForDisplay(90, 270));
-        expect("sensor 270, display 90", 180, GlGeometry.turnForDisplay(270, 90));
-        expect("surface rotation degrees", 270, ArScreen.degrees(android.view.Surface.ROTATION_270));
+        expect("portrait, sensor 90", 90, DisplayTurn.pictureTurn(90, 0));
+        expect("display 90", 0, DisplayTurn.pictureTurn(90, 90));
+        expect("display 180", 270, DisplayTurn.pictureTurn(90, 180));
+        expect("display 270", 180, DisplayTurn.pictureTurn(90, 270));
+        String vision = read("src/local/pcphone/ArVision.java");
+        String follow = body(vision, "private void followDisplay(");
+        expect("one source of truth for the turn: DisplayTurn", true, follow.contains("DisplayTurn.degrees()")
+            && !vision.contains("ArScreen.displayRotation") && !read("src/local/pcphone/ArScreen.java").contains("displayRotation"));
+        expect("GL view sized like the texture turned with the display", true,
+            follow.contains("GlGeometry.uprightSize(textureWidth, textureHeight, DisplayTurn.pictureTurn(sensorOrientation, degrees))"));
+        expect("CPU view sized like the image, as before", true, follow.contains("DisplayTurn.viewSize(degrees, DISPLAY_WIDTH, DISPLAY_HEIGHT)"));
+        expect("a new display geometry re-matches the texture window", true, follow.contains("geometryNew = true;"));
+        expect("GL picture turn from the display geometry", true, body(vision, "private void drawGpu(").contains("shownTurn = DisplayTurn.pictureTurn(sensorOrientation, geometryDegrees);"));
+        expect("GL overlay view turned the same way", true, body(vision, "private void publishGpu(").contains("DisplayTurn.shownTurn(geometryDegrees)"));
+        expect("CPU publish turned the same way", true, body(vision, "private void publish(").contains("DisplayTurn.pictureTurn(sensorOrientation, geometryDegrees)"));
+        expect("falling back to CPU re-sizes ARCore's view", true, body(vision, "private void gpuOff(").contains("geometryDegrees = NO_GEOMETRY;"));
+        String loop = body(vision, "private void loop(");
+        expect("paced loop kept with GL", true, loop.contains("pace.fresh(frame.getTimestamp(), System.nanoTime())")
+            && loop.contains("Thread.sleep(pace.sleepMs(System.nanoTime()))") && loop.contains("drawGpu(frame, camera, tracking)"));
+        expect("GL draws only on fresh frames", true, loop.indexOf("drawGpu(") > loop.indexOf("if (fresh) {") && loop.indexOf("drawGpu(") < loop.indexOf("} else if (renderer != null) {"));
+        expect("both frames and gl in the perf line", true, read("src/local/pcphone/ArMeter.java").contains("frames=%.1f") && read("src/local/pcphone/ArMeter.java").contains("gl=%.1f/%.1f"));
+        String figures = body(vision, "private List<ArGlRenderer.Figure> figures(");
+        expect("GL sprite uses the figure's own height", true, figures.contains("NpcStage.shared.heightFor(entry.getKey())")
+            && figures.contains("NpcMath.billboard(feet, heightM, pose, model, shownTurn)"));
+        expect("GL figures follow the current anchors (drag, Undo)", true, figures.contains("entry.getValue().getPose().getTranslation()")
+            && body(vision, "void restoreNpc(").contains("npcAnchors.put(npcId, anchor)"));
     }
 
     private static void uprightSizes() {
@@ -209,14 +229,13 @@ public final class ArGpuCheck {
         expect("the pane's fit is the frame's (window for GL)", true, body(page, "private PictureFit shownFit(").contains("frame.fitIn(width, height, 0, digitalZoom(frame))"));
         expect("floating box overlay uses the frame's fit", true, read("src/local/pcphone/CameraPreview.java").contains("shown.fitIn(width, height, border, 1f)"));
         expect("GL uses the same fit with the window", true, read("src/local/pcphone/ArGlRenderer.java").contains("PictureFit.shown(width, height, 0, pictureWidth, pictureHeight, shown, screen.zoom)"));
-        expect("ARCore's view holds the whole texture for the hit test", true, body(read("src/local/pcphone/ArVision.java"), "private void applyDisplayGeometry(").contains("GlGeometry.uprightSize(textureWidth, textureHeight, geometryTurn)"));
+        expect("ARCore's view holds the whole texture for the hit test", true, body(read("src/local/pcphone/ArVision.java"), "private void followDisplay(").contains("GlGeometry.uprightSize(textureWidth, textureHeight,"));
     }
 
     private static void outlineOnlyWhileMovable() {
         String stage = read("src/local/pcphone/NpcStage.java");
         expect("outlined only while placing (movable, not fixed)", true, body(stage, "private void changed(").contains("outlinedNow = placing() ? movableId : NONE;"));
-        expect("placing excludes fixed", true, body(stage, "boolean placing(").contains("movable() && !locked"));
-        expect("fix updates the outline state", true, body(stage, "void fix(").contains("locked = true;") && body(stage, "void fix(").contains("changed();"));
+        expect("fix is final: the figure is no longer movable, so no outline", true, body(stage, "void fix(").contains("forgetMovable();") && body(stage, "void fix(").contains("changed();"));
         String vision = read("src/local/pcphone/ArVision.java");
         String figures = body(vision, "private List<ArGlRenderer.Figure> figures(");
         expect("GL figure outlined from the stage each frame", true, figures.contains("NpcStage.shared.outlined(entry.getKey())"));
@@ -241,7 +260,7 @@ public final class ArGpuCheck {
         String draw = body(vision, "private void drawGpu(");
         expect("figures through the CPU image's camera model", true, body(vision, "private List<ArGlRenderer.Figure> figures(").contains("NpcMath.billboard(feet, heightM, pose, model, shownTurn)"));
         expect("no ARCore projection matrix any more", false, vision.contains("getProjectionMatrix"));
-        expect("display rotation honoured", true, body(vision, "private void applyDisplayGeometry(").contains("session.setDisplayGeometry(rotation, size[0], size[1])"));
+        expect("display rotation honoured", true, body(vision, "private void followDisplay(").contains("session.setDisplayGeometry(degrees / 90, size[0], size[1])"));
         expect("GL preview takes no CPU image", false, draw.contains("acquireCameraImage") || body(vision, "private void publishGpu(").contains("acquireCameraImage"));
         expect("CPU image only for pictures and the CPU fallback", 2, count(vision, "frame.acquireCameraImage()"));
         expect("loop uses the GL publish when GL draws", true, body(vision, "private void loop(").contains("publishGpu(camera, tracking)"));

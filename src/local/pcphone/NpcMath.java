@@ -193,18 +193,23 @@ final class NpcMath {
 
     // Whether a point falls inside a sprite rectangle from spriteCorners, in the same pixels.
     static boolean covers(float[] corners, double x, double y) {
+        return coversNear(corners, x, y, 0);
+    }
+
+    // As covers, with a margin (in the same pixels) around the sprite's rectangle.
+    static boolean coversNear(float[] corners, double x, double y, double margin) {
         double acrossX = corners[2] - corners[0];
         double acrossY = corners[3] - corners[1];
         double upX = corners[4] - corners[0];
         double upY = corners[5] - corners[1];
-        double acrossSquared = acrossX * acrossX + acrossY * acrossY;
-        double upSquared = upX * upX + upY * upY;
-        if (acrossSquared <= 0 || upSquared <= 0) {
+        double width = Math.sqrt(acrossX * acrossX + acrossY * acrossY);
+        double height = Math.sqrt(upX * upX + upY * upY);
+        if (width <= 0 || height <= 0) {
             return false;
         }
-        double across = ((x - corners[0]) * acrossX + (y - corners[1]) * acrossY) / acrossSquared;
-        double along = ((x - corners[0]) * upX + (y - corners[1]) * upY) / upSquared;
-        return across >= 0 && across <= 1 && along >= 0 && along <= 1;
+        double across = ((x - corners[0]) * acrossX + (y - corners[1]) * acrossY) / width;
+        double along = ((x - corners[0]) * upX + (y - corners[1]) * upY) / height;
+        return across >= -margin && across <= width + margin && along >= -margin && along <= height + margin;
     }
 
     // Compass-like angle (0..360) of the camera around the figure on the ground plane.

@@ -2,7 +2,6 @@ package local.pcphone;
 
 import android.content.Context;
 import android.graphics.SurfaceTexture;
-import android.view.Display;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
@@ -33,7 +32,6 @@ final class ArScreen implements TextureView.SurfaceTextureListener {
     }
 
     static final Set<ArScreen> live = new CopyOnWriteArraySet<>();
-    static volatile int displayRotation = Surface.ROTATION_0;
 
     final TextureView view;
     final boolean countsShown;
@@ -101,22 +99,5 @@ final class ArScreen implements TextureView.SurfaceTextureListener {
     private void resized(int newWidth, int newHeight) {
         width = newWidth;
         height = newHeight;
-        Display display = view.getDisplay();
-        if (display != null) {
-            displayRotation = display.getRotation();
-        }
-    }
-
-    static int degrees(int surfaceRotation) {
-        switch (surfaceRotation) {
-            case Surface.ROTATION_90:
-                return 90;
-            case Surface.ROTATION_180:
-                return 180;
-            case Surface.ROTATION_270:
-                return 270;
-            default:
-                return 0;
-        }
     }
 }

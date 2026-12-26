@@ -150,10 +150,10 @@ public final class NpcCheck {
         expect("result goes to the cut-out", true, body(page, "protected void onActivityResult(").contains("NpcStage.shared.upload(data.getData())"));
         String pane = body(page, "private View cameraPane()");
         expect("button in the pane column", true, pane.contains("buttons.addButton(npcButton);"));
-        expect("eight buttons in the column", 8, count(pane, "buttons.addButton("));
+        expect("nine buttons in the column", 9, count(pane, "buttons.addButton("));
         expect("the column counts its own buttons", false, page.contains("PANE_BUTTONS"));
         expect("thumbnail tray in the pane", true, pane.contains("cameraPane.addView(npcTray()"));
-        expect("X discards the waiting figure", true, body(page, "private View npcTray()").contains("NpcStage.shared.discardPending()"));
+        expect("X discards the current figure", true, body(page, "private View npcTray()").contains("NpcStage.shared.discardCurrent()"));
         String manifest = read("AndroidManifest.xml");
         expect("no new permission", 13, count(manifest, "<uses-permission "));
         expect("no storage permission", false, manifest.contains("READ_MEDIA_IMAGES") || manifest.contains("READ_EXTERNAL_STORAGE") || manifest.contains("MANAGE_EXTERNAL_STORAGE"));
@@ -202,11 +202,13 @@ public final class NpcCheck {
         expect("a tap with a waiting figure places it", true, tap.contains("NpcStage.shared.placeAt(across, down, frame.rotation)"));
         expect("otherwise it focuses as before", true, tap.contains("focusAt(x, y)"));
         expect("pane point mapped through the shown (zoomed) picture fit", true, tap.contains("shownFit(cameraView.getWidth(), cameraView.getHeight())"));
-        expect("long press removes", true, body(page, "private void longPressOnPicture(").contains("NpcStage.shared.removeAt("));
+        expect("a long press does nothing", false, page.contains("longPressOnPicture(") || read("src/local/pcphone/NpcStage.java").contains("boolean removeAt("));
         String stage = read("src/local/pcphone/NpcStage.java");
         String place = body(stage, "boolean placeAt(");
-        expect("upright point turned to the AR image", true, place.contains("ArMath.uprightToSensor(across, down, turn)"));
-        expect("asks the AR session", true, place.contains("CameraService.npcPlace("));
+        String anchor = body(stage, "private boolean anchorAt(");
+        expect("upright point turned to the AR image", true, place.contains("anchorAt(figure, across, down, turn)")
+            && anchor.contains("ArMath.uprightToSensor(across, down, turn)"));
+        expect("asks the AR session", true, anchor.contains("CameraService.npcPlace("));
         expect("no Scan frame hint any more", false, stage.contains("Scan frame (AR)"));
         expect("tap before tracking is kept", true, place.contains("view == null || !view.tracking") && place.contains("tapWaiting = new double[] {across, down, turn};"));
         String arChanged = body(stage, "void arChanged()");
@@ -269,7 +271,7 @@ public final class NpcCheck {
         expect("npc height", true, NpcCommand.handles("npc height 1.8"));
         expect("not npcx", false, NpcCommand.handles("npcx"));
         String command = read("src/local/pcphone/NpcCommand.java");
-        expect("clear removes waiting and placed", true, command.contains("stage.discardPending();\n                stage.clearPlaced("));
+        expect("clear removes waiting and placed", true, command.contains("stage.discardCurrent();\n                stage.clearPlaced("));
         expect("height default 1.7 m", true, read("src/local/pcphone/NpcStage.java").contains("DEFAULT_HEIGHT_M = 1.7"));
     }
 

@@ -54,6 +54,8 @@ public class ConversationActivity extends Activity {
     private static final int GREEN = Color.parseColor("#43D17A");
     private static final int GREY = Color.parseColor("#6B6B80");
     private static final int BUTTON_RED = 0xFFC62828;
+    private static final int ERASER_TINT = 0x80C62828;
+    private static final int ERASER_RING = 0xCCE57373;
     private static final int USER_BUBBLE = Color.parseColor("#2E4A7A");
     // Chosen in the chat-width mockup (W3_CLAUDE_FULL): Claude's bubbles may use the whole chat width, the user's 80%.
     private static final float CLAUDE_MAX_SHARE = 1f;
@@ -92,7 +94,6 @@ public class ConversationActivity extends Activity {
     private static final int PANE_BUTTON_MIN_GAP_DP = 4;
     private static final int TOUCH_TARGET_DP = 48;
     private static final String FIX_TEXT = "\u2713 Fix here";
-    private static final String FIXED_TEXT = "\uD83D\uDD12 Fixed \u00B7 tap to move";
     private static final long ZOOM_LABEL_MS = 900;
     private static final int PANE_RING_DP = 3;
     private static final int PANE_RING = 0xFFFFD400;
@@ -112,11 +113,16 @@ public class ConversationActivity extends Activity {
     private PaneButtonColumn paneButtons;
     private View rotateButton;
     private View fullscreenButton;
+    private View eraserButton;
+    private LinearLayout undoBar;
+    private final Runnable hideUndoBar = this::hideUndoBar;
     private GlyphView fullscreenIcon;
     private final PaneFullscreen fullscreen = new PaneFullscreen();
     private TextView npcFix;
     private TextView zoomLabel;
     private final PaneZoom paneZoom = new PaneZoom();
+    private final FigurePinch figurePinch = new FigurePinch();
+    private final FigureDrag figureDrag = new FigureDrag();
     private final android.graphics.Matrix pictureMatrix = new android.graphics.Matrix();
     private LinearLayout npcTray;
     private ImageView npcThumb;
@@ -130,6 +136,7 @@ public class ConversationActivity extends Activity {
     private boolean canSend;
     private SessionDirectory.Session shownSession;
     private String viewedOfflineId;
+    private String startingDetachedId;
     private LinearLayout readOnlyBar;
     private TextView readOnlyText;
     private TextView readOnlyBack;
@@ -529,7 +536,7 @@ public class ConversationActivity extends Activity {
         }
     }
 
-    // Shown instead of the input row while an offline conversation is open for reading (O1_OFFLINE_SECTION).
+    // Shown above the input row while an offline conversation is open (O1_OFFLINE_SECTION); what is sent there queues.
     private View readOnlyBar() {
         readOnlyBar = new LinearLayout(this);
         readOnlyBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -610,7 +617,8 @@ public class ConversationActivity extends Activity {
 
     // The header shows only the connection; whether the AI is busy is shown as typing dots in the chat.
     private void showPresence(SessionDirectory.Session session) {
-        presence.setText(session == null ? "" : session.green ? "Connected" : "Offline");
+        presence.setText(session == null ? "" : session.green ? "Connected"
+            : SessionDirectory.detached(session.id) ? "No Claude" : "Offline");
         presence.setTextColor(HINT);
     }
 
@@ -735,19 +743,78 @@ public class ConversationActivity extends Activity {
         fullscreenButton = roundButton(fullscreenIcon, "Camera full screen");
         fullscreenButton.setOnClickListener(view -> toggleFullscreen());
         buttons.addButton(fullscreenButton);
+        buttons.addButton(eraserButton());
         FrameLayout.LayoutParams right = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         right.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
         right.setMarginEnd(dp(12));
         cameraPane.addView(buttons, right);
         cameraPane.addView(npcTray(), npcTrayPlace());
         cameraPane.addView(npcFixButton(), npcFixPlace(false));
+        cameraPane.addView(undoBar(), npcFixPlace(false));
         cameraPane.addView(zoomLabel(), zoomLabelPlace());
         cameraPane.addView(arBadge(), arBadgePlace());
         showRotateButton();
         return cameraPane;
     }
 
-    // While a placed figure follows taps: a red "Fix here" pill; once fixed, a dark chip that makes it movable again.
+    // Placement T1: the last button of the column, only while a figure exists, tinted red as a destructive action.
+    private View eraserButton() {
+        GlyphView icon = new GlyphView(this);
+        icon.setGlyph(GlyphView.Glyph.ERASER);
+        eraserButton = roundButton(icon, "Remove figure");
+        GradientDrawable tint = new GradientDrawable();
+        tint.setShape(GradientDrawable.OVAL);
+        tint.setColor(ERASER_TINT);
+        tint.setStroke(dp(1), ERASER_RING);
+        eraserButton.setBackground(tint);
+        eraserButton.setOnClickListener(view -> removeFigure());
+        eraserButton.setVisibility(View.GONE);
+        return eraserButton;
+    }
+
+    // Behaviour C1: the figure goes at once and "Figure removed · Undo" shows for FigureUndo.WINDOW_MS.
+    private void removeFigure() {
+        if (!NpcStage.shared.removeFigure(System.currentTimeMillis())) {
+            return;
+        }
+        undoBar.setVisibility(View.VISIBLE);
+        undoBar.removeCallbacks(hideUndoBar);
+        undoBar.postDelayed(hideUndoBar, FigureUndo.WINDOW_MS);
+    }
+
+    private void hideUndoBar() {
+        undoBar.removeCallbacks(hideUndoBar);
+        undoBar.setVisibility(View.GONE);
+        NpcStage.shared.forgetUndo();
+    }
+
+    private View undoBar() {
+        undoBar = new LinearLayout(this);
+        undoBar.setOrientation(LinearLayout.HORIZONTAL);
+        undoBar.setGravity(Gravity.CENTER_VERTICAL);
+        undoBar.setPadding(dp(16), 0, dp(4), 0);
+        GradientDrawable look = new GradientDrawable();
+        look.setColor(0xE0202030);
+        look.setCornerRadius(dp(TOUCH_TARGET_DP / 2));
+        undoBar.setBackground(look);
+        undoBar.addView(text(NpcStage.REMOVED_TEXT + " \u00B7", 14, Color.WHITE));
+        TextView undo = text("Undo", 15, Color.parseColor("#FFB4A9"));
+        undo.setGravity(Gravity.CENTER);
+        undo.setMinHeight(dp(TOUCH_TARGET_DP));
+        undo.setMinWidth(dp(TOUCH_TARGET_DP));
+        undo.setPadding(dp(12), 0, dp(12), 0);
+        undo.setContentDescription("Undo remove figure");
+        undo.setOnClickListener(view -> {
+            undoBar.removeCallbacks(hideUndoBar);
+            undoBar.setVisibility(View.GONE);
+            NpcStage.shared.undoRemove(System.currentTimeMillis());
+        });
+        undoBar.addView(undo);
+        undoBar.setVisibility(View.GONE);
+        return undoBar;
+    }
+
+    // While a placed figure follows drags: a red "Fix here" pill; once fixed nothing shows.
     private View npcFixButton() {
         npcFix = text(FIX_TEXT, 15, Color.WHITE);
         npcFix.setGravity(Gravity.CENTER);
@@ -755,13 +822,12 @@ public class ConversationActivity extends Activity {
         npcFix.setMinWidth(dp(TOUCH_TARGET_DP));
         npcFix.setPadding(dp(20), 0, dp(20), 0);
         npcFix.setVisibility(View.GONE);
-        npcFix.setOnClickListener(view -> {
-            if (NpcStage.shared.fixed()) {
-                NpcStage.shared.unlock();
-            } else {
-                NpcStage.shared.fix();
-            }
-        });
+        npcFix.setContentDescription("Fix the figure here");
+        GradientDrawable look = new GradientDrawable();
+        look.setColor(BUTTON_RED);
+        look.setCornerRadius(dp(TOUCH_TARGET_DP / 2));
+        npcFix.setBackground(look);
+        npcFix.setOnClickListener(view -> NpcStage.shared.fix());
         return npcFix;
     }
 
@@ -773,21 +839,11 @@ public class ConversationActivity extends Activity {
     }
 
     private void showNpcFix(boolean trayShown) {
-        NpcStage stage = NpcStage.shared;
-        boolean placing = stage.placing();
-        boolean fixed = stage.fixed();
-        npcFix.setVisibility(placing || fixed ? View.VISIBLE : View.GONE);
-        if (!placing && !fixed) {
+        boolean placing = NpcStage.shared.placing();
+        npcFix.setVisibility(placing ? View.VISIBLE : View.GONE);
+        if (!placing) {
             return;
         }
-        npcFix.setText(fixed ? FIXED_TEXT : FIX_TEXT);
-        npcFix.setTextSize(fixed ? 14 : 15);
-        npcFix.setContentDescription(fixed ? "Figure fixed, tap to move it again" : "Fix the figure here");
-        GradientDrawable look = new GradientDrawable();
-        look.setColor(fixed ? 0xA6000000 : BUTTON_RED);
-        look.setCornerRadius(dp(TOUCH_TARGET_DP / 2));
-        npcFix.setBackground(look);
-        npcFix.setPadding(dp(fixed ? 16 : 20), 0, dp(fixed ? 16 : 20), 0);
         FrameLayout.LayoutParams place = (FrameLayout.LayoutParams) npcFix.getLayoutParams();
         int bottom = npcFixPlace(trayShown).bottomMargin;
         if (place.bottomMargin != bottom) {
@@ -796,7 +852,7 @@ public class ConversationActivity extends Activity {
         }
     }
 
-    // A small transient zoom label at the pane's top centre while pinching.
+    // A small transient label at the pane's top centre while pinching: the zoom, or the figure's height.
     private View zoomLabel() {
         zoomLabel = text("", 12, Color.WHITE);
         GradientDrawable chip = new GradientDrawable();
@@ -816,50 +872,112 @@ public class ConversationActivity extends Activity {
         return place;
     }
 
-    private void flashZoomLabel() {
-        zoomLabel.setText(PaneZoom.label(paneZoom.zoom()));
+    private void flashZoomLabel(String text) {
+        zoomLabel.setText(text);
         zoomLabel.animate().cancel();
         zoomLabel.setAlpha(1f);
         zoomLabel.animate().alpha(0f).setStartDelay(ZOOM_LABEL_MS).setDuration(300).start();
     }
 
-    // Two fingers zoom; a touch that had two fingers is never a tap or a long press, so a pinch cannot move a figure.
+    // Two fingers zoom, or while a figure is being placed set its height; a touch that had two fingers is never a tap,
+    // or a drag. While placing, one finger that starts on or near the figure drags it; a drag is never a tap. A long
+    // press does nothing.
     private void touchOnPicture(MotionEvent motion) {
         switch (motion.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 paneZoom.fingerDown();
+                grabFigure(motion.getX(), motion.getY());
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
+                if (figureDrag.secondFinger()) {
+                    NpcStage.shared.dragEnd();
+                }
                 if (motion.getPointerCount() == 2) {
-                    paneZoom.pinchStart(span(motion));
+                    pinchStart(span(motion));
                 }
                 break;
             case MotionEvent.ACTION_MOVE:
-                if (motion.getPointerCount() >= 2 && paneZoom.pinchMove(span(motion))) {
+                if (motion.getPointerCount() == 1 && !paneZoom.pinched()
+                    && figureDrag.move(motion.getX(), motion.getY(), android.view.ViewConfiguration.get(this).getScaledTouchSlop())) {
+                    dragFigureTo(motion.getX(), motion.getY());
+                } else if (motion.getPointerCount() >= 2 && figurePinch.active()) {
+                    figureHeightChanged(figurePinch.heightFor(span(motion)));
+                } else if (motion.getPointerCount() >= 2 && paneZoom.pinchMove(span(motion))) {
                     zoomChanged();
                 }
                 break;
             case MotionEvent.ACTION_POINTER_UP:
                 if (motion.getPointerCount() == 2) {
-                    paneZoom.pinchEnd();
+                    pinchEnd();
                 }
                 break;
             case MotionEvent.ACTION_UP:
+                if (figureDrag.end()) {
+                    NpcStage.shared.dragEnd();
+                    break;
+                }
                 if (paneZoom.pinched()) {
                     break;
                 }
                 if (motion.getEventTime() - motion.getDownTime() < LONG_PRESS_MS) {
                     tapOnPicture(motion.getX(), motion.getY());
-                } else {
-                    longPressOnPicture(motion.getX(), motion.getY());
                 }
                 break;
             case MotionEvent.ACTION_CANCEL:
-                paneZoom.pinchEnd();
+                if (figureDrag.end()) {
+                    NpcStage.shared.dragEnd();
+                }
+                pinchEnd();
                 break;
             default:
                 break;
         }
+    }
+
+    private void grabFigure(float x, float y) {
+        PreviewFrame frame = shownFrame;
+        PictureFit fit = frame == null || !NpcStage.shared.placing() ? null : shownFit(cameraView.getWidth(), cameraView.getHeight());
+        if (fit == null) {
+            figureDrag.down(x, y, 0, 0, null);
+            return;
+        }
+        double across = fit.across(x);
+        double down = fit.down(y);
+        figureDrag.down(x, y, across, down,
+            NpcStage.shared.movableFeetAt(across, down, frame.picture.getWidth(), frame.picture.getHeight()));
+    }
+
+    // The finger point goes back through the zoom to the picture, as for a tap; the figure keeps its offset to it.
+    private void dragFigureTo(float x, float y) {
+        PreviewFrame frame = shownFrame;
+        PictureFit fit = frame == null ? null : shownFit(cameraView.getWidth(), cameraView.getHeight());
+        if (fit == null) {
+            return;
+        }
+        double[] feet = figureDrag.feetFor(fit.across(x), fit.down(y));
+        NpcStage.shared.dragTo(feet[0], feet[1], frame.rotation);
+    }
+
+    private void pinchStart(float span) {
+        if (NpcStage.shared.placing()) {
+            paneZoom.pinchElsewhere();
+            figurePinch.start(NpcStage.shared.movableHeightM(), span);
+        } else {
+            paneZoom.pinchStart(span);
+        }
+    }
+
+    private void pinchEnd() {
+        paneZoom.pinchEnd();
+        if (figurePinch.end()) {
+            NpcStage.shared.movableHeightDone();
+        }
+    }
+
+    private void figureHeightChanged(double metres) {
+        NpcStage.shared.setMovableHeight(metres);
+        cameraDrawing.invalidate();
+        flashZoomLabel(FigurePinch.label(NpcStage.shared.movableHeightM()));
     }
 
     private static float span(MotionEvent motion) {
@@ -869,7 +987,7 @@ public class ConversationActivity extends Activity {
     private void zoomChanged() {
         CameraService.setPinchZoom(paneZoom.zoom());
         showZoomed();
-        flashZoomLabel();
+        flashZoomLabel(PaneZoom.label(paneZoom.zoom()));
     }
 
     // AR frames are zoomed here around the pane's centre; Camera2 frames arrive zoomed by the camera.
@@ -904,10 +1022,10 @@ public class ConversationActivity extends Activity {
         }
     }
 
-    // Two states: portrait and landscape; auto-rotate is ignored while one is chosen.
+    // Two states: portrait and landscape, each following the phone to either of its two sides (a 180 degree flip).
     private void toggleOrientation() {
         boolean landscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
-        setRequestedOrientation(landscape ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        setRequestedOrientation(landscape ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         AppLog.info("conversation page asks for " + (landscape ? "portrait" : "landscape"));
     }
 
@@ -981,7 +1099,7 @@ public class ConversationActivity extends Activity {
         dot.setColor(0xE0000000);
         discard.setBackground(dot);
         discard.setContentDescription("Discard the figure");
-        discard.setOnClickListener(view -> NpcStage.shared.discardPending());
+        discard.setOnClickListener(view -> NpcStage.shared.discardCurrent());
         npcDiscard = discard;
         thumbHolder.addView(discard, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP | Gravity.END));
         npcTray.addView(thumbHolder, new LinearLayout.LayoutParams(dp(NPC_THUMB_DP), dp(NPC_THUMB_DP)));
@@ -1033,16 +1151,25 @@ public class ConversationActivity extends Activity {
             return;
         }
         NpcStage stage = NpcStage.shared;
-        android.graphics.Bitmap waiting = stage.pendingPicture();
+        android.graphics.Bitmap waiting = stage.trayPicture();
         String message = stage.message();
         boolean cutting = stage.state() == NpcStage.State.CUTTING;
-        npcTray.setVisibility(waiting != null || cutting || !message.isEmpty() ? View.VISIBLE : View.GONE);
-        ((View) npcThumb.getParent()).setVisibility(waiting != null ? View.VISIBLE : View.GONE);
+        boolean discardable = stage.discardable();
+        npcTray.setVisibility(discardable || cutting || !message.isEmpty() ? View.VISIBLE : View.GONE);
+        ((View) npcThumb.getParent()).setVisibility(discardable ? View.VISIBLE : View.GONE);
         npcThumb.setImageBitmap(waiting);
-        npcDiscard.setVisibility(waiting != null ? View.VISIBLE : View.GONE);
+        npcDiscard.setVisibility(discardable ? View.VISIBLE : View.GONE);
         npcText.setText(message);
         npcText.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
         showNpcFix(npcTray.getVisibility() == View.VISIBLE);
+        boolean figure = stage.hasFigure();
+        if ((eraserButton.getVisibility() == View.VISIBLE) != figure) {
+            eraserButton.setVisibility(figure ? View.VISIBLE : View.GONE);
+            paneButtons.requestLayout();
+        }
+        if (figure && undoBar.getVisibility() == View.VISIBLE) {
+            hideUndoBar();
+        }
         cameraDrawing.invalidate();
     }
 
@@ -1076,8 +1203,8 @@ public class ConversationActivity extends Activity {
         NpcStage.shared.upload(data.getData());
     }
 
-    // With a figure waiting, a tap places it there; with a placed figure not yet fixed, a tap moves it there; otherwise
-    // a tap focuses, as before. The pane point goes back through the zoom to the picture.
+    // With a figure waiting, a tap places it there; otherwise a tap focuses, also while a placed figure can still be
+    // dragged. The pane point goes back through the zoom to the picture.
     private void tapOnPicture(float x, float y) {
         PreviewFrame frame = shownFrame;
         if (frame != null && NpcStage.shared.takesTaps()) {
@@ -1089,17 +1216,6 @@ public class ConversationActivity extends Activity {
             }
         }
         focusAt(x, y);
-    }
-
-    private void longPressOnPicture(float x, float y) {
-        PreviewFrame frame = shownFrame;
-        if (frame == null) {
-            return;
-        }
-        PictureFit fit = shownFit(cameraView.getWidth(), cameraView.getHeight());
-        if (fit != null) {
-            NpcStage.shared.removeAt(fit.across(x), fit.down(y), frame.width, frame.height);
-        }
     }
 
     // The same service actions as the floating panel's vision and translation buttons.
@@ -1211,7 +1327,7 @@ public class ConversationActivity extends Activity {
             return;
         }
         jumpToBottomOnce = true;
-        send("chat-send " + (reply == null ? text : reply.line(text)));
+        sendChat(SessionDirectory.MAIN_CHAT, reply == null ? text : reply.line(text));
         input.setText("");
         drafts.save(shownSession.id, "");
         history = null;
@@ -1295,6 +1411,7 @@ public class ConversationActivity extends Activity {
         TextView heading = text("Conversations", 14, HINT);
         heading.setPadding(dp(20), dp(8), dp(20), dp(8));
         menu.addView(heading);
+        menu.addView(newConversationButton());
         menuSessions = new LinearLayout(this);
         menuSessions.setOrientation(LinearLayout.VERTICAL);
         ScrollView sessionsScroll = new ScrollView(this);
@@ -1317,19 +1434,62 @@ public class ConversationActivity extends Activity {
         return menu;
     }
 
-    // Tapping an offline chat only shows it: selecting an offline tab is dropped at once (SessionDirectory.refreshSelection).
+    private View newConversationButton() {
+        TextView button = text("+  New conversation", 16, TEXT);
+        button.setGravity(Gravity.CENTER);
+        button.setContentDescription("New conversation");
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(BUTTON_RED);
+        pill.setCornerRadius(dp(24));
+        button.setBackground(pill);
+        button.setOnClickListener(view -> NewConversationSheet.show(this, suggestedConversationName(), this::startDetached));
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        place.setMargins(dp(16), dp(4), dp(16), dp(8));
+        button.setLayoutParams(place);
+        return button;
+    }
+
+    private String suggestedConversationName() {
+        List<String> names = new ArrayList<>();
+        for (SessionDirectory.Session session : VoiceService.sessionsNow) {
+            names.add(session.name);
+        }
+        return SessionDirectory.suggestedName(names);
+    }
+
+    // The page picks the id, so the new conversation shows as soon as the service has it.
+    private void startDetached(String name) {
+        String id = SessionDirectory.DETACHED_PREFIX + java.util.UUID.randomUUID().toString().substring(0, 8);
+        startingDetachedId = id;
+        viewedOfflineId = id;
+        jumpToBottomOnce = true;
+        startForegroundService(new Intent(this, VoiceService.class)
+            .setAction(VoiceService.ACTION_NEW_CONVERSATION)
+            .putExtra(VoiceService.EXTRA_SESSION_ID, id)
+            .putExtra(VoiceService.EXTRA_NAME, name));
+        slideMenu(false);
+    }
+
+    // Tapping an offline chat shows it and aims typed and spoken turns at it while nothing is selected (they queue
+    // there); selecting an offline tab is dropped at once (SessionDirectory.refreshSelection). With nothing selected
+    // the page shows where turns go now: the conversation picked last, else the offline notes.
     private void refresh() {
         List<SessionDirectory.Session> sessions = VoiceService.sessionsNow;
         menuSessions.removeAllViews();
         SessionDirectory.Session selected = null;
         SessionDirectory.Session viewed = null;
+        SessionDirectory.Session offlineTarget = null;
         boolean anyOpen = false;
         List<SessionDirectory.Session> offline = new java.util.ArrayList<>();
+        List<SessionDirectory.Session> notLinked = new java.util.ArrayList<>();
         for (SessionDirectory.Session session : sessions) {
+            boolean detached = SessionDirectory.detached(session.id);
             if (session.green) {
                 menuSessions.addView(sessionRow(session));
                 anyOpen = true;
-            } else if (!session.messages.isEmpty()) {
+            } else if (detached && (!session.messages.isEmpty() || !SessionDirectory.OFFLINE_NOTES.equals(session.id))) {
+                notLinked.add(session);
+            } else if (!detached && !session.messages.isEmpty()) {
                 offline.add(session);
             }
             if (session.selected) {
@@ -1338,31 +1498,51 @@ public class ConversationActivity extends Activity {
             if (!session.green && session.id.equals(viewedOfflineId)) {
                 viewed = session;
             }
+            if (session.id.equals(VoiceService.offlineTargetNow)) {
+                offlineTarget = session;
+            }
+        }
+        if (offlineTarget == null) {
+            offlineTarget = new SessionDirectory.Session(SessionDirectory.OFFLINE_NOTES, SessionDirectory.OFFLINE_NOTES_NAME, 0);
         }
         if (!anyOpen) {
             TextView none = text(VoiceService.running ? "No Termux tab with Claude is connected." : "PC Phone is stopped.", 14, HINT);
             none.setPadding(dp(20), dp(8), dp(20), dp(8));
             menuSessions.addView(none);
         }
-        if (!offline.isEmpty()) {
-            TextView heading = text("Offline", 12, HINT);
-            heading.setPadding(dp(20), dp(16), dp(20), dp(4));
-            menuSessions.addView(heading);
-            for (SessionDirectory.Session session : offline) {
-                menuSessions.addView(sessionRow(session));
-            }
+        addMenuSection("Not linked", notLinked);
+        addMenuSection("Offline", offline);
+        if (viewed != null && viewed.id.equals(startingDetachedId)) {
+            startingDetachedId = null;
         }
-        if (viewed == null) {
+        if (viewed == null && (viewedOfflineId == null || !viewedOfflineId.equals(startingDetachedId))) {
             viewedOfflineId = null;
         }
-        showConversation(viewed != null ? viewed : selected);
-        boolean reading = viewed != null;
+        SessionDirectory.Session shown = viewed != null ? viewed : selected != null ? selected : offlineTarget;
+        showConversation(shown);
         String voiceName = selected != null && selected.green ? selected.name : null;
-        readOnlyText.setText(voiceName == null ? "This tab is offline. Read only."
-            : "This tab is offline. Read only; the voice stays with " + voiceName + ".");
+        String waits = SessionDirectory.OFFLINE_NOTES.equals(shown.id)
+            ? "Offline notes. Not tied to a Claude tab: nothing here is sent."
+            : SessionDirectory.detached(shown.id)
+            ? "Not linked to a Claude tab: nothing here is sent. Link it from the menu (long press) when a tab connects."
+            : "This tab is offline. Messages wait until it connects.";
+        readOnlyText.setText(voiceName == null ? waits : waits + " The voice stays with " + voiceName + ".");
         readOnlyBack.setText(voiceName == null ? "Close" : "Back to " + voiceName);
-        readOnlyBar.setVisibility(reading ? View.VISIBLE : View.GONE);
-        inputRowView.setVisibility(reading ? View.GONE : View.VISIBLE);
+        readOnlyBack.setVisibility(viewed != null ? View.VISIBLE : View.GONE);
+        readOnlyBar.setVisibility(!shown.green ? View.VISIBLE : View.GONE);
+        inputRowView.setVisibility(View.VISIBLE);
+    }
+
+    private void addMenuSection(String title, List<SessionDirectory.Session> rows) {
+        if (rows.isEmpty()) {
+            return;
+        }
+        TextView heading = text(title, 12, HINT);
+        heading.setPadding(dp(20), dp(16), dp(20), dp(4));
+        menuSessions.addView(heading);
+        for (SessionDirectory.Session session : rows) {
+            menuSessions.addView(sessionRow(session));
+        }
     }
 
     private void showConversation(SessionDirectory.Session session) {
@@ -1391,9 +1571,10 @@ public class ConversationActivity extends Activity {
             restoreDrafts(session);
         }
         title.setText(session == null ? "No conversation selected" : session.name);
-        canSend = session != null && session.green;
+        canSend = session != null;
         input.setEnabled(canSend);
-        input.setHint(canSend ? "Message" : session == null ? "No conversation selected" : "Conversation offline");
+        input.setHint(session == null ? "No conversation selected" : session.green ? "Message"
+            : SessionDirectory.detached(session.id) ? "Note (not sent)" : "Message (queued)");
         sendButton.setAlpha(canSend ? 1f : 0.35f);
         addStateIcons(titleIcons, session != null && session.green);
         showPresence(session);
@@ -1508,8 +1689,10 @@ public class ConversationActivity extends Activity {
             SelectableText.apply(body, tap, part -> replyTo(message, part));
         }
         String note = DateUtils.formatDateTime(this, message.atMs, DateUtils.FORMAT_SHOW_TIME);
-        if (fromUser && !message.delivered && !message.deleted()) {
-            note += "  not delivered yet";
+        if (fromUser && message.queued && !message.deleted()) {
+            note += "  \uD83D\uDD52 queued";
+        } else if (fromUser && !message.delivered && !message.deleted()) {
+            note += message.neverSent || shownSession != null && SessionDirectory.detached(shownSession.id) ? "  not sent" : "  not delivered yet";
         }
         if (!fromUser && !message.spoken && !message.deleted()) {
             note += "  not spoken";
@@ -1701,8 +1884,10 @@ public class ConversationActivity extends Activity {
             SelectableText.apply(body, tap, null);
         }
         String note = clock(message.atMs);
-        if (fromUser && !message.delivered && !message.deleted()) {
-            note += "  not delivered yet";
+        if (fromUser && message.queued && !message.deleted()) {
+            note += "  \uD83D\uDD52 queued";
+        } else if (fromUser && !message.delivered && !message.deleted()) {
+            note += message.neverSent || shownSession != null && SessionDirectory.detached(shownSession.id) ? "  not sent" : "  not delivered yet";
         }
         holder.addView(metaRow(note, message));
         return holder;
@@ -1764,7 +1949,7 @@ public class ConversationActivity extends Activity {
         if (text.isEmpty() || !canSend) {
             return;
         }
-        send("chat-thread " + parentId + " " + text);
+        sendChat(parentId, text);
         field.setText("");
         drafts.saveThread(shownSession.id, parentId, "");
     }
@@ -1847,7 +2032,8 @@ public class ConversationActivity extends Activity {
         labels.setPadding(dp(14), 0, 0, 0);
         labels.addView(text(session.name, 16, TEXT));
         CharSequence when = DateUtils.getRelativeTimeSpanString(session.lastSeenMs, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS);
-        labels.addView(text(session.green ? "connected" : "offline, " + when, 12, HINT));
+        labels.addView(text(session.green ? "connected" : SessionDirectory.detached(session.id) ? "not linked, no Claude"
+            : "offline, " + when, 12, HINT));
         row.addView(labels);
         row.setOnClickListener(view -> {
             if (session.green) {
@@ -1855,6 +2041,9 @@ public class ConversationActivity extends Activity {
                 send("select " + session.id);
             } else {
                 viewedOfflineId = session.id;
+                startForegroundService(new Intent(this, VoiceService.class)
+                    .setAction(VoiceService.ACTION_PICK_OFFLINE)
+                    .putExtra(VoiceService.EXTRA_SESSION_ID, session.id));
                 refresh();
             }
             slideMenu(false);
@@ -1866,20 +2055,59 @@ public class ConversationActivity extends Activity {
         return row;
     }
 
-    // Rename and Delete are the user's only: the service takes them as intents, never as protocol commands.
+    // Rename, Delete and Link are the user's only: the service takes them as intents, never as protocol commands.
     private void showConversationActions(View anchor, SessionDirectory.Session session) {
         PopupMenu actions = new PopupMenu(this, anchor);
         actions.getMenu().add(0, 1, 0, "Rename");
         actions.getMenu().add(0, 2, 1, session.green ? "Delete (only when offline)" : "Delete").setEnabled(!session.green);
+        List<SessionDirectory.Session> tabs = linkableTabs(session);
+        for (int i = 0; i < tabs.size(); i++) {
+            actions.getMenu().add(0, 3 + i, 2 + i, "Link to " + tabs.get(i).name);
+        }
         actions.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == 1) {
                 askNewName(session);
-            } else {
+            } else if (item.getItemId() == 2) {
                 confirmDeleteConversation(session);
+            } else {
+                linkConversation(session, tabs.get(item.getItemId() - 3));
             }
             return true;
         });
         actions.show();
+    }
+
+    // A detached conversation (not the offline notes) can be linked to a connected tab that has taken no link yet.
+    private List<SessionDirectory.Session> linkableTabs(SessionDirectory.Session session) {
+        List<SessionDirectory.Session> tabs = new ArrayList<>();
+        if (!session.id.startsWith(SessionDirectory.DETACHED_PREFIX)) {
+            return tabs;
+        }
+        for (SessionDirectory.Session tab : VoiceService.sessionsNow) {
+            if (tab.green && !tab.linked && !SessionDirectory.detached(tab.id)) {
+                tabs.add(tab);
+            }
+        }
+        return tabs;
+    }
+
+    private void linkConversation(SessionDirectory.Session session, SessionDirectory.Session tab) {
+        new AlertDialog.Builder(this)
+            .setTitle("Link to " + tab.name)
+            .setMessage("From now on, what you write in " + session.name + " goes to " + tab.name
+                + ". The earlier messages stay in the chat and are not sent.")
+            .setPositiveButton("Link", (shown, button) -> {
+                if (session.id.equals(viewedOfflineId)) {
+                    viewedOfflineId = null;
+                }
+                startForegroundService(new Intent(this, VoiceService.class)
+                    .setAction(VoiceService.ACTION_LINK_CONVERSATION)
+                    .putExtra(VoiceService.EXTRA_SESSION_ID, session.id)
+                    .putExtra(VoiceService.EXTRA_TAB_ID, tab.id));
+                slideMenu(false);
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private void askNewName(SessionDirectory.Session session) {
@@ -1957,6 +2185,15 @@ public class ConversationActivity extends Activity {
         AppLog.info("conversation page: Exit");
         startService(new Intent(this, VoiceService.class).setAction(VoiceService.ACTION_STOP));
         finishAndRemoveTask();
+    }
+
+    // Always to the conversation shown, so a turn never lands in another tab; without a connected AI it is queued there.
+    private void sendChat(long threadOf, String text) {
+        startForegroundService(new Intent(this, VoiceService.class)
+            .setAction(VoiceService.ACTION_SEND_TYPED)
+            .putExtra(VoiceService.EXTRA_SESSION_ID, shownSession.id)
+            .putExtra(VoiceService.EXTRA_THREAD, threadOf)
+            .putExtra(VoiceService.EXTRA_TEXT, text));
     }
 
     private void send(String line) {

@@ -44,7 +44,7 @@ public final class ScrollToBottomCheck {
         expect("a tap scrolls smoothly", true, page.contains("messagesScroll.smoothScrollTo("));
         expect("it is re-evaluated on scroll", true, page.contains("setOnScrollChangeListener((view, x, y, oldX, oldY) -> updateScrollButton())"));
         expect("reading history keeps the place on a redraw", true, page.contains("|| readingHistory;"));
-        expect("sending jumps back to the bottom", true, page.contains("jumpToBottomOnce = true;\n        send(\"chat-send "));
+        expect("sending jumps back to the bottom", true, page.contains("jumpToBottomOnce = true;\n        sendChat("));
         String glyphs = read("src/local/pcphone/GlyphView.java");
         expect("the glyph is drawn", true, glyphs.contains("drawChevronDown(canvas);"));
     }

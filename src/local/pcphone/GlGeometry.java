@@ -9,12 +9,6 @@ final class GlGeometry {
     private GlGeometry() {
     }
 
-    // The display rotation (0, 90, 180, 270 degrees) that makes ARCore turn the picture by turn: ARCore turns the
-    // back camera's image by the sensor orientation minus the display rotation.
-    static int turnForDisplay(int sensorOrientation, int displayRotationDegrees) {
-        return ((sensorOrientation - displayRotationDegrees) % 360 + 360) % 360;
-    }
-
     // The upright picture's width and height for an image of this size turned by turn.
     static int[] uprightSize(int imageWidth, int imageHeight, int turn) {
         boolean sideways = turn % 180 != 0;

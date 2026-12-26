@@ -209,6 +209,59 @@ sees it in `pcphone sessions`. **Delete** asks once and then removes the convers
 Only offline (grey) conversations can be deleted: close the tab first. A scheduled job still reaches a renamed
 session by its automatic name. Neither has a protocol command; only the user can do it.
 
+### Offline input and the queue
+
+You can type, talk and use the camera and sound switches without an AI connected. The input row shows for every
+conversation, also an offline (grey) one.
+
+- **A conversation of a Claude tab whose session is offline**: what you type or say there shows in the chat at once,
+  marked `🕒 queued` under the bubble. It is kept on the phone (also through an app restart or a reboot) and delivered
+  in the order written to that same tab, and only to it, when it runs `pcphone listen` again. It arrives as the usual
+  line with the time it was written in front: `[queued at 2026-12-26 14:05] [typed] text`, the same with
+  `[thread:42]` for a thread reply, or `[queued at ...] text` for speech. Once the tab acknowledges it the marker
+  goes. Delivery is at least once: every new `pcphone listen` gets all turns not acknowledged yet, an already reading
+  listen is not given the same turn twice, and an acknowledged turn is never sent again. A turn handed over but not
+  acknowledged when the tab went away waits in the queue again. Deleting a queued message, deleting the conversation
+  or clearing the history drops it.
+- **Where a turn goes**: to the conversation the page shows. With nothing selected the page shows the conversation
+  selected last (or the offline tab you opened from the menu), and spoken turns go there too.
+- **No conversation at all**: turns land in **Offline notes**, a conversation tied to no Claude tab. They show in
+  the chat marked `not sent` and are never delivered to any session: if no one listens, they are just gone.
+
+### New conversation (detached)
+
+The red **+ New conversation** button at the top of the conversation menu, above the list, starts a conversation tied
+to no Claude tab:
+
+- **Start**: the button opens a sheet with a name field, prefilled with a suggestion (`Conversation 1`, `Conversation
+  2`, ... the lowest number not in use), and the keyboard. **Start** (or the keyboard's Done) creates it, shows it and
+  closes the menu; **Cancel** does nothing. An empty name takes the suggestion; a name already in use (any conversation,
+  case ignored) gets a number, as in `Kitchen 2`.
+- **Writing in it**: you can type and talk there as in Offline notes. Turns show marked `not sent`, the title shows the
+  name with a grey dot and **No Claude**, and nothing is ever queued or delivered later: if no one listens, it is gone.
+  As for an offline tab you open from the menu, typed turns go to the conversation shown, and spoken turns go there
+  while no connected tab is selected (with one selected, the voice stays with that tab).
+- **In the menu**: detached conversations have their own section, **Not linked**, between the connected tabs and the
+  Offline section, also while they are still empty. Offline notes is listed there too once it holds a message; it
+  behaves like any other detached conversation, except that it is created by itself and cannot be linked.
+- **Link to a tab**: long press a detached conversation; the menu offers **Link to NAME** for each connected Claude tab
+  that has not taken a link yet, then asks to confirm. Linking moves the conversation into that tab's conversation: its
+  earlier messages stay in the chat, in time order, still marked `not sent`, and are **never delivered**; only what you
+  write afterwards reaches the tab. The tab keeps the conversation's name (Rename, Automatic name gives the tab title
+  back) and becomes the selected conversation, as a tap on its row would. A tab takes one link.
+- **Rename and Delete**: the usual long press menu. Clear history removes detached conversations like other offline
+  ones.
+- **Kept**: detached conversations are saved with the other conversations (`conversations.txt`) and survive a restart;
+  the automatic limit of 30 conversations never drops them. `pcphone sessions` marks them `detached`.
+
+`pcphone status` shows `queued_messages`, the number of waiting turns per conversation, and `pcphone sessions` adds
+`N queued` to each conversation that has some.
+
+**Privacy rule change**: the microphone no longer switches off when no AI is attached or the selected tab goes
+offline. While it is on without an AI, speech is transcribed on the phone (offline whisper) and queued as above, and on
+the car route the call link stays open for the microphone. The call guard still stops listening during a phone call,
+and switching to another conversation still turns the microphone off.
+
 ## Camera
 
 While the camera view is on (the eye on the floating panel, or the camera pane on the conversation page), the
@@ -422,7 +475,8 @@ How to use it:
 1. Open a conversation and turn the camera on (the eye), so the camera pane shows.
 2. Tap the figure button (a person with a plus, last in the pane's column) and pick a photo in Android's photo picker.
 3. The photo is cut out on the phone: the most salient subject (usually the person) on a transparent background,
-   trimmed to its edges. A thumbnail appears at the pane's bottom left with an X to discard it; the chip beside it
+   trimmed to its edges. A thumbnail appears at the pane's bottom left with an X to discard it (the X stays while the
+   figure is cut out, waits and is being placed, not once it is fixed); the chip beside it
    reads "Cutting out...". At the same moment AR starts by itself: the small "AR" at the pane's top right turns green
    and the chip at the top left reads "AR starting — move the phone slowly".
 4. Move the phone slowly over a lit, textured spot until the chip reads "AR tracking" and the tray reads "Tap a spot to
@@ -431,31 +485,45 @@ How to use it:
    1.7 m tall by default, and stays put while you walk around; it leaves the picture when you turn away and comes back
    when you turn back. A tap made while AR is still starting is kept (the latest one counts) and placed as soon as AR
    tracks.
-6. Placing: the new figure has a thin dashed yellow outline and a red "✓ Fix here" button shows at the bottom centre
-   of the pane. Every tap on the picture now moves the figure to that spot (a new AR anchor; no new cut-out, nothing
-   uploaded).
-7. Tap "✓ Fix here" to fix it: taps no longer move it (they focus the camera again), the outline goes and the button
-   becomes a small dark chip "🔒 Fixed · tap to move". Tap the chip to make it movable again.
-8. Long press on a placed figure removes it, fixed or not.
-9. Pinch with two fingers on the picture to zoom (1x to 4x); a small "2.0x" label shows while pinching and fades. A
-   pinch never counts as a tap, so it never places or moves a figure. There are no zoom buttons.
-10. The button with a phone and a curved arrow turns the conversation page to landscape; tap
-    it again for portrait. While one is chosen, auto-rotate is ignored. The camera, AR and the figure stay through the
+6. Placing: the new figure has a thin dashed yellow outline, the tray reads "Drag to move, pinch to resize, then Fix
+   here" and a red "✓ Fix here" button shows at the bottom centre of the pane. Put one finger on or near the figure
+   and drag: it slides along the floor under the finger, keeping its offset to the finger, re-anchored with ARCore
+   about once per AR frame (no new cut-out, nothing uploaded). A plain tap no longer moves it (a tap focuses the
+   camera). Pinch with two fingers to make the figure taller or shorter (0.2 m to 5 m, in step with the fingers'
+   distance; its feet stay put, it grows upward); a small "1.7 m" label shows while pinching and fades. The height
+   belongs to that figure; `pcphone npc height M` only sets the height new figures start with.
+   A second finger ends a drag, and a pinch never turns into a drag.
+7. Tap "✓ Fix here" to fix it, for good: it can no longer be dragged or sized, a pinch zooms the camera again, the
+   outline goes and nothing shows at the bottom of the pane.
+8. The eraser (an eraser block over a short line, on a red tinted circle, "Remove figure") is the last button of the
+   pane's column, after full screen, and shows only while a figure exists (waiting, being placed or fixed). A tap
+   removes the figure at once (its anchor goes; AR stops when nothing else wants it) and a bar "Figure removed ·
+   Undo" shows at the bottom centre for 5 s. Undo brings the figure back with its height and its placing or fixed
+   state, anchored at the same spot while AR still tracks; if AR stopped meanwhile it comes back waiting to be placed
+   and the tray says "AR stopped: tap a spot to place the figure again". A long press on the picture does nothing.
+9. When no figure is being placed, pinch with two fingers on the picture to zoom (1x to 4x); a small "2.0x" label shows
+   while pinching and fades. A pinch never counts as a tap, so it never places or moves a figure. There are no zoom
+   buttons.
+10. The button with a phone and a curved arrow turns the conversation page to landscape; tap it again for portrait.
+    Within the chosen one the page follows the phone to either side (turn it over and the page flips 180 degrees),
+    even with auto-rotate off. The camera picture, the figures, the vision boxes, the draw API shapes and taps follow
+    the screen's actual rotation, so the picture is never upside down. The camera, AR and the figure stay through the
     turn. In a low landscape pane the buttons wrap into two or three columns.
-11. The last button in the pane's column (four corners pointing out) makes the camera pane fill the whole screen,
+11. The full screen button (four corners pointing out, last in the pane's column but for the eraser) makes the camera pane fill the whole screen,
     edge to edge: the title bar, the chat list, the input row and Android's status and navigation bars go (a swipe
     from an edge shows the bars briefly). The pane's buttons, the AR chip and corner symbol, the tray, "Fix here", the
-    zoom label, vision boxes and draw API shapes stay, laid out for the bigger pane, and taps, pinch and long press
+    zoom label, vision boxes and draw API shapes stay, laid out for the bigger pane, and taps, drags and pinch
     work as before. The button then shows four corners pointing in; tap it, or use Back, to return to the page (Back
     in full screen only does that). The camera starts inside the page as before. Full screen ends by itself when the
     camera turns off, the conversation changes or the keyboard shows. It is only a layout change: the camera, AR and
     the figures carry on, and the rotate button works in both views.
 
-One figure is movable at a time: the latest placed one. Picking a new photo while it is still movable replaces it (it
-goes at once); a fixed figure stays where it is, for good, and the new one becomes the movable one once placed.
+One figure at a time: picking a new photo replaces the placed figure at once, also a fixed one. Ways to remove a
+figure: the eraser, the tray's X (while it is cut out, waits or is being placed), a new photo, `pcphone npc clear`,
+and the camera turning off or the conversation or session ending.
 
 AR runs while a figure is being cut out, waits to be placed or stands placed. It stops when the last figure is
-discarded (X), removed (long press) or cleared (`pcphone npc clear`), when the camera turns off and when the
+discarded (X), erased, replaced by a new photo or cleared (`pcphone npc clear`), when the camera turns off and when the
 conversation or session ends, unless Scan frame with the AR switch on (AR vision, parked) still wants it. If ARCore
 cannot run, the tray reads "AR not available: ..." and the figure cannot be placed. Above walking speed AR pauses
 ("AR paused — moving fast") and placed figures go.
@@ -474,20 +542,33 @@ How it works:
   only in memory; nothing is written to a file (an older build's `cache/npc` folder is removed once at start).
 - Placing: the tap's point in the picture goes to ARCore's CPU image, then ARCore's hit test there (depth point,
   feature point or plane); failing that, the depth image around that pixel; failing that, 2 m along the ray. An
-  anchor is made at that point (the feet). A move does the same for the same figure: the new anchor replaces the old
-  one, which is detached. The app log has `npc placed`, `npc moved`, `npc fixed` and `npc movable again`.
-- Zoom: outside AR the pinch goes to the camera (Camera2 `CONTROL_ZOOM_RATIO` from API 30, else a centred
+  anchor is made at that point (the feet). A drag does the same for the same figure at the finger's point (`FigureDrag`):
+  one placement is in flight at a time and the newest finger point waits for it, so moves follow the AR frames; each new
+  anchor replaces the old one, which is detached. The app log has `npc placed`, `npc dragged id=N moves=M` and one
+  `npc moved` for the final spot, `npc height id=N m=H (pinch)`, `npc fixed`, `npc removed id=N (eraser)` and
+  `npc undo id=N: ...`.
+- Zoom: while no figure is being placed (then the pinch sizes the figure, `FigurePinch`), outside AR the pinch goes to the camera (Camera2 `CONTROL_ZOOM_RATIO` from API 30, else a centred
   `SCALER_CROP_REGION`), times the tele lens's own zoom and within the camera's range; pictures for the AI are zoomed
   the same way. In AR, ARCore owns a fixed lens, so the pane zooms the picture digitally around its centre and draws
   the figures, vision boxes and draw API shapes with the same transform; a tap is mapped back through it before it
   places or moves a figure. The AR chip stays in the visible top-left corner. The zoom goes back to 1x when the
   pane's camera goes off. The floating camera pane shows the Camera2 zoom too, but has no pinch of its own.
 - Rotation: the conversation page handles orientation changes itself (`configChanges` in the manifest), so it is not
-  recreated; the camera and AR run in the camera service anyway, and the figures live in `NpcStage`.
+  recreated; the camera and AR run in the camera service anyway, and the figures live in `NpcStage`. The rotate button
+  asks for `SCREEN_ORIENTATION_SENSOR_LANDSCAPE` or `SCREEN_ORIENTATION_SENSOR_PORTRAIT`. While the camera service
+  runs, `DisplayTurn` keeps the display's rotation (`Display.getRotation`) current with a `DisplayListener`, which also
+  sees a 180 degree flip (that changes no screen size and calls no `onConfigurationChanged`). The preview picture, in AR
+  and from Camera2, in the chat pane and the floating camera box, is turned by the camera's sensor orientation minus
+  the display rotation (the Camera2 formula), so it stands upright on the screen; the overlay, the figures and tap
+  mapping use the same turn. In AR, `session.setDisplayGeometry` follows the display rotation before each update (with
+  a view the size of the camera image turned that way, or with GL of the GPU texture turned that way); the GL picture,
+  its window and the figures use the same turn. Pictures for the AI keep their turn from the phone's
+  orientation sensor, upright to gravity. The app log has `display rotation N` and `ar display geometry rotation N`.
+  A change of the picture's turn clears the draw API's camera shapes, as before.
 - Drawing (GPU path): the camera picture and the figures are drawn by OpenGL ES on the AR thread, into a TextureView in
   the chat camera pane and in the floating camera box (`ArScreen`, `ArGlRenderer`). ARCore writes the camera into an
-  external (OES) texture (`setCameraTextureName`). The overlay, the taps, long press and the figures all work on the
-  upright CPU image with its own camera model (`getImageIntrinsics`), as in the CPU path. The GPU texture can have
+  external (OES) texture (`setCameraTextureName`). The overlay, the taps, drags, the eraser and the figures all work on
+  the upright CPU image with its own camera model (`getImageIntrinsics`), as in the CPU path. The GPU texture can have
   another shape and field of view than the CPU image (on the S21+ a 1920x1080 texture with a 640x480 image: the texture
   keeps the sensor's full width but crops its height). So `transformCoordinates2d` (image to texture) gives where the
   CPU image's corners lie in the texture, the texture's corners in the image follow by inverting that (affine) mapping,
@@ -495,23 +576,25 @@ How it works:
   gives for its corners (image to texture), cut to 0..1 so the texture is never sampled outside itself. The window fills
   the pane at one scale both ways (cropped at the pane's edges, no bars, no stretching); pinch zoom enlarges it around
   the pane's centre. That rectangle (`PreviewFrame.fitIn`, `PictureFit.shown` with the window) is the one the Canvas
-  overlay and the taps use, so chips, Fix, the AR symbol, the zoom label, vision boxes, draw API shapes, tap to place or
-  move and long press to remove stay on the Canvas on top, unchanged. ARCore's display geometry follows the display
-  rotation and has the upright texture's shape, so every tap on the window lies inside ARCore's view for the hit test.
-  The log has `ar gpu window turn=... rotation=... image WxH texture WxH window L,T-R,B uv_outside=...` on every change
-  (`uv_outside` is how far ARCore's texture coordinates went past 0..1 before the cut; about 0 is expected). Each placed
-  figure is a flat sprite facing the screen, with no perspective: its feet and a point its height straight above them
-  are projected with the CPU image's camera model; the sprite stands with its bottom centre on the feet, as tall as the
-  feet-to-head distance on screen, as wide as the cut-out's shape gives, upright along world up as the camera sees it at
-  the picture's centre (so its sides are vertical unless the phone is rolled, and then they lean with the room). Long
-  press tests the same rectangle. The movable figure (placed, not fixed) gets a dashed yellow edge measured in screen
-  pixels; a fixed one has none (`ar gpu outline id=N|none` in the log when that changes). The CPU image is taken only
-  for interval pictures and the camera button's AR frame; placing still uses ARCore's hit test and depth. A camera
-  config whose texture has the CPU image's shape is chosen when there is one (then the window is the whole picture).
-  Depth stays on; a depth texture for occlusion can later be one more input of the figure program.
+  overlay and the taps use, so chips, Fix, the AR symbol, the zoom label, vision boxes, draw API shapes, tap to place,
+  drag to move and the eraser stay on the Canvas on top, unchanged. ARCore's display geometry follows the display
+  rotation (`DisplayTurn`) and has the upright texture's shape, so every tap on the window lies inside ARCore's view for
+  the hit test. The log has `ar gpu window turn=... rotation=... image WxH texture WxH window L,T-R,B uv_outside=...` on
+  every change (`uv_outside` is how far ARCore's texture coordinates went past 0..1 before the cut; about 0 is
+  expected). Each placed figure is a flat sprite facing the screen, with no perspective: its feet and a point its height
+  straight above them are projected with the CPU image's camera model; the sprite stands with its bottom centre on the
+  feet, as tall as the feet-to-head distance on screen (the figure's own height, which a pinch sets while placing), as
+  wide as the cut-out's shape gives, upright along world up as the camera sees it at the picture's centre (so its sides
+  are vertical unless the phone is rolled, and then they lean with the room). A drag grabs the same rectangle (with a
+  margin), and an Undo re-anchors the figure, which GL then draws at the new anchor. The movable figure (placed, not yet
+  fixed) gets a dashed yellow edge measured in screen pixels; a fixed one has none (`ar gpu outline id=N|none` in the
+  log when that changes). The CPU image is taken only for interval pictures and the camera button's AR frame; placing
+  still uses ARCore's hit test and depth. A camera config whose texture has the CPU image's shape is chosen when there
+  is one (then the window is the whole picture). Depth stays on; a depth texture for occlusion can later be one more
+  input of the figure program.
 - Fallback: when the GL context cannot draw on screen or its programs fail, or screens keep failing while AR runs, the
   log has `ar gpu off, CPU picture path: <why>` and AR feeds the panes as before: each frame's CPU image turned upright
-  (by gravity) as a bitmap, fitted whole in the pane, and the overlay draws each figure as the same flat sprite on the
+  (with the display rotation) as a bitmap, fitted whole in the pane, and the overlay draws each figure as the same flat sprite on the
   Canvas. Faded while tracking is lost in both paths.
 - Views: each figure keeps a list of pictures by angle around it (0 degrees: the side seen when it was placed); the
   overlay picks the one nearest the camera's current angle. There is one view for now; more can be made ahead of time.
@@ -523,23 +606,28 @@ How it works:
 - Transient: the waiting figure and the placed ones go when the conversation changes, the app
   quits or the camera turns off; placed ones also go whenever AR ends.
 
-Commands: `pcphone npc status|clear|height M`. Status fields: `npc_pending`, `npc_placed`, `npc_cutout_ms` (also in
-`pcphone status`), plus `npc_height_m`, `npc_state`, `npc_message`, `npc_movable` (a placed figure that taps can move
-or unlock), `npc_locked` (it is fixed), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fills the screen) in
-`pcphone npc status`.
+Commands: `pcphone npc status|clear|height M` (`height` sets the height new figures start with, 0.1 to 10 m).
+Status fields: `npc_pending`, `npc_placed`, `npc_cutout_ms` (also in `pcphone status`), plus `npc_height_m` (the
+height of the figure being placed, else of the latest placed one, else the starting height), `npc_default_height_m`
+(the starting height), `npc_state`, `npc_message`, `npc_movable` (a placed figure that drags and pinches still move and
+size), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fills the screen) in `pcphone npc status`.
 
 Performance: every 10 s while AR runs, beside the `ar heap MB` line, the app log has
-`ar perf fps shown=S updates=U ms avg/max update=A/M picture=A/M (n=N) draw=A/M (n=N) gl=A/M (n=N) cpu=P% of one core (C cores)`:
+`ar perf fps shown=S updates=U frames=F ms avg/max update=A/M picture=A/M (n=N) draw=A/M (n=N) gl=A/M (n=N) cpu=P% of one core (C cores)`:
 AR frames shown in the chat pane per second (GL frames swapped into it, or CPU bitmaps set), `session.update` calls
-per second, the time per call of `session.update`, of the CPU picture path (camera image to NV21 to the upright
-bitmap handed to the panes; 0 on the GPU path), of the pane's Canvas overlay draw and of the GL draw into all shown
-panes, and the app's whole process CPU time over the interval as a share of one core (100% is one core fully busy;
-it can go above 100). `pcphone npc status` shows the latest interval as `ar_fps`, `ar_update_fps`, `ar_cpu_pct`,
-`ar_ms_update`, `ar_ms_picture`, `ar_ms_draw` and `ar_ms_gl` (averages; they keep their last values after AR ends),
-plus `ar_preview` (`gl`, `cpu` or `off`: how AR's picture reaches the panes now).
+per second, camera frames with a new timestamp per second (only these are processed), the time per call of
+`session.update`, of the CPU picture path (camera image to NV21 to the upright bitmap handed to the panes; 0 on the
+GPU path), of the pane's Canvas overlay draw and of the GL draw into all shown panes, and the app's whole process CPU
+time over the interval as a share of one core (100% is one core fully busy; it can go above 100). The AR loop is paced
+to the camera (`ArPace`): an update that returns the same camera timestamp as the last one gets no work (no picture,
+no publish, no GL draw), and the loop sleeps until about 1 ms before the next frame is due (the interval learned from
+the timestamps, at least 2 ms), so `updates` should come close to `frames`. `pcphone npc status` shows the latest
+interval as `ar_fps`, `ar_update_fps`, `ar_frame_fps`, `ar_cpu_pct`, `ar_ms_update`, `ar_ms_picture`, `ar_ms_draw` and
+`ar_ms_gl` (averages; they keep their last values after AR ends), plus `ar_preview` (`gl`, `cpu` or `off`: how AR's
+picture reaches the panes now).
 
-Known limits: one figure per upload; only the latest placed figure can be moved; the cut-out keeps every salient thing in
-busy pictures; feet go where you tap, so tap the floor; the figure is flat (a billboard), with no shadow or occlusion;
+Known limits: one figure per upload; only the latest placed figure can be moved or sized, and only until it is fixed; the cut-out keeps every salient thing in
+busy pictures; feet go where you tap or drag, so aim at the floor; the figure is flat (a billboard), with no shadow or occlusion;
 the APK grows by about 176 MB (model) plus the runtime, and the model takes about as much again in the app's files.
 
 ## Checks
