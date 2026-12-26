@@ -691,6 +691,20 @@ final class SessionDirectory {
         }
     }
 
+    // Every stored image a message or one of its earlier versions shows; the image folder keeps only these.
+    Set<String> storedImages() {
+        Set<String> hashes = new HashSet<>();
+        for (Session session : sessions.values()) {
+            for (Message message : session.messages) {
+                hashes.addAll(ChatImages.storedHashes(message.text));
+                for (Version version : message.earlier) {
+                    hashes.addAll(ChatImages.storedHashes(version.text));
+                }
+            }
+        }
+        return hashes;
+    }
+
     List<Session> newestFirst(long now) {
         List<Session> copies = new ArrayList<>();
         for (Session session : sessions.values()) {

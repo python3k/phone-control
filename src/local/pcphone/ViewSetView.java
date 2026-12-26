@@ -1,0 +1,255 @@
+package local.pcphone;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+// A set of views of one figure in a chat bubble, one at a time: swipe sideways (or tap an arrow) to walk around it, tap
+// the picture for the full-screen viewer, which swipes through the same set. Under the picture the view's label and
+// its place in the set. The picture area keeps the first view's shape, so the bubble does not jump while turning.
+final class ViewSetView extends LinearLayout {
+
+    private static final int CAPTION = Color.parseColor("#8A8AA8");
+    private static final int ARROW = Color.parseColor("#C8C8DC");
+    private static final float MAX_HEIGHT_SHARE = 4f / 3f;
+    private static final float SWIPE_SHARE = 0.15f;
+    private static final int REMEMBERED = 32;
+    private static final Map<String, String> SHOWN = new LinkedHashMap<String, String>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+            return size() > REMEMBERED;
+        }
+    };
+
+    private final ViewSet set;
+    private final String key;
+    private final List<String> hashes = new ArrayList<>();
+    private final Map<Integer, Bitmap> held = new HashMap<>();
+    private final Pane pane;
+    private final TextView label;
+    private final TextView position;
+    private int current;
+
+    ViewSetView(Context context, ViewSet set, String key, float radius) {
+        super(context);
+        this.set = set;
+        this.key = key;
+        setOrientation(VERTICAL);
+        for (ViewSet.Entry entry : set.views) {
+            hashes.add(ChatImages.storedHash(entry.source));
+        }
+        float density = context.getResources().getDisplayMetrics().density;
+        if (!set.title.isEmpty()) {
+            TextView title = new TextView(context);
+            title.setText(set.title);
+            title.setTextColor(Color.WHITE);
+            title.setTextSize(15f);
+            LayoutParams below = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            below.bottomMargin = Math.round(4 * density);
+            addView(title, below);
+        }
+        pane = new Pane(context, radius, firstAspect(context));
+        addView(pane, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = arrow(context, "\u2039", -1);
+        label = small(context);
+        label.setGravity(Gravity.CENTER);
+        position = small(context);
+        TextView forward = arrow(context, "\u203A", 1);
+        row.addView(back);
+        row.addView(label, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(position);
+        row.addView(forward);
+        LayoutParams under = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        under.topMargin = Math.round(2 * density);
+        addView(row, under);
+        show(set.indexOfSource(key == null ? null : SHOWN.get(key)));
+    }
+
+    private void show(int index) {
+        current = index;
+        if (key != null) {
+            SHOWN.put(key, set.views.get(index).source);
+        }
+        List<Integer> window = ViewSet.window(index, set.views.size());
+        held.keySet().retainAll(window);
+        Bitmap shown = held.get(index);
+        String hash = hashes.get(index);
+        if (shown == null && hash != null) {
+            shown = ViewSetBitmaps.now(getContext(), hash);
+            if (shown != null) {
+                held.put(index, shown);
+            }
+        }
+        pane.show(shown);
+        for (int neighbour : window) {
+            String neighbourHash = hashes.get(neighbour);
+            if (neighbour != index && neighbourHash != null && !held.containsKey(neighbour)) {
+                ViewSetBitmaps.prefetch(getContext(), neighbourHash, bitmap -> {
+                    if (ViewSet.window(current, set.views.size()).contains(neighbour)) {
+                        held.put(neighbour, bitmap);
+                    }
+                });
+            }
+        }
+        String words = set.views.get(index).label;
+        label.setText(shown == null ? (words.isEmpty() ? "" : words + "  ") + "(could not be shown)" : words);
+        position.setText(ViewSet.position(index, set.views.size()));
+        pane.setContentDescription(words.isEmpty() ? ViewSet.position(index, set.views.size()) : words);
+    }
+
+    private void turn(int by) {
+        show(ViewSet.step(current, by, set.views.size()));
+    }
+
+    private void openViewer() {
+        List<String> labels = new ArrayList<>();
+        for (ViewSet.Entry entry : set.views) {
+            labels.add(entry.label);
+        }
+        ImageViewer.showSet(getContext(), hashes, labels, current, this::show);
+    }
+
+    private float firstAspect(Context context) {
+        for (String hash : hashes) {
+            float aspect = hash == null ? 0f : ViewSetBitmaps.aspect(context, hash);
+            if (aspect > 0f) {
+                return aspect;
+            }
+        }
+        return 1f;
+    }
+
+    private TextView arrow(Context context, String glyph, int by) {
+        TextView view = new TextView(context);
+        view.setText(glyph);
+        view.setTextColor(ARROW);
+        view.setTextSize(22f);
+        float density = context.getResources().getDisplayMetrics().density;
+        view.setPadding(Math.round(12 * density), 0, Math.round(12 * density), Math.round(2 * density));
+        view.setContentDescription(by < 0 ? "previous view" : "next view");
+        view.setOnClickListener(tapped -> turn(by));
+        return view;
+    }
+
+    private static TextView small(Context context) {
+        TextView view = new TextView(context);
+        view.setTextColor(CAPTION);
+        view.setTextSize(12f);
+        return view;
+    }
+
+    private final class Pane extends View {
+
+        private final float radius;
+        private final float aspect;
+        private final float density;
+        private final int slop;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Paint missing = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Matrix matrix = new Matrix();
+        private final RectF shown = new RectF();
+        private Bitmap bitmap;
+        private float downX;
+        private float downY;
+        private boolean dragging;
+
+        Pane(Context context, float radius, float aspect) {
+            super(context);
+            this.radius = radius;
+            this.aspect = aspect;
+            this.density = context.getResources().getDisplayMetrics().density;
+            this.slop = ViewConfiguration.get(context).getScaledTouchSlop();
+            missing.setColor(Color.parseColor("#2A2A3A"));
+            setClickable(true);
+        }
+
+        void show(Bitmap next) {
+            bitmap = next;
+            paint.setShader(next == null ? null : new BitmapShader(next, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+            invalidate();
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int width = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED ? Math.round(280 * density) : MeasureSpec.getSize(widthMeasureSpec);
+            setMeasuredDimension(width, Math.round(Math.min(width / aspect, width * MAX_HEIGHT_SHARE)));
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            float dx = event.getX() - downX;
+            float dy = event.getY() - downY;
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = event.getX();
+                    downY = event.getY();
+                    dragging = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (!dragging && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) {
+                        dragging = true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    int step = ViewSet.swipeStep(dx, dy, getWidth() * SWIPE_SHARE);
+                    if (step != 0) {
+                        turn(step);
+                    } else if (!dragging && Math.abs(dx) <= slop && Math.abs(dy) <= slop) {
+                        performClick();
+                    }
+                    dragging = false;
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    dragging = false;
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        @Override
+        public boolean performClick() {
+            super.performClick();
+            openViewer();
+            return true;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (bitmap == null) {
+                shown.set(0, 0, getWidth(), getHeight());
+                canvas.drawRoundRect(shown, radius, radius, missing);
+                return;
+            }
+            float scale = Math.min(getWidth() / (float) bitmap.getWidth(), getHeight() / (float) bitmap.getHeight());
+            float width = bitmap.getWidth() * scale;
+            float height = bitmap.getHeight() * scale;
+            shown.set((getWidth() - width) / 2f, (getHeight() - height) / 2f, (getWidth() + width) / 2f, (getHeight() + height) / 2f);
+            matrix.setScale(scale, scale);
+            matrix.postTranslate(shown.left, shown.top);
+            paint.getShader().setLocalMatrix(matrix);
+            canvas.drawRoundRect(shown, radius, radius, paint);
+        }
+    }
+}

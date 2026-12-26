@@ -4,7 +4,7 @@ const DRAW_VALUE_OPTIONS = ['--target', '--ttl', '--fade', '--color', '--width',
 const DRAW_FLAGS = ['--hand', '--add'];
 const JOB_OPTIONS = ['title', 'session', 'prompt', 'at', 'repeat', 'time', 'days', 'day', 'cron'];
 
-const PORT = 47321;
+const PORT = Number(process.env.PCPHONE_PORT) || 47321;
 const HOST = '127.0.0.1';
 const RECONNECT_DELAY_MS = 2000;
 const SAY_LIMIT_MS = 120 * 1000;
@@ -13,6 +13,12 @@ const VISION_DIR = '/tmp/pcphone-camera/vision';
 const VISION_KEEP = 3;
 const CAMERA_KEEP_DEFAULT = 30;
 const LOG_FOLLOW_EVERY_MS = 1000;
+const IMAGE_LIMIT = 4;
+const IMAGE_BYTES_LIMIT = 8 * 1024 * 1024;
+const IMAGE_CHUNK_BYTES = 48 * 1024;
+const VIEWS_IMAGE_LIMIT = 48;
+const VIEWS_BYTES_LIMIT = 24 * 1024 * 1024;
+const VIEWS_FENCE = /^```\s*views\s*$/i;
 
 const [command, ...rest] = process.argv.slice(2);
 
@@ -22,8 +28,8 @@ const SCREEN_COMMANDS = ['tap', 'swipe', 'back', 'home', 'recents', 'notificatio
 const usage = [
   'pcphone listen [--once] [--timeout SECONDS]   print each phrase as a line of text (a turn the user typed or said while this tab had no AI comes when it listens again, oldest first, as [queued at YYYY-MM-DD HH:MM] before the usual line), and [conversation renamed by the user: NAME] when the user renames it; while this is the selected session, also one [vision] {json} line per vision queue item, one at a time (not with --once): {id, kind interval|snapshot|translate, file, width, height, translate, target, waiting, known:[{id,label,kind,text,box}], texts (translate), rules}; answer each with vision-result or vision-skip',
   'pcphone events [--timeout SECONDS]            print every event as JSON',
-  'pcphone say TEXT... [--spoken EXPLANATION] [--plain] [--thread ID]   show TEXT in the chat (markdown: headings, bold, lists, tables, code, links; TEXT - reads it from stdin) and speak it while a voice call is on; with --spoken the voice says only EXPLANATION (a short spoken explanation, never markup read out); --plain sends plain text; --thread ID answers in the thread of message ID (a turn typed there arrives as [typed] [thread:ID] text); prints spoke, stopped or why not spoken, then on a second line "id N", the new message\'s id',
-  'pcphone edit ID TEXT... [--plain]              replace the text of message ID (an id that pcphone say printed in this same session; only your own messages) in place, without speaking; the chat marks it "edited" and keeps the earlier versions; TEXT - reads it from stdin',
+  'pcphone say TEXT... [--spoken EXPLANATION] [--plain] [--thread ID] [--image PATH]   show TEXT in the chat (markdown: headings, bold, lists, tables, code, links, ```chart blocks, images ![caption](PATH) where PATH is a local PNG, JPEG or WebP file, shown at chat width, tap for full screen; --image PATH adds one image at the end, may repeat; at most ' + IMAGE_LIMIT + ' images and ' + IMAGE_BYTES_LIMIT / (1024 * 1024) + ' MB per message; a ```views block holds a set of views of one figure, one ![label](PATH) per line, optional first line title: TEXT, shown one at a time in one bubble to swipe through, ordered by the angle in the label (90°, 90 deg, 0° from above, 0° from below), else as listed; a message with a set may carry ' + VIEWS_IMAGE_LIMIT + ' images and ' + VIEWS_BYTES_LIMIT / (1024 * 1024) + ' MB; TEXT - reads it from stdin) and speak it while a voice call is on; with --spoken the voice says only EXPLANATION (a short spoken explanation, never markup read out); --plain sends plain text; --thread ID answers in the thread of message ID (a turn typed there arrives as [typed] [thread:ID] text); prints spoke, stopped or why not spoken, then on a second line "id N", the new message\'s id',
+  'pcphone edit ID TEXT... [--plain] [--image PATH]   replace the text of message ID (an id that pcphone say printed in this same session; only your own messages) in place, images as in say (a new ```views block replaces the set, so a set can grow as more views arrive), without speaking; the chat marks it "edited" and keeps the earlier versions; TEXT - reads it from stdin',
   'pcphone stop-speaking                         stop the spoken answer',
   'pcphone sessions [--full]                    list the Claude sessions (green = connected, * = selected; voice goes only to the selected one); --full shows whole ids; a name the user gave in the app wins over the tab title; only the user can rename or delete a conversation, in the app; N queued = turns waiting for that tab to listen again; detached = a conversation the user started in the app, tied to no tab, whose messages are never sent',
   'pcphone tab-id                               this tab\'s id as the app knows it (a resumed Claude session keeps its earlier tab id while that tab is gone)',
@@ -356,7 +362,9 @@ if (command === 'listen' || command === 'events') {
   }
   const plain = rest.includes('--plain') && thread === null;
   const spoken = optionValue('--spoken') || '';
-  const text = messageText(rest, ['--spoken', '--thread'], ['--plain']);
+  const message = withImages(messageText(rest, ['--spoken', '--thread', '--image'], ['--plain']), optionValues(rest, '--image'));
+  const text = message.text;
+  refusePlainImages(message);
   let sayId = null;
   const finishSay = (line) => {
     console.log(line);
@@ -389,6 +397,7 @@ if (command === 'listen' || command === 'events') {
   if (plain) {
     socket.write('say ' + text.replace(/[\r\n]+/g, ' ') + '\n');
   } else {
+    sendImages(socket, message.images);
     socket.write('say-rich ' + Buffer.from(JSON.stringify({ text, spoken, thread: Number(thread || 0), plain: rest.includes('--plain') }), 'utf8').toString('base64') + '\n');
   }
 } else if (command === 'edit') {
@@ -771,17 +780,127 @@ function messageText(args, valueOptions, flags) {
   return text === '-' ? require('fs').readFileSync(0, 'utf8').replace(/\n+$/, '') : text;
 }
 
+function optionValues(args, name) {
+  return args.filter((word, index) => index > 0 && args[index - 1] === name);
+}
+
+// The app cannot read Termux files: each local image ![alt](PATH) outside fenced code or inside a ```views block, and
+// each --image PATH added at the end, becomes ![alt](attachment:N) and its bytes go to the app ahead of the message
+// (sendImages). The same file twice is sent once. Exits with the reason when a file is missing, not an image, or over the limits.
+function withImages(text, extraPaths) {
+  const fs = require('fs');
+  const path = require('path');
+  const files = [];
+  const attach = (source) => {
+    if (/^(chat-image|attachment):/.test(source)) {
+      return source;
+    }
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(source)) {
+      refuseImage('only local image files can be shown, not ' + source);
+    }
+    const file = path.resolve(source.replace(/^~(?=\/|$)/, require('os').homedir()));
+    let index = files.findIndex((known) => known.file === file);
+    if (index === -1) {
+      files.push({ file, bytes: readImage(fs, source, file, fileLimit) });
+      index = files.length - 1;
+    }
+    return 'attachment:' + index;
+  };
+  const fileLimit = text.split('\n').some((line) => VIEWS_FENCE.test(line.trim())) ? VIEWS_BYTES_LIMIT : IMAGE_BYTES_LIMIT;
+  let fenced = false;
+  let inViews = false;
+  let viewsAttached = false;
+  const lines = text.split('\n').map((line) => {
+    if (line.trim().startsWith('```')) {
+      fenced = !fenced;
+      inViews = fenced && VIEWS_FENCE.test(line.trim());
+      return line;
+    }
+    if (fenced && !inViews) {
+      return line;
+    }
+    if (inViews) {
+      return line.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)\s*\)/g, (all, alt, source) => {
+        viewsAttached = true;
+        return '![' + alt + '](' + attach(source) + ')';
+      });
+    }
+    // Inline code (`...`) is left as text: an image written there is an example, not a picture to send.
+    return line.split(/(`[^`]*`)/).map((part, i) => i % 2 === 1 ? part
+      : part.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)\s*\)/g, (all, alt, source) => '![' + alt + '](' + attach(source) + ')')).join('');
+  });
+  const added = extraPaths.map((source) => '![](' + attach(source) + ')');
+  const joined = [lines.join('\n')].concat(added.length ? [added.join('\n')] : []).filter((part) => part !== '').join('\n\n');
+  // A message with a set of views (a ```views block) may carry more images than any other.
+  const imageLimit = viewsAttached ? VIEWS_IMAGE_LIMIT : IMAGE_LIMIT;
+  const bytesLimit = viewsAttached ? VIEWS_BYTES_LIMIT : IMAGE_BYTES_LIMIT;
+  const kind = viewsAttached ? 'message with a set of views' : 'message';
+  if (files.length > imageLimit) {
+    refuseImage('at most ' + imageLimit + ' images per ' + kind + ', this one has ' + files.length);
+  }
+  const total = files.reduce((sum, known) => sum + known.bytes.length, 0);
+  if (total > bytesLimit) {
+    refuseImage('the images are ' + (total / (1024 * 1024)).toFixed(1) + ' MB together, at most ' + bytesLimit / (1024 * 1024) + ' MB per ' + kind + '; make them smaller first');
+  }
+  return { text: joined, images: files.map((known) => known.bytes) };
+}
+
+function readImage(fs, source, file, limit) {
+  let bytes;
+  try {
+    if (!fs.statSync(file).isFile()) {
+      refuseImage('not a file: ' + source);
+    }
+    if (fs.statSync(file).size > limit) {
+      refuseImage(source + ' is larger than ' + limit / (1024 * 1024) + ' MB; make it smaller first');
+    }
+    bytes = fs.readFileSync(file);
+  } catch (error) {
+    refuseImage('cannot read the image ' + source + ' (' + error.code + ')');
+  }
+  const png = bytes.length >= 8 && bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  const jpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const webp = bytes.length >= 12 && bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP';
+  if (!png && !jpeg && !webp) {
+    refuseImage(source + ' is not a PNG, JPEG or WebP image');
+  }
+  return bytes;
+}
+
+function refuseImage(reason) {
+  console.error(reason);
+  process.exit(1);
+}
+
+function refusePlainImages(message) {
+  if (message.images.length && rest.includes('--plain')) {
+    refuseImage('images need rich text; leave out --plain');
+  }
+}
+
+// Each line decodes on its own (whole 3-byte groups) and stays within the app's ImageUpload.MAX_LINE.
+function sendImages(socket, images) {
+  for (const image of images) {
+    for (let offset = 0; offset < image.length; offset += IMAGE_CHUNK_BYTES) {
+      socket.write('image-chunk ' + image.subarray(offset, offset + IMAGE_CHUNK_BYTES).toString('base64') + '\n');
+    }
+    socket.write('image-end\n');
+  }
+}
+
 function editCommand() {
   const id = rest[0];
   if (!/^\d+$/.test(id || '')) {
     console.error('give the id that pcphone say printed: pcphone edit ID TEXT... [--plain]');
     process.exit(1);
   }
-  const text = messageText(rest.slice(1), [], ['--plain']);
+  const message = withImages(messageText(rest.slice(1), ['--image'], ['--plain']), optionValues(rest, '--image'));
+  const text = message.text;
   if (!text.trim()) {
     console.error('give the new text, or - to read it from stdin');
     process.exit(1);
   }
+  refusePlainImages(message);
   const socket = connect((event) => {
     if (event.event === 'edited') {
       console.log(event.changed ? 'edited' : 'unchanged');
@@ -793,6 +912,7 @@ function editCommand() {
     }
   }, () => process.exit(0));
   const payload = { text, plain: rest.includes('--plain') };
+  sendImages(socket, message.images);
   socket.write('edit ' + id + ' ' + Buffer.from(JSON.stringify(payload), 'utf8').toString('base64') + '\n');
   exitWithoutAnswerAfter(15000);
 }

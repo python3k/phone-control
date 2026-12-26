@@ -2090,7 +2090,7 @@ public class ConversationActivity extends Activity {
             return null;
         }
         try {
-            return new RichMessage(this).render(message.text);
+            return new RichMessage(this, (shownSession == null ? "" : shownSession.id) + ":" + message.id).render(message.text);
         } catch (RuntimeException e) {
             AppLog.info("rich message shown as plain text: " + e);
             return null;

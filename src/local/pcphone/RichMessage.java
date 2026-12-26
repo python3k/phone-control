@@ -1,6 +1,7 @@
 package local.pcphone;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -18,8 +19,8 @@ import android.widget.TableLayout;
 import android.widget.TableRow;
 import android.widget.TextView;
 
-// Draws a markdown chat message as views: formatted text, and tables and code blocks that scroll sideways so their
-// lines keep their width on a narrow phone.
+// Draws a markdown chat message as views: formatted text, tables and code blocks that scroll sideways so their lines
+// keep their width on a narrow phone, charts, images that open full screen on a tap, and sets of views to swipe through.
 final class RichMessage {
 
     private static final int TEXT = Color.WHITE;
@@ -27,17 +28,26 @@ final class RichMessage {
     private static final int TABLE_HEADER = Color.parseColor("#33334A");
     private static final int TABLE_LINE = Color.parseColor("#3A3A4E");
     private static final int LINK = Color.parseColor("#82B1FF");
+    private static final int CAPTION = Color.parseColor("#8A8AA8");
     private static final float CELL_MAX_SHARE = 0.42f;
     private static final float[] HEADING_SIZES = {20f, 18f, 17f, 16f, 16f, 16f};
 
     private final Context context;
     private final float density;
     private final int cellMaxWidth;
+    private final String key;
+    private int viewSets;
 
     // Long table cells wrap at a share of the window's own width (follows split screen, rotation and folding phones),
     // so a two-column table fits without scrolling; wider tables still scroll sideways.
     RichMessage(Context context) {
+        this(context, null);
+    }
+
+    // Key names the message, so a set of views keeps the view it shows when the chat is rebuilt or the set is edited.
+    RichMessage(Context context, String key) {
         this.context = context;
+        this.key = key;
         this.density = context.getResources().getDisplayMetrics().density;
         this.cellMaxWidth = Math.round(context.getResources().getConfiguration().screenWidthDp * CELL_MAX_SHARE * density);
     }
@@ -47,7 +57,7 @@ final class RichMessage {
         column.setOrientation(LinearLayout.VERTICAL);
         for (Markdown.Block block : Markdown.blocks(markdown)) {
             View view = block(block);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(block.kind == Markdown.Kind.CHART ? LinearLayout.LayoutParams.MATCH_PARENT : LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(block.kind == Markdown.Kind.CHART || block.kind == Markdown.Kind.IMAGE || block.kind == Markdown.Kind.VIEWS ? LinearLayout.LayoutParams.MATCH_PARENT : LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             params.topMargin = column.getChildCount() == 0 ? 0 : dp(block.kind == Markdown.Kind.BULLET || block.kind == Markdown.Kind.NUMBERED ? 2 : 6);
             column.addView(view, params);
         }
@@ -70,6 +80,10 @@ final class RichMessage {
                 return code(block.text);
             case CHART:
                 return chart(ChartSpec.parse(block.text));
+            case IMAGE:
+                return image(block);
+            case VIEWS:
+                return new ViewSetView(context, ViewSet.parse(block.text), key == null ? null : key + "#" + viewSets++, dp(8));
             default:
                 return text(block.text, 16f);
         }
@@ -126,6 +140,34 @@ final class RichMessage {
         size.topMargin = dp(4);
         column.addView(new ChartView(context, spec), size);
         return column;
+    }
+
+    private View image(Markdown.Block block) {
+        LinearLayout column = new LinearLayout(context);
+        column.setOrientation(LinearLayout.VERTICAL);
+        String hash = ChatImages.storedHash(block.text);
+        Bitmap bitmap = hash == null ? null : ChatImageFiles.chatBitmap(context, hash);
+        if (bitmap == null) {
+            column.addView(caption("image could not be shown"));
+        } else {
+            ChatImageView view = new ChatImageView(context, bitmap, dp(8), block.alt);
+            view.setOnClickListener(tapped -> ImageViewer.show(context, hash, block.alt));
+            column.addView(view, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+        if (!block.alt.isEmpty()) {
+            LinearLayout.LayoutParams below = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            below.topMargin = dp(4);
+            column.addView(caption(block.alt), below);
+        }
+        return column;
+    }
+
+    private TextView caption(String words) {
+        TextView view = new TextView(context);
+        view.setText(words);
+        view.setTextColor(CAPTION);
+        view.setTextSize(12f);
+        return view;
     }
 
     private View code(String text) {

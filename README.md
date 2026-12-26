@@ -198,6 +198,68 @@ pcphone say --thread 42 "Answer"     # answers in the thread under message 42
 
 A message the user types in a thread arrives through `pcphone listen` as `[typed] [thread:42] text`.
 
+### Rich text and images
+
+`pcphone say` shows markdown: headings, bold, italic, bullet and numbered lists, tables, code (inline and fenced),
+links, charts (a fenced `chart` block), images and sets of views (a fenced `views` block). `--plain` sends the text as it
+is.
+
+An image is written as `![caption](PATH)`, where PATH is a PNG, JPEG or WebP file on the Termux side (absolute,
+relative to the current folder, or starting with `~/`). `--image PATH` adds one image at the end of the message and may
+be repeated. `pcphone edit` takes images the same way.
+
+```bash
+pcphone say "Today's chart: ![TSM, last 10 sessions](/tmp/tsm.png)"
+pcphone say --image ~/shot.png "The screen now"
+```
+
+- The app cannot read Termux files, so the client reads each file and sends its bytes to the app ahead of the
+  message (`image-chunk` lines of base64, each image closed by `image-end`, then the usual `say-rich` or `edit`
+  line naming them `attachment:0`, `attachment:1`, ...). The same file used twice is sent once.
+- At most 4 images and 8 MB per message. The client does not shrink images: over the limit it refuses with the
+  reason, as it does for a missing file, a web address or another file type. Images inside fenced code stay text
+  (except in a `views` block, below).
+- The app stores each image in its own storage next to the conversations, so it survives a restart like the text.
+  The stored message names it `chat-image:` plus the SHA-256 of its bytes.
+- In the chat an image fills the bubble's width with rounded corners (a very tall one is shown whole, narrower), with
+  its caption below in small grey text. It is decoded at most about 1080 pixels wide. Tap it for full screen: pinch
+  to zoom, drag to move, double tap to zoom in or out, Back closes. An image that is missing or cannot be decoded
+  shows the line "image could not be shown".
+- An image in a line of text splits it: the text before, the image, then the text after. The voice never reads an
+  image out; it says the details are in the chat.
+- Deleting the message, deleting the conversation or clearing the history deletes its images at the next save. An
+  edited message keeps the images of its earlier versions while those versions are kept.
+
+#### A set of views
+
+A fenced block with the info string `views` shows a set of views of one figure in one bubble, one view at a time, like
+walking around it. Each line holds one image in the usual syntax, its caption being the view's label; an optional first
+line `title: TEXT` is shown above the picture.
+
+````markdown
+```views
+title: The robot, all round
+![0°](/tmp/views/view-000.png)
+![15°](/tmp/views/view-015.png)
+![0° from above](/tmp/views/top-000.png)
+```
+````
+
+- Swipe left or right on the picture (or tap the small arrows under it) for the next or previous view; the set wraps
+  around. Under the picture: the view's label and its place, for example `5 / 12`. Tap the picture for the full-screen
+  viewer, which swipes through the same set while not zoomed in.
+- Order: views whose label is an angle (`90°`, `90 deg`, `90 degrees`) go round the ring first, by angle, then those
+  `from above`, then those `from below`; views with any other label follow in the order listed.
+- Inside a `views` block the images are sent like any other image (in other fenced blocks they stay text). A message
+  with a set may carry up to 48 images and 24 MB; other messages keep 4 images and 8 MB.
+- `pcphone edit ID` with a new `views` block replaces the set, so a set can grow as more views arrive. The bubble keeps
+  showing the view it showed. The app stores images by their hash, so views that stay the same take no extra room (the
+  client still sends their bytes again).
+- The bubble decodes each view at most as wide as the screen and keeps only the shown view and its two neighbours, the
+  neighbours decoded in the background; the picture area keeps the first view's shape.
+- The voice never reads the set; it says the details are in the chat. As plain text the set is its title and the list
+  of labels.
+
 Only the user can delete a chat message: tap it, then Delete. It stays in place as "message deleted by user" (its text
 and earlier versions are gone, also from storage) and can no longer be edited. The assistant is not told (that would
 cost it tokens for nothing). There is no protocol command to delete, and clearing the whole chat history is only in the

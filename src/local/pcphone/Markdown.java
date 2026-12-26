@@ -2,24 +2,36 @@ package local.pcphone;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 // A small subset of GitLab Flavored Markdown for chat messages: headings, paragraphs, bullet and numbered lists,
-// tables, fenced code blocks and, inside text, bold, italic, inline code and links. Anything else stays plain text.
+// tables, fenced code blocks, images, sets of views (a fenced "views" block, see ViewSet) and, inside text, bold,
+// italic, inline code and links. Anything else stays plain text. An image in a paragraph line splits it: the image
+// becomes its own block between the text before and after.
 final class Markdown {
 
-    enum Kind { HEADING, PARAGRAPH, BULLET, NUMBERED, TABLE, CODE, CHART }
+    enum Kind { HEADING, PARAGRAPH, BULLET, NUMBERED, TABLE, CODE, CHART, IMAGE, VIEWS }
+
+    static final Pattern IMAGE = Pattern.compile("!\\[([^\\]]*)\\]\\(\\s*([^)\\s]+)\\s*\\)");
 
     static final class Block {
         final Kind kind;
         final int level;
         final String text;
         final List<List<String>> rows;
+        final String alt;
 
         Block(Kind kind, int level, String text, List<List<String>> rows) {
+            this(kind, level, text, rows, "");
+        }
+
+        Block(Kind kind, int level, String text, List<List<String>> rows, String alt) {
             this.kind = kind;
             this.level = level;
             this.text = text;
             this.rows = rows;
+            this.alt = alt;
         }
     }
 
@@ -53,6 +65,7 @@ final class Markdown {
             if (trimmed.startsWith("```")) {
                 flush(paragraph, blocks);
                 boolean chart = trimmed.substring(3).trim().equalsIgnoreCase("chart");
+                boolean views = ViewSet.opens(trimmed);
                 StringBuilder code = new StringBuilder();
                 index++;
                 while (index < lines.length && !lines[index].trim().startsWith("```")) {
@@ -63,7 +76,8 @@ final class Markdown {
                     index++;
                 }
                 boolean drawable = chart && ChartSpec.parse(code.toString()) != null;
-                blocks.add(new Block(drawable ? Kind.CHART : Kind.CODE, 0, code.toString(), null));
+                boolean viewSet = views && ViewSet.parse(code.toString()) != null;
+                blocks.add(new Block(drawable ? Kind.CHART : viewSet ? Kind.VIEWS : Kind.CODE, 0, code.toString(), null));
                 index++;
                 continue;
             }
@@ -93,10 +107,7 @@ final class Markdown {
             } else if (trimmed.isEmpty()) {
                 flush(paragraph, blocks);
             } else {
-                if (paragraph.length() > 0) {
-                    paragraph.append('\n');
-                }
-                paragraph.append(trimmed);
+                addLine(trimmed, paragraph, blocks);
             }
             index++;
         }
@@ -123,6 +134,14 @@ final class Markdown {
                     add(runs, plain, bold, italic);
                     runs.add(new Run(text.substring(index + 1, end), bold, italic, true, null));
                     index = end + 1;
+                    continue;
+                }
+            }
+            if (c == '!' && index + 1 < text.length() && text.charAt(index + 1) == '[') {
+                Matcher image = IMAGE.matcher(text);
+                if (image.find(index) && image.start() == index) {
+                    plain.append(image.group(1));
+                    index = image.end();
                     continue;
                 }
             }
@@ -168,7 +187,7 @@ final class Markdown {
     static String plainText(String source) {
         StringBuilder out = new StringBuilder();
         for (Block block : blocks(source)) {
-            if (block.kind == Kind.CHART) {
+            if (block.kind == Kind.CHART || block.kind == Kind.IMAGE && block.alt.isEmpty()) {
                 continue;
             }
             if (out.length() > 0) {
@@ -179,7 +198,8 @@ final class Markdown {
                     out.append(plain(String.join(" | ", row))).append('\n');
                 }
             } else {
-                out.append(block.kind == Kind.CODE ? block.text : plain(block.text));
+                out.append(block.kind == Kind.CODE ? block.text : block.kind == Kind.IMAGE ? block.alt
+                    : block.kind == Kind.VIEWS ? ViewSet.parse(block.text).plainText() : plain(block.text));
             }
         }
         return out.toString().trim();
@@ -201,6 +221,43 @@ final class Markdown {
             runs.add(new Run(plain.toString(), bold, italic, false, null));
             plain.setLength(0);
         }
+    }
+
+    private static void addLine(String line, StringBuilder paragraph, List<Block> blocks) {
+        Matcher image = IMAGE.matcher(line);
+        int from = 0;
+        while (image.find()) {
+            if (insideInlineCode(line, image.start())) {
+                continue;
+            }
+            appendText(line.substring(from, image.start()).trim(), paragraph);
+            flush(paragraph, blocks);
+            blocks.add(new Block(Kind.IMAGE, 0, image.group(2), null, image.group(1).trim()));
+            from = image.end();
+        }
+        appendText(line.substring(from).trim(), paragraph);
+    }
+
+    // True when the position lies inside an inline code span (`...`) of the line: an image there is an example, not
+    // a picture, and stays text.
+    static boolean insideInlineCode(String line, int position) {
+        boolean inside = false;
+        for (int i = 0; i < position; i++) {
+            if (line.charAt(i) == '`' && (inside || line.indexOf('`', i + 1) >= 0)) {
+                inside = !inside;
+            }
+        }
+        return inside;
+    }
+
+    private static void appendText(String text, StringBuilder paragraph) {
+        if (text.isEmpty()) {
+            return;
+        }
+        if (paragraph.length() > 0) {
+            paragraph.append('\n');
+        }
+        paragraph.append(text);
     }
 
     private static void flush(StringBuilder paragraph, List<Block> blocks) {
