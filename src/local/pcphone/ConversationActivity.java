@@ -53,6 +53,7 @@ public class ConversationActivity extends Activity {
     private static final int HINT = Color.parseColor("#8A8AA8");
     private static final int GREEN = Color.parseColor("#43D17A");
     private static final int GREY = Color.parseColor("#6B6B80");
+    private static final int GPU_BLUE = Color.parseColor("#4CC3FF");
     private static final int BUTTON_RED = 0xFFC62828;
     private static final int ERASER_TINT = 0x80C62828;
     private static final int ERASER_RING = 0xCCE57373;
@@ -130,6 +131,7 @@ public class ConversationActivity extends Activity {
     private View npcDiscard;
     private TextView npcText;
     private TextView arBadge;
+    private ArBadge shownBadge;
     private final Runnable npcChanged = this::showNpcTray;
     private GlyphView translationIcon;
     private PreviewFrame shownFrame;
@@ -1125,7 +1127,8 @@ public class ConversationActivity extends Activity {
         return npcTray;
     }
 
-    // A small "AR" in the pane's top right: green while ARCore has the camera, grey otherwise.
+    // A small "AR" in the pane's top right: green while ARCore has the camera, grey otherwise, with "· GPU" in blue or
+    // "· CPU" in grey for the path that draws the picture.
     private View arBadge() {
         arBadge = text("AR", 11, GREY);
         arBadge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -1143,9 +1146,21 @@ public class ConversationActivity extends Activity {
     }
 
     private void showArBadge() {
-        boolean running = CameraService.arRunning();
-        arBadge.setTextColor(running ? GREEN : GREY);
-        arBadge.setContentDescription(running ? "AR on" : "AR off");
+        PreviewFrame frame = shownFrame;
+        boolean arPictureShown = frame instanceof PreviewFrame.Cpu && frame.fromAr;
+        ArBadge badge = ArBadge.of(CameraService.arRunning(), CameraService.arPreviewPath(), arPictureShown);
+        if (badge == shownBadge) {
+            return;
+        }
+        shownBadge = badge;
+        android.text.SpannableString look = new android.text.SpannableString(badge.text());
+        if (!badge.suffix.isEmpty()) {
+            look.setSpan(new android.text.style.ForegroundColorSpan(badge == ArBadge.GPU ? GPU_BLUE : GREY),
+                ArBadge.LABEL.length(), look.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        arBadge.setText(look);
+        arBadge.setTextColor(badge == ArBadge.OFF ? GREY : GREEN);
+        arBadge.setContentDescription(badge.description);
     }
 
     private FrameLayout.LayoutParams npcTrayPlace() {
@@ -1309,6 +1324,7 @@ public class ConversationActivity extends Activity {
                 }
                 arScreen.show(frame.onGpu());
                 shownFrame = frame;
+                showArBadge();
                 if (!frame.sameShape(before)) {
                     showZoomed();
                 }

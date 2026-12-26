@@ -30,6 +30,8 @@ public final class ArGpuCheck {
         rendererWiring();
         chatPaneWiring();
         fallbackWiring();
+        badgeShowsThePath();
+        badgeWiring();
         gpuFramesHaveNoBitmap();
         readme();
         System.out.println("checks " + checks + ", failures " + failures);
@@ -288,10 +290,35 @@ public final class ArGpuCheck {
         expect("status shows the path", true, read("src/local/pcphone/NpcCommand.java").contains("\"ar_preview\""));
     }
 
+    private static void badgeShowsThePath() {
+        expect("off: AR alone", "AR", ArBadge.of(false, "off", false).text());
+        expect("off even if a stale path", ArBadge.OFF, ArBadge.of(false, "gl", true));
+        expect("gl", "AR \u00b7 GPU", ArBadge.of(true, "gl", false).text());
+        expect("cpu with an AR picture shown", "AR \u00b7 CPU", ArBadge.of(true, "cpu", true).text());
+        expect("not set up yet: no CPU claim", ArBadge.STARTING, ArBadge.of(true, "cpu", false));
+        expect("switching: AR alone", "AR", ArBadge.of(true, "off", false).text());
+        expect("fallback: GPU then CPU", ArBadge.CPU, ArBadge.of(true, "cpu", true));
+        expect("switched off live", ArBadge.OFF, ArBadge.of(false, "off", true));
+        expect("descriptions differ", 4L, java.util.Arrays.stream(ArBadge.values()).map(b -> b.description).distinct().count());
+    }
+
+    private static void badgeWiring() {
+        String page = read("src/local/pcphone/ConversationActivity.java");
+        String show = body(page, "private void showArBadge()");
+        expect("badge reads the running path", true, show.contains("ArBadge.of(CameraService.arRunning(), CameraService.arPreviewPath(), arPictureShown)"));
+        expect("AR picture means a CPU frame from AR", true, show.contains("frame instanceof PreviewFrame.Cpu && frame.fromAr"));
+        expect("GPU suffix blue, CPU grey", true, show.contains("badge == ArBadge.GPU ? GPU_BLUE : GREY"));
+        expect("AR green unless off", true, show.contains("badge == ArBadge.OFF ? GREY : GREEN"));
+        expect("blue from the mockup", true, page.contains("GPU_BLUE = Color.parseColor(\"#4CC3FF\")"));
+        expect("each frame refreshes the badge", true, body(page, "private void showCameraFrame(").contains("showArBadge();"));
+        expect("pane refresh too", true, body(page, "private void showVisionButtons()").contains("showArBadge();"));
+    }
+
     private static void readme() {
         String readme = read("README.md");
         expect("README GPU path", true, readme.contains("GPU path"));
         expect("README window", true, readme.contains("ar gpu window"));
+        expect("README badge", true, readme.contains("\"AR \u00b7 GPU\"") && readme.contains("\"AR \u00b7 CPU\""));
         expect("README status fields", true, readme.contains("`ar_preview`") && readme.contains("`ar_ms_gl`"));
     }
 

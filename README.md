@@ -490,7 +490,8 @@ How to use it:
    trimmed to its edges. A thumbnail appears at the pane's bottom left with an X to discard it (the X stays while the
    figure is cut out, waits and is being placed, not once it is fixed); the chip beside it
    reads "Cutting out...". At the same moment AR starts by itself: the small "AR" at the pane's top right turns green
-   and the chip at the top left reads "AR starting — move the phone slowly".
+   (it reads "AR · GPU", with GPU in blue, while the graphics chip draws the picture, and "AR · CPU", with CPU in grey,
+   on the processor path; it follows a fallback from GPU to CPU) and the chip at the top left reads "AR starting — move the phone slowly".
 4. Move the phone slowly over a lit, textured spot until the chip reads "AR tracking" and the tray reads "Tap a spot to
    place".
 5. Tap a spot on the floor in the camera picture. The figure stands upright on that spot, always facing the camera,

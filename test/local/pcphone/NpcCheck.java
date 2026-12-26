@@ -349,7 +349,7 @@ public final class NpcCheck {
         expect("in the pane", true, page.contains("cameraPane.addView(arBadge(), arBadgePlace());"));
         expect("top corner", true, body(page, "private FrameLayout.LayoutParams arBadgePlace()").contains("Gravity.END | Gravity.TOP"));
         String show = body(page, "private void showArBadge()");
-        expect("green while AR runs, grey otherwise", true, show.contains("CameraService.arRunning()") && show.contains("running ? GREEN : GREY"));
+        expect("green while AR runs, grey otherwise", true, show.contains("CameraService.arRunning()") && show.contains("badge == ArBadge.OFF ? GREY : GREEN"));
         expect("follows camera changes", true, body(page, "private void showVisionButtons()").contains("showArBadge();"));
     }
 
