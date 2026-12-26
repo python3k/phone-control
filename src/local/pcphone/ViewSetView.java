@@ -11,6 +11,7 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.widget.LinearLayout;
@@ -29,6 +30,8 @@ final class ViewSetView extends LinearLayout {
     private static final int CAPTION = Color.parseColor("#8A8AA8");
     private static final float MAX_HEIGHT_SHARE = 4f / 3f;
     private static final float MIN_STEP_DP = 12f;
+    private static final float LEVEL_SHARE = 0.25f;
+    private static final float MOST_ZOOM = 4f;
     private static final int REMEMBERED = 32;
     private static final Map<String, String> SHOWN = new LinkedHashMap<String, String>(16, 0.75f, true) {
         @Override
@@ -45,6 +48,7 @@ final class ViewSetView extends LinearLayout {
     private final TextView label;
     private final TextView position;
     private int current;
+    private int ringView = -1;
 
     ViewSetView(Context context, ViewSet set, String key, float radius) {
         super(context);
@@ -113,7 +117,15 @@ final class ViewSetView extends LinearLayout {
     }
 
     private void turn(int by) {
-        show(ViewSet.step(current, by, set.views.size()));
+        show(set.sideways(current, by));
+    }
+
+    private void tilt(int levels) {
+        int next = set.tilt(current, levels, ringView);
+        if (ViewSet.level(set.views.get(current)) == 0) {
+            ringView = current;
+        }
+        show(next);
     }
 
     private void openViewer() {
@@ -155,7 +167,13 @@ final class ViewSetView extends LinearLayout {
         private float downX;
         private float downY;
         private boolean dragging;
+        private boolean upright;
+        private boolean pinched;
         private int turned;
+        private float zoom = 1f;
+        private float focusX;
+        private float focusY;
+        private final ScaleGestureDetector pinch;
 
         Pane(Context context, float radius, float aspect) {
             super(context);
@@ -165,6 +183,19 @@ final class ViewSetView extends LinearLayout {
             this.slop = ViewConfiguration.get(context).getScaledTouchSlop();
             missing.setColor(Color.parseColor("#2A2A3A"));
             setClickable(true);
+            pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override
+                public boolean onScale(ScaleGestureDetector detector) {
+                    // Pinch enlarges around the fingers; pinching in shrinks back, never below the default size.
+                    if (zoom <= 1f) {
+                        focusX = detector.getFocusX();
+                        focusY = detector.getFocusY();
+                    }
+                    zoom = ViewSet.clampZoom(zoom * detector.getScaleFactor(), MOST_ZOOM);
+                    invalidate();
+                    return true;
+                }
+            });
         }
 
         void show(Bitmap next) {
@@ -181,6 +212,7 @@ final class ViewSetView extends LinearLayout {
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
+            pinch.onTouchEvent(event);
             float dx = event.getX() - downX;
             float dy = event.getY() - downY;
             switch (event.getActionMasked()) {
@@ -188,24 +220,47 @@ final class ViewSetView extends LinearLayout {
                     downX = event.getX();
                     downY = event.getY();
                     dragging = false;
+                    pinched = false;
+                    return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    // Two fingers: zoom only, no turning, no tap.
+                    pinched = true;
+                    dragging = false;
+                    getParent().requestDisallowInterceptTouchEvent(true);
                     return true;
                 case MotionEvent.ACTION_MOVE:
-                    if (!dragging && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) {
-                        dragging = true;
-                        turned = 0;
-                        getParent().requestDisallowInterceptTouchEvent(true);
+                    if (pinched || event.getPointerCount() > 1) {
+                        return true;
                     }
-                    if (dragging) {
+                    if (!dragging && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
+                        // The first clear direction decides: sideways turns around the figure, up or down tilts to the
+                        // views from below or above. Without such views an up or down drag scrolls the chat.
+                        upright = Math.abs(dy) > Math.abs(dx);
+                        if (!upright || set.hasLevels()) {
+                            dragging = true;
+                            turned = 0;
+                            getParent().requestDisallowInterceptTouchEvent(true);
+                        }
+                    }
+                    if (dragging && !upright) {
                         // Turn while the finger moves: one sweep across the picture is one full turn around the figure.
-                        int steps = ViewSet.scrubSteps(dx, ViewSet.stepWidth(getWidth(), set.views.size(), MIN_STEP_DP * density));
+                        int across = set.row(ViewSet.level(set.views.get(current))).size();
+                        int steps = ViewSet.scrubSteps(dx, ViewSet.stepWidth(getWidth(), across, MIN_STEP_DP * density));
                         if (steps != turned) {
                             turn(steps - turned);
                             turned = steps;
                         }
+                    } else if (dragging) {
+                        // Dragging down shows the view from above, dragging up the view from below.
+                        int levels = ViewSet.tiltSteps(dy, getHeight() * LEVEL_SHARE);
+                        if (levels != turned) {
+                            tilt(levels - turned);
+                            turned = levels;
+                        }
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
-                    if (!dragging && Math.abs(dx) <= slop && Math.abs(dy) <= slop) {
+                    if (!dragging && !pinched && Math.abs(dx) <= slop && Math.abs(dy) <= slop) {
                         performClick();
                     }
                     dragging = false;
@@ -239,6 +294,15 @@ final class ViewSetView extends LinearLayout {
             matrix.setScale(scale, scale);
             matrix.postTranslate(shown.left, shown.top);
             paint.getShader().setLocalMatrix(matrix);
+            if (zoom > 1f) {
+                // Enlarged around where the pinch started, kept inside the picture's own frame.
+                canvas.save();
+                canvas.clipRect(shown);
+                canvas.scale(zoom, zoom, focusX, focusY);
+                canvas.drawRect(shown, paint);
+                canvas.restore();
+                return;
+            }
             canvas.drawRoundRect(shown, radius, radius, paint);
         }
     }
