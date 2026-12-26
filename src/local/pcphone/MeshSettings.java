@@ -102,7 +102,7 @@ final class MeshSettings {
         return null;
     }
 
-    // The short note a 360 circle shows when no model can be read.
+    // Why a TripoSR build cannot start when no model can be read.
     static String missingText(Context context) {
         File own = context.getExternalFilesDir(null);
         return "3D model not found: put " + ENCODER_FILE + " and " + DECODER_FILE + " in " + modelSetting(context)

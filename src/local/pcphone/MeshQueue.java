@@ -6,8 +6,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-// The figures' 3D builds: a tap on a thumbnail's 360 circle queues that figure, one build runs at a time in the order
-// they were tapped, a finished one stays ready, a failed one waits for a tap to retry. Main thread only.
+// The TripoSR builds: TriposrBuilder queues a figure, one build runs at a time in the order they were queued, a
+// finished one stays ready until its builder takes it, a failed one can be queued again. Main thread only.
 final class MeshQueue {
 
     enum State { QUEUED, WAITING_MEMORY, BUILDING, READY, FAILED }
@@ -26,7 +26,7 @@ final class MeshQueue {
 
     private final Map<Long, Entry> entries = new LinkedHashMap<>();
 
-    // A tap on the 360 circle: a new or failed figure joins the end of the queue; true when it did.
+    // A new or failed figure joins the end of the queue; true when it did.
     boolean request(long id) {
         Entry known = entries.get(id);
         if (known != null && known.state != State.FAILED) {
