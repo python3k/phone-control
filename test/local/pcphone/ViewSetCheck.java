@@ -129,6 +129,14 @@ public final class ViewSetCheck {
         expect("next wraps", 0, ViewSet.step(11, 1, 12));
         expect("previous wraps", 11, ViewSet.step(0, -1, 12));
         expect("position", "5 / 12", ViewSet.position(4, 12));
+        expect("scrub: dragging left turns forward while moving", 3, ViewSet.scrubSteps(-95, 30));
+        expect("scrub: dragging right turns back", -2, ViewSet.scrubSteps(70, 30));
+        expect("scrub: less than one step turns nothing", 0, ViewSet.scrubSteps(-20, 30));
+        expect("scrub: no step width turns nothing", 0, ViewSet.scrubSteps(-200, 0));
+        expect("step width: one sweep is one turn", 50f, ViewSet.stepWidth(1200, 24, 36));
+        expect("step width: never below the minimum", 36f, ViewSet.stepWidth(480, 48, 36));
+        expect("step width: empty set", 0f, ViewSet.stepWidth(480, 0, 36));
+        expect("the bubble turns while the finger moves", true, source("src/local/pcphone/ViewSetView.java").contains("ViewSet.scrubSteps("));
         expect("swipe left shows the next", 1, ViewSet.swipeStep(-100, 10, 50));
         expect("swipe right shows the previous", -1, ViewSet.swipeStep(100, -10, 50));
         expect("a short swipe turns nothing", 0, ViewSet.swipeStep(-40, 0, 50));

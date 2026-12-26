@@ -29,7 +29,7 @@ final class ViewSetView extends LinearLayout {
     private static final int CAPTION = Color.parseColor("#8A8AA8");
     private static final int ARROW = Color.parseColor("#C8C8DC");
     private static final float MAX_HEIGHT_SHARE = 4f / 3f;
-    private static final float SWIPE_SHARE = 0.15f;
+    private static final float MIN_STEP_DP = 12f;
     private static final int REMEMBERED = 32;
     private static final Map<String, String> SHOWN = new LinkedHashMap<String, String>(16, 0.75f, true) {
         @Override
@@ -172,6 +172,7 @@ final class ViewSetView extends LinearLayout {
         private float downX;
         private float downY;
         private boolean dragging;
+        private int turned;
 
         Pane(Context context, float radius, float aspect) {
             super(context);
@@ -208,14 +209,20 @@ final class ViewSetView extends LinearLayout {
                 case MotionEvent.ACTION_MOVE:
                     if (!dragging && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) {
                         dragging = true;
+                        turned = 0;
                         getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    if (dragging) {
+                        // Turn while the finger moves: one sweep across the picture is one full turn around the figure.
+                        int steps = ViewSet.scrubSteps(dx, ViewSet.stepWidth(getWidth(), set.views.size(), MIN_STEP_DP * density));
+                        if (steps != turned) {
+                            turn(steps - turned);
+                            turned = steps;
+                        }
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
-                    int step = ViewSet.swipeStep(dx, dy, getWidth() * SWIPE_SHARE);
-                    if (step != 0) {
-                        turn(step);
-                    } else if (!dragging && Math.abs(dx) <= slop && Math.abs(dy) <= slop) {
+                    if (!dragging && Math.abs(dx) <= slop && Math.abs(dy) <= slop) {
                         performClick();
                     }
                     dragging = false;

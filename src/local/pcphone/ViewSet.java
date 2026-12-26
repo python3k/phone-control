@@ -136,6 +136,21 @@ final class ViewSet {
         return dx < 0 ? 1 : -1;
     }
 
+    // Views to turn for a drag of dx pixels while the finger is still down: dragging left turns forward. stepWidth is
+    // the distance per view.
+    static int scrubSteps(float dx, float stepWidth) {
+        if (stepWidth <= 0f) {
+            return 0;
+        }
+        return (int) (-dx / stepWidth);
+    }
+
+    // Distance per view so that one sweep across the picture turns once around the whole set, but never less than
+    // minimum (a large set on a narrow screen would otherwise turn on a tremble).
+    static float stepWidth(int width, int count, float minimum) {
+        return count <= 0 ? 0f : Math.max(minimum, (float) width / count);
+    }
+
     static int step(int current, int by, int count) {
         return count <= 0 ? 0 : Math.floorMod(current + by, count);
     }
