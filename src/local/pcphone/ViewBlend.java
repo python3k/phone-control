@@ -11,6 +11,42 @@ final class ViewBlend {
     final int second;
     final double secondWeight;
 
+    // How much of each step between two views is cross-faded (pcphone config npc-view-fade): 0 switches hard, 1 mixes
+    // all the way as the inverse distances give (a faint double image most of the time). In between, one view shows
+    // sharp and the second fades in only near the midpoint.
+    static final String FADE_KEY = "npc_view_fade";
+    static final double DEFAULT_FADE = 0.25;
+    static volatile double fade = DEFAULT_FADE;
+
+    static void load(android.content.Context context) {
+        fade = clampFade(context.getSharedPreferences(VoiceService.SETTINGS, android.content.Context.MODE_PRIVATE)
+            .getFloat(FADE_KEY, (float) DEFAULT_FADE));
+    }
+
+    static void store(android.content.Context context, double value) {
+        fade = clampFade(value);
+        context.getSharedPreferences(VoiceService.SETTINGS, android.content.Context.MODE_PRIVATE).edit()
+            .putFloat(FADE_KEY, (float) fade).apply();
+    }
+
+    static double clampFade(double value) {
+        return Double.isNaN(value) ? DEFAULT_FADE : Math.max(0, Math.min(1, value));
+    }
+
+    // The second view's share (0..0.5) after sharpening: zero until the last part of the way to the midpoint, then a
+    // smooth rise to half at the midpoint itself.
+    static double sharpen(double weight, double fade) {
+        if (fade >= 1) {
+            return weight;
+        }
+        if (fade <= 0) {
+            return 0;
+        }
+        double band = 0.5 * fade;
+        double t = Math.max(0, Math.min(1, (weight - (0.5 - band)) / band));
+        return 0.5 * t * t * (3 - 2 * t);
+    }
+
     ViewBlend(int first, int second, double secondWeight) {
         this.first = first;
         this.second = second;
@@ -19,6 +55,10 @@ final class ViewBlend {
 
     // -1/-1 when there is no view; one view shows alone at every angle.
     static ViewBlend of(double[] azimuths, double[] elevations, double cameraAzimuth, double cameraElevation) {
+        return of(azimuths, elevations, cameraAzimuth, cameraElevation, fade);
+    }
+
+    static ViewBlend of(double[] azimuths, double[] elevations, double cameraAzimuth, double cameraElevation, double fade) {
         int count = azimuths.length;
         if (count == 0) {
             return new ViewBlend(-1, -1, 0);
@@ -48,7 +88,7 @@ final class ViewBlend {
         double farWeight = 1 / gap[second] - beyond;
         double total = nearWeight + farWeight;
         double weight = total <= 1e-12 ? 0.5 : farWeight / total;
-        return new ViewBlend(first, second, Math.max(0, Math.min(0.5, weight)));
+        return new ViewBlend(first, second, sharpen(Math.max(0, Math.min(0.5, weight)), fade));
     }
 
     // The angle between two directions from the figure, degrees.

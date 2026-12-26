@@ -245,6 +245,7 @@ public class VoiceService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
+        ViewBlend.load(this);
         AppLog.info("voice service received action=" + (action == null ? "start" : action));
         if (ACTION_STOP.equals(action)) {
             AppLog.info("voice service is about to stop: Exit button");
@@ -1616,6 +1617,8 @@ public class VoiceService extends Service {
             setArSteady(trimmed.substring("config ar-steady ".length()).trim());
         } else if (trimmed.startsWith("config figure-builder ")) {
             setFigureBuilder(trimmed.substring("config figure-builder ".length()).trim());
+        } else if (trimmed.startsWith("config npc-view-fade ")) {
+            setViewFade(trimmed.substring("config npc-view-fade ".length()).trim());
         } else if (trimmed.startsWith("config figure-file-up ")) {
             setFigureFileUp(trimmed.substring("config figure-file-up ".length()).trim());
         } else if (trimmed.startsWith("config mesh-")) {
@@ -2024,6 +2027,23 @@ public class VoiceService extends Service {
         }
         FigureBuilders.store(this, kind);
         AppLog.info("figure builder " + kind.code());
+        broadcast(event("state"));
+    }
+
+    // config npc-view-fade 0..1: how much of each step between two views of a 3D+ figure is cross-faded.
+    private void setViewFade(String value) {
+        double fade;
+        try {
+            fade = Double.parseDouble(value);
+        } catch (NumberFormatException wrong) {
+            fade = Double.NaN;
+        }
+        if (Double.isNaN(fade) || fade < 0 || fade > 1) {
+            broadcast(event("error").put("where", "config").put("message", "npc-view-fade must be a number from 0 to 1"));
+            return;
+        }
+        ViewBlend.store(this, fade);
+        AppLog.info("npc view fade " + ViewBlend.fade);
         broadcast(event("state"));
     }
 
@@ -2521,6 +2541,7 @@ public class VoiceService extends Service {
         builder.put("npc_placed", NpcStage.shared.placedCount());
         builder.put("npc_cutout_ms", NpcStage.shared.cutoutMs());
         builder.put("figure_builder", FigureBuilders.stored(this).code());
+        builder.put("npc_view_fade", ViewBlend.fade);
         builder.put("npc_views", NpcStage.shared.viewCountsText());
         builder.put("npc_build_pct", NpcStage.shared.buildPercent());
         builder.put("figure_file_up", MeshFit.stored(this).code());

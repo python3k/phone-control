@@ -125,10 +125,31 @@ public final class FigureViewsCheck {
     }
 
     private static ViewBlend around(double[] azimuths, double camera) {
-        return ViewBlend.of(azimuths, new double[azimuths.length], camera, 0);
+        return ViewBlend.of(azimuths, new double[azimuths.length], camera, 0, 1);
+    }
+
+    private static void sharpBlend() {
+        double[] ring = new double[24];
+        for (int i = 0; i < 24; i++) {
+            ring[i] = 15 * i;
+        }
+        double[] flat = new double[24];
+        near("sharp: on a view, that view alone", 0, ViewBlend.of(ring, flat, 30, 0, ViewBlend.DEFAULT_FADE).secondWeight);
+        near("sharp: a third of the way, still one view", 0, ViewBlend.of(ring, flat, 35, 0, ViewBlend.DEFAULT_FADE).secondWeight);
+        near("sharp: at the midpoint, half of each", 0.5, ViewBlend.of(ring, flat, 37.5, 0, ViewBlend.DEFAULT_FADE).secondWeight);
+        double close = ViewBlend.of(ring, flat, 37, 0, ViewBlend.DEFAULT_FADE).secondWeight;
+        expect("sharp: just before the midpoint a fade", true, close > 0.05 && close < 0.5);
+        near("fade 1 keeps the plain mix", 0.3, ViewBlend.sharpen(0.3, 1));
+        near("fade 0 switches hard", 0, ViewBlend.sharpen(0.45, 0));
+        near("sharpen: below the band nothing", 0, ViewBlend.sharpen(0.2, 0.25));
+        near("sharpen: at the midpoint half", 0.5, ViewBlend.sharpen(0.5, 0.25));
+        near("fade clamped high", 1, ViewBlend.clampFade(3));
+        near("fade clamped low", 0, ViewBlend.clampFade(-1));
+        near("fade default", 0.25, ViewBlend.DEFAULT_FADE);
     }
 
     private static void crossFadeWeights() {
+        sharpBlend();
         double[] four = {0, 90, 180, 270};
         ViewBlend straight = around(four, 0);
         expect("straight on: the front alone", 0, straight.first);
