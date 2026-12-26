@@ -30,7 +30,6 @@ final class ViewSetView extends LinearLayout {
     private static final int CAPTION = Color.parseColor("#8A8AA8");
     private static final float MAX_HEIGHT_SHARE = 4f / 3f;
     private static final float MIN_STEP_DP = 12f;
-    private static final float LEVEL_SHARE = 0.25f;
     private static final float MOST_ZOOM = 4f;
     private static final int REMEMBERED = 32;
     private static final Map<String, String> SHOWN = new LinkedHashMap<String, String>(16, 0.75f, true) {
@@ -48,7 +47,6 @@ final class ViewSetView extends LinearLayout {
     private final TextView label;
     private final TextView position;
     private int current;
-    private int ringView = -1;
 
     ViewSetView(Context context, ViewSet set, String key, float radius) {
         super(context);
@@ -120,13 +118,6 @@ final class ViewSetView extends LinearLayout {
         show(set.sideways(current, by));
     }
 
-    private void tilt(int levels) {
-        int next = set.tilt(current, levels, ringView);
-        if (ViewSet.level(set.views.get(current)) == 0) {
-            ringView = current;
-        }
-        show(next);
-    }
 
     private void openViewer() {
         List<String> labels = new ArrayList<>();
@@ -167,7 +158,6 @@ final class ViewSetView extends LinearLayout {
         private float downX;
         private float downY;
         private boolean dragging;
-        private boolean upright;
         private boolean pinched;
         private int turned;
         private float zoom = 1f;
@@ -232,30 +222,19 @@ final class ViewSetView extends LinearLayout {
                     if (pinched || event.getPointerCount() > 1) {
                         return true;
                     }
-                    if (!dragging && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
-                        // The first clear direction decides: sideways turns around the figure, up or down tilts to the
-                        // views from below or above. Without such views an up or down drag scrolls the chat.
-                        upright = Math.abs(dy) > Math.abs(dx);
-                        if (!upright || set.hasLevels()) {
-                            dragging = true;
-                            turned = 0;
-                            getParent().requestDisallowInterceptTouchEvent(true);
-                        }
+                    if (!dragging && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) {
+                        // Sideways turns around the figure; an up or down drag scrolls the chat.
+                        dragging = true;
+                        turned = 0;
+                        getParent().requestDisallowInterceptTouchEvent(true);
                     }
-                    if (dragging && !upright) {
+                    if (dragging) {
                         // Turn while the finger moves: one sweep across the picture is one full turn around the figure.
                         int across = set.row(ViewSet.level(set.views.get(current))).size();
                         int steps = ViewSet.scrubSteps(dx, ViewSet.stepWidth(getWidth(), across, MIN_STEP_DP * density));
                         if (steps != turned) {
                             turn(steps - turned);
                             turned = steps;
-                        }
-                    } else if (dragging) {
-                        // Dragging down shows the view from above, dragging up the view from below.
-                        int levels = ViewSet.tiltSteps(dy, getHeight() * LEVEL_SHARE);
-                        if (levels != turned) {
-                            tilt(levels - turned);
-                            turned = levels;
                         }
                     }
                     return true;

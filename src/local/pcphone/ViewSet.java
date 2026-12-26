@@ -132,15 +132,6 @@ final class ViewSet {
         return view.group == ABOVE ? 1 : view.group == BELOW ? -1 : 0;
     }
 
-    boolean hasLevels() {
-        for (Entry view : views) {
-            if (level(view) != 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     // The views seen from one height, in set order (around the ring for angles).
     List<Integer> row(int level) {
         List<Integer> row = new ArrayList<>();
@@ -157,41 +148,6 @@ final class ViewSet {
         List<Integer> row = row(level(views.get(current)));
         int at = row.indexOf(current);
         return row.isEmpty() || at < 0 ? current : row.get(Math.floorMod(at + by, row.size()));
-    }
-
-    // Tilting by levels (positive: look from higher up). Back on the ring it returns to ringView (the ring view shown
-    // before leaving it, or -1); at another height it takes the view whose angle is nearest the current one. Stays
-    // when no view exists at that height.
-    int tilt(int current, int levels, int ringView) {
-        int target = Math.max(-1, Math.min(1, level(views.get(current)) + levels));
-        if (target == level(views.get(current))) {
-            return current;
-        }
-        if (target == 0 && ringView >= 0 && ringView < views.size() && level(views.get(ringView)) == 0) {
-            return ringView;
-        }
-        List<Integer> row = row(target);
-        if (row.isEmpty()) {
-            return current;
-        }
-        double angle = views.get(current).angle;
-        int best = row.get(0);
-        double nearest = Double.MAX_VALUE;
-        for (int index : row) {
-            double apart = Math.abs(Math.floorMod((long) Math.round(views.get(index).angle - angle), 360L));
-            apart = Math.min(apart, 360 - apart);
-            if (!Double.isNaN(views.get(index).angle) && !Double.isNaN(angle) && apart < nearest) {
-                nearest = apart;
-                best = index;
-            }
-        }
-        return best;
-    }
-
-    // Levels to tilt for a drag of dy pixels down (positive) with the given distance per level: dragging down looks
-    // from above, like turning a held object towards you.
-    static int tiltSteps(float dy, float levelHeight) {
-        return levelHeight <= 0f ? 0 : (int) (dy / levelHeight);
     }
 
     // A zoom factor kept between the default size (1) and the most it may enlarge.
