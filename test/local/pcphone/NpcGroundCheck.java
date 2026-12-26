@@ -241,8 +241,8 @@ public final class NpcGroundCheck {
         expect("debug logged", true, set.contains("\"npc ground debug=\" + NpcGround.onOff(on)"));
         expect("debug not stored", false, body(settings, "static void load(Context context)").contains("debug"));
         String renderer = read("src/local/pcphone/ArGlRenderer.java");
-        expect("GL: band outline while debugging", true, body(renderer, "private void drawFigures(").contains("showBand(showBand ? NpcFeet.known(figure.picture) : null);"));
-        expect("CPU: band outline while debugging", true, body(read("src/local/pcphone/DrawingLayer.java"), "private void drawNpc(").contains("drawBand(canvas, NpcFeet.known(sprite.picture), w, h);"));
+        expect("GL: band outline while debugging", true, body(renderer, "private void drawFigures(").contains("showBand(showBand ? NpcFeet.known(figure.picture) : null, widthPerHeight / NpcStage.Sprite.aspect(figure.picture));"));
+        expect("CPU: band outline while debugging", true, body(read("src/local/pcphone/DrawingLayer.java"), "private void drawNpc(").contains("drawBand(canvas, NpcFeet.known(sprite.picture), sprite.picture.getWidth(), sprite.picture.getHeight());"));
         int[][] standing = blank(200, 200);
         fill(standing, 70, 20, 130, 180);
         float[] band = ArGlRenderer.bandRect(NpcGround.contactOf(rows(standing)));
@@ -250,6 +250,16 @@ public final class NpcGroundCheck {
         near("band outline right", 0.65, band[2]);
         near("band outline bottom at the lowest opaque row", 0.9, band[3]);
         near("band outline top 6 percent of the figure higher", 0.9 - 10 / 200.0, band[1]);
+        float[] inQuad = ArGlRenderer.bandInQuad(band, 2);
+        near("band in a quad twice as wide: left moves to the middle", 0.425, inQuad[0]);
+        near("band in a quad twice as wide: right moves to the middle", 0.575, inQuad[2]);
+        near("band in a quad: rows stay", band[3], inQuad[3]);
+        double[] wider = NpcFeet.inWidth(new double[] {0.05, 0.1}, 0.4, 0.8);
+        near("feet trim in a wider rectangle: down stays", 0.05, wider[0]);
+        near("feet trim in a wider rectangle: across moves the same distance", 0.05, wider[1]);
+        expect("views: shadow and feet trim from the view shown most", true,
+            body(read("src/local/pcphone/NpcStage.java"), "List<Sprite> sprites(ArView view)").contains("Bitmap picture = blend.first.picture;")
+            && read("src/local/pcphone/ArVision.java").contains("NpcShadow.under(id, picture, feet, heightM, pose, model, shownTurn), NpcFeet.shift(id, picture)"));
         expect("contact logged once per picture", true, read("src/local/pcphone/NpcFeet.java").contains("AppLog.info(NpcGround.contactText(id, found));"));
         expect("npc status debug field", true, read("src/local/pcphone/NpcCommand.java").contains(".put(\"npc_ground_debug\", NpcGroundSettings.debug)"));
         expect("client help: debug", true, read("client/pcphone.js").contains("npc-ground-debug on|off"));

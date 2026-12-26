@@ -49,6 +49,15 @@ final class NpcFeet {
         return new double[] {contact.downShare(true), contact.acrossShare(true)};
     }
 
+    // The same shift for a rectangle of another width (toWidthPerHeight) on the same feet and head: down is a share of
+    // the height and stays, across is a share of the width and is scaled so it moves the same distance.
+    static double[] inWidth(double[] shift, double fromWidthPerHeight, double toWidthPerHeight) {
+        if (shift == null || toWidthPerHeight <= 0) {
+            return NO_SHIFT;
+        }
+        return new double[] {shift[0], shift[1] * fromWidthPerHeight / toWidthPerHeight};
+    }
+
     static String offsetText(long id, NpcGround.Contact contact) {
         return "offset " + (contact.marginPx + contact.liftPx()) + " px for id=" + id;
     }

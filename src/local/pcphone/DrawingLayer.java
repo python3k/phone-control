@@ -46,7 +46,9 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     private final Paint visionWords = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint visionOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint npcPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint layerPaint = new Paint();
     private final Matrix npcMatrix = new Matrix();
+    private final android.graphics.Xfermode addMode = new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD);
     private final Paint npcOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Matrix shadowMatrix = new Matrix();
@@ -243,15 +245,16 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         if (corners == null) {
             return;
         }
-        float w = sprite.picture.getWidth();
-        float h = sprite.picture.getHeight();
-        float[] from = {0, h, w, h, 0, 0, w, 0};
-        npcMatrix.setPolyToPoly(from, 0, corners, 0, 4);
-        npcPaint.setAlpha(sprite.tracking ? 255 : 128);
-        npcPaint.setColorFilter(lightFilter());
-        canvas.drawBitmap(sprite.picture, npcMatrix, npcPaint);
-        if (NpcGroundSettings.debug) {
-            drawBand(canvas, NpcFeet.known(sprite.picture), w, h);
+        int alpha = sprite.tracking ? 255 : 128;
+        if (sprite.secondWeight <= 0) {
+            npcPaint.setColorFilter(lightFilter());
+            drawView(canvas, sprite, sprite.picture, fit, alpha, null);
+        } else {
+            drawBlended(canvas, sprite, fit, corners, alpha);
+        }
+        npcPaint.setColorFilter(null);
+        if (NpcGroundSettings.debug && mapView(sprite, sprite.picture, fit)) {
+            drawBand(canvas, NpcFeet.known(sprite.picture), sprite.picture.getWidth(), sprite.picture.getHeight());
         }
         if (sprite.movable) {
             path.reset();
@@ -281,6 +284,49 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
             });
         }
         return lightFilter;
+    }
+
+    // Two views cross-faded, each at its own width on the same feet and head: in a layer of its own the first goes in
+    // at (1 - weight) and the second is added at weight (premultiplied colours, so the sum is the mix), then the layer
+    // is laid over the picture at the sprite's alpha, through the room's light filter.
+    private void drawBlended(Canvas canvas, NpcStage.Sprite sprite, PictureFit fit, float[] corners, int alpha) {
+        RectF bounds = new RectF(corners[0], corners[1], corners[0], corners[1]);
+        for (int i = 2; i < corners.length; i += 2) {
+            bounds.union(corners[i], corners[i + 1]);
+        }
+        layerPaint.setAlpha(alpha);
+        layerPaint.setColorFilter(lightFilter());
+        int layer = canvas.saveLayer(bounds, layerPaint);
+        npcPaint.setColorFilter(null);
+        drawView(canvas, sprite, sprite.picture, fit, Math.round(255 * (1 - (float) sprite.secondWeight)), null);
+        drawView(canvas, sprite, sprite.second, fit, Math.round(255 * (float) sprite.secondWeight), addMode);
+        canvas.restoreToCount(layer);
+    }
+
+    private void drawView(Canvas canvas, NpcStage.Sprite sprite, android.graphics.Bitmap view, PictureFit fit, int alpha,
+                          android.graphics.Xfermode mode) {
+        if (!mapView(sprite, view, fit)) {
+            return;
+        }
+        npcPaint.setAlpha(alpha);
+        npcPaint.setXfermode(mode);
+        canvas.drawBitmap(view, npcMatrix, npcPaint);
+        npcPaint.setXfermode(null);
+    }
+
+    // npcMatrix set to draw one view at its own width on the sprite's feet and head, with the same feet trim as the
+    // whole sprite; false when the sprite is too small to draw.
+    private boolean mapView(NpcStage.Sprite sprite, android.graphics.Bitmap view, PictureFit fit) {
+        double widthPerHeight = NpcStage.Sprite.aspect(view);
+        float[] own = ArGlRenderer.spriteOnSurface(sprite.billboard, widthPerHeight, sprite.leanDegrees,
+            NpcFeet.inWidth(sprite.footShift, sprite.widthPerHeight(), widthPerHeight), fit);
+        if (own == null) {
+            return false;
+        }
+        float w = view.getWidth();
+        float h = view.getHeight();
+        npcMatrix.setPolyToPoly(new float[] {0, h, w, h, 0, 0, w, 0}, 0, own, 0, 4);
+        return true;
     }
 
     // The vision overlay: text overlaid with its yellow translation, outlined in dark on a transparent background,

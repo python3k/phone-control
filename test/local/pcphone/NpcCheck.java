@@ -150,7 +150,7 @@ public final class NpcCheck {
         expect("result goes to the cut-out", true, body(page, "protected void onActivityResult(").contains("NpcStage.shared.upload(data.getData())"));
         String pane = body(page, "private View cameraPane()");
         expect("button in the pane column", true, pane.contains("buttons.addButton(npcButton);"));
-        expect("eight buttons in the column", 8, count(pane, "buttons.addButton("));
+        expect("nine buttons in the column", 9, count(pane, "buttons.addButton("));
         expect("the column counts its own buttons", false, page.contains("PANE_BUTTONS"));
         expect("thumbnail tray in the pane", true, pane.contains("cameraPane.addView(npcTray()"));
         expect("X removes that figure, or discards the one waiting", true, body(page, "private View npcThumb(").contains("removeOneFigure(id)")
@@ -258,7 +258,8 @@ public final class NpcCheck {
         expect("figures left to GL when it draws them", true, layer.contains("view != null && !view.gpu"));
         String draw = body(layer, "private void drawNpc(");
         expect("the same screen-facing sprite as GL and long press", true, draw.contains("ArGlRenderer.spriteOnSurface(sprite.billboard, sprite.widthPerHeight(), sprite.leanDegrees, sprite.footShift, fit)"));
-        expect("bitmap corners onto the sprite's corners", true, draw.contains("float[] from = {0, h, w, h, 0, 0, w, 0};"));
+        expect("bitmap corners onto the sprite's corners", true, draw.contains("drawView(canvas, sprite, sprite.picture, fit, alpha, null);")
+            && body(layer, "private boolean mapView(").contains("npcMatrix.setPolyToPoly(new float[] {0, h, w, h, 0, 0, w, 0}, 0, own, 0, 4);"));
         expect("faded while tracking is lost", true, draw.contains("sprite.tracking ? 255 : 128"));
     }
 

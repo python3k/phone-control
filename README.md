@@ -796,6 +796,11 @@ How it works:
     shadow fully black over its whole footprint and the contact band's outline in cyan over each figure, in both
     drawing paths, to prove on the phone that the shadow renders. The log has `npc ground debug=on|off`; `pcphone npc
     status` shows `npc_ground_debug`.
+  - Figures with views (3D+: a set of views or a 3D file drawn per angle): the contact band, the shadow, the feet trim
+    and the debug outline all come from the view shown most from where the camera stands (the nearest view; a second
+    view cross-faded over it keeps the same feet). Each view's band is measured once, so turning around the figure
+    changes the shadow's shape with the view. Both drawing paths do the same (`NpcStage.sprites`,
+    `ArVision.figures`). Match light also tints and softens a cross-faded pair.
   - Match light: Settings, Camera, "Match figures to the room's light" (`pcphone config npc-light on|off`, on by
     default). ARCore's ambient light estimate is always configured (`AMBIENT_INTENSITY`, the cheap mode, so the switch
     acts at once); while the switch is on, each fresh frame's valid estimate gives a brightness (pixel intensity against
@@ -819,8 +824,8 @@ How it works:
   log has `ar gpu off, CPU picture path: <why>` and AR feeds the panes as before: each frame's CPU image turned upright
   (with the display rotation) as a bitmap, fitted whole in the pane, and the overlay draws each figure as the same flat sprite on the
   Canvas. Faded while tracking is lost in both paths.
-- Views: each figure keeps a list of pictures by angle around it (0 degrees: the side seen when it was placed); the
-  overlay picks the one nearest the camera's current angle. There is one view for now; more can be made ahead of time.
+- Views: each figure keeps a list of pictures by direction around it (0 degrees: the side seen when it was placed);
+  a 2D figure has one, a 3D figure one per picture it was built from (see 3D figures below).
 - AR without vision: a figure cutting, waiting or placed asks the camera service for AR (`NpcStage.wantsAr`,
   `CameraService.arAsked`); it never switches Scan frame on and adds nothing to the vision queue. With Scan frame off
   the overlay shows only the AR chip ("AR starting", "AR tracking", "AR lost ...") and the figures. With Scan frame on
@@ -835,6 +840,88 @@ figures: placed and waiting), `npc_height_m` (the
 height of the figure being placed, else of the latest placed one, else the starting height), `npc_default_height_m`
 (the starting height), `npc_lean_deg` (the lean of the same figure, degrees, clockwise positive), `npc_state`, `npc_message`, `npc_movable` (a placed figure that drags and pinches still move and
 size), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fills the screen) in `pcphone npc status`.
+
+### 3D figures (several pictures or one 3D file, on the device)
+
+Two kinds of figure, each with its own button in the pane's column. The attach button (unchanged) makes a 2D figure
+from one picture: cut out, it stays flat. The 3D+ button right under it builds a 3D figure once, which is then placed
+and walked around like any figure. It takes one of two inputs: a tap picks several pictures of the same person or
+object (up to 24); a long press picks one 3D file (an OBJ or PLY mesh, see 3D file below). A 2D figure is never
+turned into a 3D one inside the app.
+
+- Pick: 3D+ opens Android's photo picker with several pictures (older systems: the document picker with multiple
+  selection). The pictures keep their pick order.
+- Angles: a sheet lists every picture, numbered, with where it was taken from: around the figure in 15 degree steps (0
+  the front, 90 its left, 180 its back, 270 its right; the camera moved counterclockwise seen from above) and its
+  height, -30 to +60 degrees in 15 degree steps (+ from above, - from below). A file name with `view-DDD` sets the
+  angle around (for example `view-090.png`, `x_view-090.png`), `view-DDD-eEE` or `view-DDD-e-EE` the height too
+  (`view-090-e30`, `view-000-e-15`); other pictures are spread evenly around in pick order (the first is the front),
+  level. Cancel drops the pictures; Build 3D starts the build.
+- Build: off the main thread, with a thin yellow bar and its percent on the new thumbnail. Each picture is decoded no
+  taller than 1024 px and cut out with the same U2-Net cut-out as the attach button (a picture that already has real
+  transparency keeps its own cut-out), then all views share one frame: the same figure height, the feet (lowest
+  opaque row) on the bottom row and the centre of the opaque area in the middle. The sources are freed as they are
+  cut. A finished 3D figure's thumbnail reads "3D · N", N its views; 2D figures look as before.
+- Seen in AR: from the camera's direction around the figure (angle around and height over its eye line), the two
+  nearest views on the sphere around it are cross-faded, weighted by distance, in both the graphics-chip and the
+  processor drawing, so walking around or looking from above never jumps. Where no picture is near the camera's
+  height, the nearest ones show as they are (no warp). One picture shows alone from every side.
+- Plug-in point: `FigureBuilder` gets every picture with its angle around and its height and returns the figure's
+  views; a future multi-view 3D model plugs in there. `pcphone config figure-builder views|triposr` picks it: `views`
+  (the default) is the above; `triposr` builds a TripoSR mesh from the picture nearest the front instead (see below).
+- 3D file (long press on 3D+): the document picker opens (the photo picker shows only pictures) for one OBJ or PLY
+  file; a file that starts with `ply` is read as PLY whatever its name, others need a `.obj` or `.ply` name.
+  - OBJ: `v x y z` with optional vertex colours `r g b` (0 to 1, or 0 to 255), faces of three or more corners
+    (split into triangles) in the forms `i`, `i/t`, `i//n`, `i/t/n`, negative indices too. Textures (`mtllib`,
+    `usemtl`, `vt`, `map_Kd`) are not supported yet: they are ignored (logged) and the vertex colours, else light
+    grey, are used.
+  - PLY: ascii, binary little endian and binary big endian; vertices with x, y, z and optional red, green, blue
+    (uchar, ushort or float); faces with a `vertex_indices` or `vertex_index` list. A Gaussian splat PLY (f_dc_0,
+    opacity, scale_0, rot_0 and no faces) is refused: "This PLY is a Gaussian splat; splats are not supported yet".
+    A point cloud (no faces) is refused too.
+  - Limits: at most 64 MB, 1.5 million triangles and 3 million vertices (larger files are refused, not thinned);
+    empty or broken files are refused with the reason on the thumbnail line ("3D build failed: ...").
+  - Placed upright: up is +y (most files); `pcphone config figure-file-up z` for files that are z-up (some scanners).
+    The front (+z, as in glTF; -y in a z-up file) faces the camera at angle 0. The model is centred on its vertical
+    axis, its lowest point is the feet, and it is scaled to the figure's height like any figure (pinch still sizes it).
+  - Drawn: the mesh is drawn once on the processor (z-buffer, vertex colours, soft light, transparent background)
+    from every 15 degrees around at the heights -15, 0, +30 and +60 degrees, 96 views of one size, as tall as fits 48
+    MB (at most 512 px high, at most 1024 px wide), then the mesh is dropped. A figure whose widest turn is a third of
+    its height gets 512 px (512x171, 32 MB); a cube 304 px (304x430, 48 MB). AR blends them like any 3D figure. Off the main
+    thread with the same progress bar and cancel as pictures (reading is the first 20%).
+- A figure's X, a new picture or the eraser cancels a build still running. Nothing goes to disk or to the AI.
+- Log lines: `npc 3d pictures chosen: N`, `npc 3d file chosen`, `npc 3d build id= pictures=|file bytes= builder=`,
+  `npc mesh file read id= format= vertices= triangles= colours=`, `npc mesh file: texture ignored ...`,
+  `npc mesh file views id= views= size= mb=`, `figure file up y|z`, `npc views built id= views= size=`,
+  `npc 3d built id= views= ms=`, `npc 3d build failed id=`, `figure builder views|triposr`.
+- Status fields: `figure_builder`, `npc_views` (the views of every figure in attach order, for example `1,8`),
+  `npc_build_pct` (-1 when no build runs), `npc_3d_source` (`pictures` or `file`: what the latest 3D build was made
+  from, empty before any), `npc_3d_triangles` (the triangles of its 3D file, 0 for pictures) and `npc_3d_views` (its
+  views once built), in `pcphone status` and `pcphone npc status`; `figure_file_up` in `pcphone status`.
+
+TripoSR builder (`figure-builder triposr`, MIT; see `docs/npc-360.md` for the trial and `licenses/triposr.txt`):
+
+- Model files: `triposr_encoder_int8.onnx` (436 MB) and `triposr_decoder.onnx`, never bundled in the APK and never
+  downloaded by the app. The app reads them from the folder set with `pcphone config mesh-model FOLDER` (default
+  `/sdcard/models/triposr/onnx-fernandotonon`), else from its own folder
+  `/sdcard/Android/data/local.pcphone/files/triposr`. The app has no storage permission, so on Android 11 and later the
+  default folder may not be readable; its own folder always is. Without readable files the build fails and says where
+  to put them.
+- Views: 24 around the figure, 15 degrees apart, drawn once from the mesh at 384 px high; the three nearest the front
+  show the real photo. The mesh is dropped once its views are drawn.
+- Where it runs: in a process of its own (`MeshService`, `:mesh`, a short foreground service with a progress
+  notification), so the low-memory killer takes the build, not the camera and AR. The picture goes there and the mesh
+  comes back in one shared memory region each way (Android 8.1 and up); the process ends after each build.
+- Memory guard: a build starts only when the system has at least `mesh-min-mb` free (2200 MB by default), else it
+  waits and is tried again every 3 s. It stops when free memory falls under 600 MB and at the short service's time
+  limit (3 minutes).
+- Settings: `pcphone config mesh-grid auto|64..256` (auto: 128 while AR runs, 192 otherwise), `mesh-threads 1..4`
+  (2 by default), `mesh-min-mb 800..6000`, `mesh-model FOLDER`.
+- Log lines: `mesh queued id=`, `mesh waiting for memory id= avail_mb= needed_mb=`, `mesh start id= grid= threads=
+  avail_mb=`, `mesh stage id= name= pct=`, `mesh done id= s= verts= peak_mb=`, `mesh failed id= why=`, `mesh 360 id=
+  views=`, `mesh cancelled id=`.
+- Status fields: `mesh_queue`, `mesh_building` (`id/percent`, empty when none), `mesh_grid`, `mesh_threads`,
+  `mesh_min_mb`, `mesh_model`, `mesh_model_found`.
 
 Performance: every 10 s while AR runs, beside the `ar heap MB` line, the app log has
 `ar perf fps shown=S updates=U frames=F ms avg/max update=A/M picture=A/M (n=N) draw=A/M (n=N) gl=A/M (n=N) occl=A/M (n=N) cpu=P% of one core (C cores)`:
@@ -852,7 +939,7 @@ interval as `ar_fps`, `ar_update_fps`, `ar_frame_fps`, `ar_cpu_pct`, `ar_ms_upda
 picture reaches the panes now).
 
 Known limits: one figure per upload; only the latest placed figure can be moved, sized or leaned, and only until it is fixed; the cut-out keeps every salient thing in
-busy pictures; feet go where you tap or drag, so aim at the floor; the figure is flat (a billboard), its shadow a soft oval, not its shape; occlusion only with GPU drawing, per sprite height (no
+busy pictures; feet go where you tap or drag, so aim at the floor; the figure is flat (a billboard) unless it has 3D views (then still a billboard that changes picture by angle), its shadow a soft oval, not its shape; occlusion only with GPU drawing, per sprite height (no
 lean, no shape in depth), and only as good as ARCore's depth (soft, noisy edges, unknown on blank or shiny surfaces);
 the APK grows by about 176 MB (model) plus the runtime, and the model takes about as much again in the app's files.
 

@@ -107,7 +107,7 @@ public final class NpcMultiCheck {
         expect("at the pane's left, top to bottom", true, place.contains("place.gravity = Gravity.START | Gravity.TOP;")
             && place.contains("place.topMargin = dp(8);") && place.contains("place.bottomMargin = dp(8);"));
         String show = body(page, "private void showNpcTray()");
-        expect("one thumbnail per figure, in attach order", true, show.contains("showNpcThumbs(pictures, stage.trayIds(), stage.trayCurrent());"));
+        expect("one thumbnail per figure, in attach order", true, show.contains("showNpcThumbs(pictures, stage.trayIds(), stage.trayViewCounts(), stage.trayCurrent());"));
         expect("a new one scrolls into view", true, body(page, "private void showNpcThumbs(").contains("npcTray.post(() -> npcTray.fullScroll(View.FOCUS_DOWN));"));
         expect("the tray text sits right of the list", true, body(page, "private FrameLayout.LayoutParams npcTextPlace(").contains("besideList ? npcListRight() + dp(6) : dp(12)"));
         expect("the vision chip keeps clear of the list", true, show.contains("cameraDrawing.keepLeftClear(listed ? npcListRight() : 0);")

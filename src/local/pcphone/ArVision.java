@@ -892,7 +892,7 @@ final class ArVision implements Runnable {
         }
         nextProbeAtMs = nowMs + OCCLUSION_PROBE_EVERY_MS;
         PictureFit picture = PictureFit.whole(pictureSize[0], pictureSize[1]);
-        float[] sprite = ArGlRenderer.spriteOnSurface(figure.billboard, (double) figure.picture.getWidth() / figure.picture.getHeight(),
+        float[] sprite = ArGlRenderer.spriteOnSurface(figure.billboard, figure.widthPerHeight(),
             figure.leanDegrees, figure.footShift, picture);
         if (sprite == null) {
             return;
@@ -942,10 +942,10 @@ final class ArVision implements Runnable {
         Map<Long, float[]> points = npcPoints();
         for (Long id : NpcMath.farthestFirst(points, cameraAt)) {
             float[] feet = points.get(id);
-            Bitmap picture = NpcStage.shared.pictureFor(id, feet, cameraAt);
+            NpcFigure.Blend blend = NpcStage.shared.blendFor(id, feet, cameraAt);
             double heightM = NpcStage.shared.heightFor(id);
             NpcMath.Billboard billboard = heightM <= 0 ? null : NpcMath.billboard(feet, heightM, pose, model, shownTurn);
-            if (picture == null || billboard == null) {
+            if (blend == null || billboard == null) {
                 continue;
             }
             boolean outlined = NpcStage.shared.outlined(id);
@@ -953,7 +953,8 @@ final class ArVision implements Runnable {
                 outlinedId = id;
             }
             float[] head = {feet[0], (float) (feet[1] + heightM), feet[2]};
-            figures.add(new ArGlRenderer.Figure(billboard, picture, outlined, NpcStage.shared.leanFor(id),
+            Bitmap picture = blend.first.picture;
+            figures.add(new ArGlRenderer.Figure(billboard, blend, outlined, NpcStage.shared.leanFor(id),
                 ArOcclusion.cameraDepthM(feet, pose), ArOcclusion.cameraDepthM(head, pose),
                 NpcShadow.under(id, picture, feet, heightM, pose, model, shownTurn), NpcFeet.shift(id, picture)));
         }

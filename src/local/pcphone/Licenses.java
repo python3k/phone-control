@@ -18,9 +18,10 @@ final class Licenses {
         "LLVM libc++, C++ library (Apache 2.0 with LLVM exceptions)",
         "Google Play Services for AR (ARCore), ARCore Additional Terms",
         "ONNX Runtime, on-device model runtime (MIT)",
-        "U2-Net, cut-out model (Apache 2.0; ONNX conversion by rembg, MIT)"
+        "U2-Net, cut-out model (Apache 2.0; ONNX conversion by rembg, MIT)",
+        "TripoSR, 3D figure model, read from the phone's storage (MIT)"
     };
-    private static final String[] FILES = {"pc-phone.txt", "whisper.cpp.txt", "openai-whisper.txt", "silero-vad.txt", "llvm-libcxx.txt", "arcore.txt", "onnxruntime.txt", "u2net.txt"};
+    private static final String[] FILES = {"pc-phone.txt", "whisper.cpp.txt", "openai-whisper.txt", "silero-vad.txt", "llvm-libcxx.txt", "arcore.txt", "onnxruntime.txt", "u2net.txt", "triposr.txt"};
 
     private Licenses() {
     }

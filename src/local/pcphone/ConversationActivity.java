@@ -88,6 +88,12 @@ public class ConversationActivity extends Activity {
     private android.animation.ObjectAnimator typingPulse;
     private static final long BUSY_RECHECK_MS = 60 * 1000;
     private static final int PICK_NPC_PICTURE = 41;
+    private static final int PICK_NPC_VIEWS = 42;
+    private static final int PICK_NPC_FILE = 43;
+    // Android has no settled MIME type for OBJ or PLY, so providers report many; the name or header is checked after.
+    static final String[] MESH_FILE_TYPES = {"model/obj", "model/x-obj", "application/x-tgif", "application/x-ply", "model/x-ply",
+        "application/ply", "text/plain", "application/octet-stream"};
+    private static final int NPC_SHEET_THUMB_PX = 160;
     private static final int NPC_THUMB_DP = 64;
     private static final int NPC_THUMB_WIDTH_DP = 52;
     private static final int NPC_LIST_MARGIN_DP = 6;
@@ -122,12 +128,15 @@ public class ConversationActivity extends Activity {
     private View visionButton;
     private View translationButton;
     private View npcButton;
+    private View npc3dButton;
     private PaneButtonColumn paneButtons;
     private android.view.OrientationEventListener phoneTurn;
     private boolean pageResumed;
     private int phoneQuarter;
     private int iconsTurned;
     private View fullscreenButton;
+    private View buildBarFill;
+    private TextView buildLine;
     private View eraserButton;
     private GlyphView fullscreenIcon;
     private final PaneFullscreen fullscreen = new PaneFullscreen();
@@ -144,6 +153,7 @@ public class ConversationActivity extends Activity {
     private TextView npcText;
     private List<android.graphics.Bitmap> shownThumbs = new ArrayList<>();
     private List<Long> shownIds = new ArrayList<>();
+    private List<Integer> shownViewCounts = new ArrayList<>();
     private int shownCurrent = -1;
     private String trayNote = "";
     private final Runnable endTrayNote = () -> {
@@ -153,6 +163,7 @@ public class ConversationActivity extends Activity {
     private TextView arBadge;
     private ArBadge shownBadge;
     private final Runnable npcChanged = this::showNpcTray;
+    static final String VIEWS_BADGE = "3D \u00b7 ";
     private GlyphView translationIcon;
     private PreviewFrame shownFrame;
     private final Consumer<PreviewFrame> cameraSink = this::showCameraFrame;
@@ -762,6 +773,15 @@ public class ConversationActivity extends Activity {
         npcButton = roundButton(npcIcon, "Add a figure from a picture");
         npcButton.setOnClickListener(view -> pickNpcPicture());
         buttons.addButton(npcButton);
+        GlyphView npc3dIcon = new GlyphView(this);
+        npc3dIcon.setGlyph(GlyphView.Glyph.ADD_3D);
+        npc3dButton = roundButton(npc3dIcon, "Build a 3D figure from several pictures; long press: from a 3D file (OBJ, PLY)");
+        npc3dButton.setOnClickListener(view -> pickNpcViews());
+        npc3dButton.setOnLongClickListener(view -> {
+            pickNpcMeshFile();
+            return true;
+        });
+        buttons.addButton(npc3dButton);
         fullscreenIcon = new GlyphView(this);
         fullscreenIcon.setGlyph(GlyphView.Glyph.FULLSCREEN);
         fullscreenButton = roundButton(fullscreenIcon, "Camera full screen");
@@ -1152,7 +1172,7 @@ public class ConversationActivity extends Activity {
     }
 
     // Every thumbnail: a tap makes that figure adjustable again (yellow border while it is), its X removes only it.
-    private View npcThumb(android.graphics.Bitmap picture, long id, boolean current) {
+    private View npcThumb(android.graphics.Bitmap picture, long id, int viewCount, boolean current) {
         FrameLayout holder = new FrameLayout(this);
         GradientDrawable backing = new GradientDrawable();
         backing.setColor(CameraSwitchButton.SEE_THROUGH);
@@ -1175,6 +1195,11 @@ public class ConversationActivity extends Activity {
         discard.setContentDescription("Remove this figure");
         discard.setOnClickListener(view -> removeOneFigure(id));
         holder.addView(discard, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP | Gravity.END));
+        if (picture != null && viewCount > 1) {
+            addViewsBadge(holder, viewCount);
+        } else if (picture == null && NpcStage.shared.buildPercent() >= 0) {
+            addBuildProgress(holder);
+        }
         return holder;
     }
 
@@ -1187,6 +1212,59 @@ public class ConversationActivity extends Activity {
         place.setMarginEnd(dp(12 + PANE_BUTTON_DP + 12));
         place.topMargin = dp(GROUND_CHIPS_TOP_DP);
         return place;
+    }
+
+    // A 3D figure's thumbnail (layout C1): "3D \u00b7 N" at its bottom, N its views; 2D figures keep their look.
+    private void addViewsBadge(FrameLayout holder, int viewCount) {
+        TextView badge = text(VIEWS_BADGE + viewCount, 9, Color.BLACK);
+        badge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        badge.setGravity(Gravity.CENTER);
+        badge.setPadding(dp(4), 0, dp(4), 0);
+        GradientDrawable chip = new GradientDrawable();
+        chip.setColor(PANE_RING);
+        chip.setCornerRadius(dp(6));
+        badge.setBackground(chip);
+        badge.setContentDescription("3D figure, " + viewCount + " views");
+        FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        place.bottomMargin = dp(3);
+        holder.addView(badge, place);
+    }
+
+    // The thumbnail of a 3D figure being built: a thin yellow bar and its percent above it, updated by showBuildProgress.
+    private void addBuildProgress(FrameLayout holder) {
+        FrameLayout bar = new FrameLayout(this);
+        GradientDrawable track = new GradientDrawable();
+        track.setColor(0x88000000);
+        track.setCornerRadius(dp(2));
+        bar.setBackground(track);
+        View fill = new View(this);
+        fill.setBackgroundColor(PANE_RING);
+        bar.addView(fill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams barPlace = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4), Gravity.BOTTOM);
+        barPlace.setMargins(dp(4), 0, dp(4), dp(4));
+        holder.addView(bar, barPlace);
+        TextView line = text("", 9, PANE_RING);
+        line.setGravity(Gravity.CENTER);
+        line.setShadowLayer(dp(2), 0, 0, Color.BLACK);
+        FrameLayout.LayoutParams linePlace = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        linePlace.bottomMargin = dp(9);
+        holder.addView(line, linePlace);
+        buildBarFill = fill;
+        buildLine = line;
+    }
+
+    private void showBuildProgress() {
+        int percent = NpcStage.shared.buildPercent();
+        if (buildBarFill == null || percent < 0) {
+            return;
+        }
+        View bar = (View) buildBarFill.getParent();
+        int width = bar.getWidth() > 0 ? bar.getWidth() : dp(NPC_THUMB_WIDTH_DP - 8);
+        ViewGroup.LayoutParams fillPlace = buildBarFill.getLayoutParams();
+        fillPlace.width = width * percent / 100;
+        buildBarFill.setLayoutParams(fillPlace);
+        buildLine.setText("3D " + percent + "%");
     }
 
     // A small "AR" in the pane's top right: green while ARCore has the camera, grey otherwise, with "· GPU" in blue or
@@ -1243,7 +1321,7 @@ public class ConversationActivity extends Activity {
         List<android.graphics.Bitmap> pictures = stage.trayPictures();
         boolean listed = !pictures.isEmpty();
         npcTray.setVisibility(listed ? View.VISIBLE : View.GONE);
-        showNpcThumbs(pictures, stage.trayIds(), stage.trayCurrent());
+        showNpcThumbs(pictures, stage.trayIds(), stage.trayViewCounts(), stage.trayCurrent());
         npcText.setText(message);
         npcText.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
         FrameLayout.LayoutParams textPlace = (FrameLayout.LayoutParams) npcText.getLayoutParams();
@@ -1253,6 +1331,7 @@ public class ConversationActivity extends Activity {
         }
         cameraDrawing.keepLeftClear(listed ? npcListRight() : 0);
         groundChips.refresh();
+        showBuildProgress();
         showNpcFix();
         boolean figure = stage.hasFigure();
         if ((eraserButton.getVisibility() == View.VISIBLE) != figure) {
@@ -1263,21 +1342,24 @@ public class ConversationActivity extends Activity {
     }
 
     // The thumbnails are built again only when the figures or the current one change; a new one scrolls into view.
-    private void showNpcThumbs(List<android.graphics.Bitmap> pictures, List<Long> ids, int current) {
-        if (pictures.equals(shownThumbs) && ids.equals(shownIds) && current == shownCurrent) {
+    private void showNpcThumbs(List<android.graphics.Bitmap> pictures, List<Long> ids, List<Integer> viewCounts, int current) {
+        if (pictures.equals(shownThumbs) && ids.equals(shownIds) && viewCounts.equals(shownViewCounts) && current == shownCurrent) {
             return;
         }
         boolean added = pictures.size() > shownThumbs.size();
         shownThumbs = pictures;
         shownIds = ids;
+        shownViewCounts = viewCounts;
         shownCurrent = current;
         npcThumbs.removeAllViews();
+        buildBarFill = null;
+        buildLine = null;
         for (int i = 0; i < pictures.size(); i++) {
             LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(NPC_THUMB_WIDTH_DP), dp(NPC_THUMB_DP));
             if (i > 0) {
                 place.topMargin = dp(6);
             }
-            npcThumbs.addView(npcThumb(pictures.get(i), ids.get(i), i == current), place);
+            npcThumbs.addView(npcThumb(pictures.get(i), ids.get(i), viewCounts.get(i), i == current), place);
         }
         if (added) {
             npcTray.post(() -> npcTray.fullScroll(View.FOCUS_DOWN));
@@ -1304,9 +1386,138 @@ public class ConversationActivity extends Activity {
         }
     }
 
+    // 3D+: the photo picker with several pictures (up to NpcStage.MAX_VIEWS); older systems get the document picker
+    // with multiple selection.
+    private void pickNpcViews() {
+        if (!CameraService.modeOn()) {
+            return;
+        }
+        Intent pick;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pick = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            pick.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, Math.min(NpcStage.MAX_VIEWS, MediaStore.getPickImagesMaxLimit()));
+        } else {
+            pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        }
+        pick.setType("image/*");
+        try {
+            startActivityForResult(pick, PICK_NPC_VIEWS);
+        } catch (android.content.ActivityNotFoundException missing) {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), PICK_NPC_VIEWS);
+            } catch (android.content.ActivityNotFoundException none) {
+                Toast.makeText(this, "No picture picker on this phone", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    // 3D+ long press: the document picker for one 3D file (the photo picker shows only pictures and videos).
+    private void pickNpcMeshFile() {
+        if (!CameraService.modeOn()) {
+            return;
+        }
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, MESH_FILE_TYPES);
+        try {
+            startActivityForResult(pick, PICK_NPC_FILE);
+        } catch (android.content.ActivityNotFoundException missing) {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_NPC_FILE);
+            } catch (android.content.ActivityNotFoundException none) {
+                Toast.makeText(this, "No file picker on this phone", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    // The file's name and size are read off the main thread, then the build starts.
+    private void openMeshFile(android.net.Uri file) {
+        android.content.ContentResolver resolver = getContentResolver();
+        new Thread(() -> {
+            String name = displayName(resolver, file);
+            long bytes = fileSize(resolver, file);
+            runOnUiThread(() -> NpcStage.shared.uploadFile(file, name, bytes));
+        }, "npc-mesh-file").start();
+    }
+
+    // -1 when the provider does not say.
+    private static long fileSize(android.content.ContentResolver resolver, android.net.Uri file) {
+        try (android.database.Cursor row = resolver.query(file, new String[] {android.provider.OpenableColumns.SIZE}, null, null, null)) {
+            if (row != null && row.moveToFirst() && !row.isNull(0)) {
+                return row.getLong(0);
+            }
+        } catch (RuntimeException unreadable) {
+            AppLog.info("npc file size not read: " + unreadable.getClass().getSimpleName());
+        }
+        return -1;
+    }
+
+    // The picked pictures in pick order, at most NpcStage.MAX_VIEWS.
+    private static List<android.net.Uri> pickedPictures(Intent data) {
+        List<android.net.Uri> pictures = new ArrayList<>();
+        ClipData clip = data.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount() && pictures.size() < NpcStage.MAX_VIEWS; i++) {
+                if (clip.getItemAt(i).getUri() != null) {
+                    pictures.add(clip.getItemAt(i).getUri());
+                }
+            }
+        } else if (data.getData() != null) {
+            pictures.add(data.getData());
+        }
+        return pictures;
+    }
+
+    // Thumbnails and file names are read off the main thread, then the angle sheet opens; Build 3D starts the build.
+    private void openAngleSheet(List<android.net.Uri> pictures) {
+        android.content.ContentResolver resolver = getContentResolver();
+        new Thread(() -> {
+            List<android.graphics.Bitmap> thumbs = new ArrayList<>();
+            List<String> names = new ArrayList<>();
+            for (android.net.Uri picture : pictures) {
+                names.add(displayName(resolver, picture));
+                try {
+                    thumbs.add(NpcStage.decode(resolver, picture, NPC_SHEET_THUMB_PX, NPC_SHEET_THUMB_PX));
+                } catch (java.io.IOException | RuntimeException | OutOfMemoryError unreadable) {
+                    thumbs.add(null);
+                }
+            }
+            double[][] angles = ViewAngles.assign(names);
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    FigureAnglesSheet.show(this, thumbs, angles, chosen -> NpcStage.shared.uploadViews(pictures, chosen));
+                }
+            });
+        }, "npc-angle-sheet").start();
+    }
+
+    private static String displayName(android.content.ContentResolver resolver, android.net.Uri picture) {
+        try (android.database.Cursor row = resolver.query(picture, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (row != null && row.moveToFirst() && !row.isNull(0)) {
+                return row.getString(0);
+            }
+        } catch (RuntimeException unreadable) {
+            AppLog.info("npc picture name not read: " + unreadable.getClass().getSimpleName());
+        }
+        return picture.getLastPathSegment();
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PICK_NPC_VIEWS && resultCode == RESULT_OK && data != null) {
+            List<android.net.Uri> pictures = pickedPictures(data);
+            AppLog.info("npc 3d pictures chosen: " + pictures.size());
+            if (!pictures.isEmpty()) {
+                openAngleSheet(pictures);
+            }
+            return;
+        }
+        if (requestCode == PICK_NPC_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            AppLog.info("npc 3d file chosen");
+            openMeshFile(data.getData());
+            return;
+        }
         if (requestCode != PICK_NPC_PICTURE || resultCode != RESULT_OK || data == null || data.getData() == null) {
             return;
         }
@@ -1401,6 +1612,8 @@ public class ConversationActivity extends Activity {
         translationButton.setEnabled(cameraOn);
         npcButton.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
         npcButton.setEnabled(cameraOn);
+        npc3dButton.setAlpha(cameraOn ? 1f : DISABLED_ALPHA);
+        npc3dButton.setEnabled(cameraOn);
         showNpcTray();
         showArBadge();
     }

@@ -184,7 +184,8 @@ public final class NpcPlaceCheck {
         String layer = read("src/local/pcphone/DrawingLayer.java");
         String draw = body(layer, "private void drawNpc(");
         expect("dashed yellow outline for the movable figure", true, draw.contains("if (sprite.movable)") && draw.contains("canvas.drawPath(path, npcOutline)"));
-        expect("outline follows the figure's own corners", true, draw.contains("npcMatrix.setPolyToPoly(from, 0, corners, 0, 4)") && draw.contains("path.moveTo(corners[0], corners[1])"));
+        expect("outline follows the figure's own corners", true, body(layer, "private boolean mapView(").contains("npcMatrix.setPolyToPoly(new float[] {0, h, w, h, 0, 0, w, 0}, 0, own, 0, 4)")
+            && draw.contains("path.moveTo(corners[0], corners[1])"));
         expect("outline is dashed and yellow", true, layer.contains("npcOutline.setPathEffect(new DashPathEffect(") && layer.contains("npcOutline.setColor(VISION_YELLOW)"));
         String page = read("src/local/pcphone/ConversationActivity.java");
         expect("after Fix nothing grabs the figure", true, body(page, "private void grabFigure(").contains("NpcStage.shared.placing()")
@@ -438,7 +439,7 @@ public final class NpcPlaceCheck {
         String pane = body(page, "private View cameraPane()");
         expect("no + button", false, pane.contains("\"+\"") || pane.contains("Zoom in"));
         expect("no - button", false, pane.contains("\"\\u2212\"") || pane.contains("\"-\"") || pane.contains("Zoom out"));
-        expect("eight buttons only (no zoom buttons)", 8, count(pane, "buttons.addButton("));
+        expect("nine buttons only (no zoom buttons)", 9, count(pane, "buttons.addButton("));
     }
 
     private static void statusFields() {

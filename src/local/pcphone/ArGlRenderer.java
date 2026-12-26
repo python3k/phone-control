@@ -21,28 +21,38 @@ import java.util.Map;
 // depth image is one more texture: the figure program hides the parts of a figure behind real surfaces.
 final class ArGlRenderer {
 
-    // A placed figure for one frame: its feet and head in the picture, the picture it shows from here and whether taps
-    // move it.
+    // A placed figure for one frame: its feet and head in the picture, the two views it shows from here (the second
+    // cross-faded over the first by secondWeight) and whether taps move it.
     static final class Figure {
         final NpcMath.Billboard billboard;
         final Bitmap picture;
+        final Bitmap second;
+        final double secondWeight;
         final boolean outlined;
         final double leanDegrees;
         final double feetDepthM;
         final double headDepthM;
         final NpcGround.ProjectedShadow shadow;
+        // The first view's feet trim, across counted in the quad's width (widthPerHeight), as NpcStage.Sprite.
         final double[] footShift;
 
-        Figure(NpcMath.Billboard billboard, Bitmap picture, boolean outlined, double leanDegrees, double feetDepthM, double headDepthM,
+        Figure(NpcMath.Billboard billboard, NpcFigure.Blend blend, boolean outlined, double leanDegrees, double feetDepthM, double headDepthM,
                NpcGround.ProjectedShadow shadow, double[] footShift) {
             this.billboard = billboard;
-            this.picture = picture;
+            this.picture = blend.first.picture;
+            this.second = blend.second.picture;
+            this.secondWeight = blend.blended() ? blend.secondWeight : 0;
             this.outlined = outlined;
             this.leanDegrees = leanDegrees;
             this.feetDepthM = feetDepthM;
             this.headDepthM = headDepthM;
             this.shadow = shadow;
-            this.footShift = footShift;
+            this.footShift = NpcFeet.inWidth(footShift, NpcStage.Sprite.aspect(picture), widthPerHeight());
+        }
+
+        // The wider of the two views: the quad drawn; each view is sampled centred in it at its own width.
+        double widthPerHeight() {
+            return Math.max(NpcStage.Sprite.aspect(picture), NpcStage.Sprite.aspect(second));
         }
     }
 
@@ -83,6 +93,10 @@ final class ArGlRenderer {
         + "precision mediump float;\n"
         + "#endif\n"
         + "uniform sampler2D u_picture;\n"
+        + "uniform sampler2D u_second;\n"
+        + "uniform float u_mix;\n"
+        + "uniform float u_scaleFirst;\n"
+        + "uniform float u_scaleSecond;\n"
         + "uniform float u_alpha;\n"
         + "uniform float u_outlined;\n"
         + "uniform vec2 u_size;\n"
@@ -98,14 +112,28 @@ final class ArGlRenderer {
         + "varying vec2 v_uv;\n"
         + "varying vec2 v_depthUv;\n"
         + "varying float v_depth;\n"
-        + "void main() {\n"
-        + "  vec4 picture = texture2D(u_picture, v_uv);\n"
+        + "vec4 centredAt(sampler2D picture, float scale, vec2 at) {\n"
+        + "  vec2 uv = vec2(0.5 + (at.x - 0.5) * scale, at.y);\n"
+        + "  if (uv.x < 0.0 || uv.x > 1.0) {\n"
+        + "    return vec4(0.0);\n"
+        + "  }\n"
+        + "  return texture2D(picture, uv);\n"
+        + "}\n"
+        + "vec4 centred(sampler2D picture, float scale) {\n"
+        + "  return centredAt(picture, scale, v_uv);\n"
+        + "}\n"
+        + "vec4 softened(sampler2D picture, float scale) {\n"
+        + "  vec4 color = centred(picture, scale);\n"
         + "  if (u_soften > 0.5) {\n"
         + "    vec2 across = vec2(u_softStep.x, 0.0);\n"
         + "    vec2 down = vec2(0.0, u_softStep.y);\n"
-        + "    picture = picture * 0.5 + (texture2D(u_picture, v_uv + across) + texture2D(u_picture, v_uv - across)\n"
-        + "      + texture2D(u_picture, v_uv + down) + texture2D(u_picture, v_uv - down)) * 0.125;\n"
+        + "    color = color * 0.5 + (centredAt(picture, scale, v_uv + across) + centredAt(picture, scale, v_uv - across)\n"
+        + "      + centredAt(picture, scale, v_uv + down) + centredAt(picture, scale, v_uv - down)) * 0.125;\n"
         + "  }\n"
+        + "  return color;\n"
+        + "}\n"
+        + "void main() {\n"
+        + "  vec4 picture = mix(softened(u_picture, u_scaleFirst), softened(u_second, u_scaleSecond), u_mix);\n"
         + "  picture.rgb = min(picture.rgb * u_light, vec3(picture.a));\n"
         + "  vec4 color = picture * u_alpha;\n"
         + ArOcclusion.shaderLines()
@@ -394,13 +422,16 @@ final class ArGlRenderer {
         GLES20.glUniform3f(GLES20.glGetUniformLocation(figureProgram, "u_light"), light[0], light[1], light[2]);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_soften"), matchLight ? 1f : 0f);
         boolean showBand = NpcGroundSettings.debug;
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(figureProgram, "u_second"), 2);
         useDepth(figureProgram);
         for (Figure figure : figures) {
             Integer texture = textureOf(figure.picture);
-            if (texture == null) {
+            Integer secondTexture = figure.secondWeight > 0 ? textureOf(figure.second) : texture;
+            if (texture == null || secondTexture == null) {
                 continue;
             }
-            float[] sprite = spriteOnSurface(figure.billboard, (double) figure.picture.getWidth() / figure.picture.getHeight(),
+            double widthPerHeight = figure.widthPerHeight();
+            float[] sprite = spriteOnSurface(figure.billboard, widthPerHeight,
                 figure.leanDegrees, figure.footShift, fit);
             if (sprite == null) {
                 continue;
@@ -417,27 +448,43 @@ final class ArGlRenderer {
                 figureVertices.put(depthUv[corner * 2 + 1]);
                 figureVertices.put((float) (corner < 2 ? figure.feetDepthM : figure.headDepthM));
             }
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, secondTexture);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_mix"), (float) figure.secondWeight);
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_scaleFirst"), (float) (widthPerHeight / NpcStage.Sprite.aspect(figure.picture)));
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_scaleSecond"), (float) (widthPerHeight / NpcStage.Sprite.aspect(figure.second)));
             GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_outlined"), figure.outlined ? 1f : 0f);
             float across = (float) Math.hypot(sprite[2] - sprite[0], sprite[3] - sprite[1]);
             float tall = (float) Math.hypot(sprite[4] - sprite[0], sprite[5] - sprite[1]);
             GLES20.glUniform2f(GLES20.glGetUniformLocation(figureProgram, "u_size"), across, tall);
             GLES20.glUniform2f(GLES20.glGetUniformLocation(figureProgram, "u_softStep"),
                 NpcGround.SOFTEN_PX / Math.max(1f, across), NpcGround.SOFTEN_PX / Math.max(1f, tall));
-            showBand(showBand ? NpcFeet.known(figure.picture) : null);
+            showBand(showBand ? NpcFeet.known(figure.picture) : null, widthPerHeight / NpcStage.Sprite.aspect(figure.picture));
             drawFigureStrip();
         }
         GLES20.glDisable(GLES20.GL_BLEND);
     }
 
     // The contact band's outline over the figure (debug), as texture coordinates: left, top, right, bottom.
-    private void showBand(NpcGround.Contact contact) {
+    // The first view is drawn centred in the quad, narrower by scale (quad width over its own width), so the band's
+    // left and right move in towards the middle by the same factor.
+    private void showBand(NpcGround.Contact contact, double scale) {
         boolean shown = contact != null && contact.found;
         GLES20.glUniform1f(GLES20.glGetUniformLocation(figureProgram, "u_showBand"), shown ? 1f : 0f);
         if (shown) {
-            float[] band = bandRect(contact);
+            float[] band = bandInQuad(bandRect(contact), scale);
             GLES20.glUniform4f(GLES20.glGetUniformLocation(figureProgram, "u_band"), band[0], band[1], band[2], band[3]);
         }
+    }
+
+    // A band in picture shares as shares of a quad scale times as wide, the picture centred in it.
+    static float[] bandInQuad(float[] band, double scale) {
+        if (scale <= 0) {
+            return band;
+        }
+        return new float[] {(float) (0.5 + (band[0] - 0.5) / scale), band[1], (float) (0.5 + (band[2] - 0.5) / scale), band[3]};
     }
 
     // The contact band in picture shares from the top left: left, top, right, bottom.
