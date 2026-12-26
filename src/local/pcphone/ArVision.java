@@ -727,13 +727,15 @@ final class ArVision implements Runnable {
                 matchTexture(frame);
             }
             float[] pose = new float[16];
-            camera.getPose().toMatrix(pose, 0);
+            Pose cameraPose = camera.getPose();
+            cameraPose.toMatrix(pose, 0);
             ArCameraModel model = model(camera);
             int[] size = GlGeometry.uprightSize(imageWidth, imageHeight, shownTurn);
             List<ArGlRenderer.Figure> figures = figures(pose, model);
             occlude(frame, !figures.isEmpty());
-            steadyNow = steadyFor(camera, model, tracking, frame.getTimestamp());
+            steadyNow = steadyFor(cameraPose, model, tracking, frame.getTimestamp());
             renderer.draw(figures, tracking, size[0], size[1], window, shownTurn, steadyNow);
+            measureShake(cameraPose, model, tracking, frame.getTimestamp());
             ArMeter.gl.add(System.nanoTime() - from);
         } catch (RuntimeException problem) {
             gpuOff(problem.getClass().getSimpleName() + ": " + problem.getMessage());
@@ -742,7 +744,7 @@ final class ArVision implements Runnable {
 
     // The steady picture for this frame: the crop always while it is on (so the zoom never jumps), the shift from the
     // smoothed orientation only while tracking; null while it is off.
-    private float[] steadyFor(Camera camera, ArCameraModel model, boolean tracking, long timestampNs) {
+    private float[] steadyFor(Pose pose, ArCameraModel model, boolean tracking, long timestampNs) {
         boolean on = ArDrawSettings.steadies(gpu, steadyWanted);
         if (on != steadying) {
             steadying = on;
@@ -756,10 +758,21 @@ final class ArVision implements Runnable {
             steadyFilter.reset();
             return ArSteady.steady(new double[] {0, 0}, window);
         }
-        Pose pose = camera.getPose();
         double[] real = {pose.qx(), pose.qy(), pose.qz(), pose.qw()};
         double[] smooth = steadyFilter.update(real, timestampNs);
         return ArSteady.steady(ArSteady.shift(real, smooth, model, shownTurn), window);
+    }
+
+    // The shake of this GL frame with and without the steady shift, whether the steady picture is on or off (off: no
+    // shift, so both are the same); a frame without tracking starts the measure over.
+    private void measureShake(Pose pose, ArCameraModel model, boolean tracking, long timestampNs) {
+        if (!tracking) {
+            ArMeter.shake.forget();
+            return;
+        }
+        float across = steadyNow == null ? 0 : steadyNow[0];
+        float down = steadyNow == null ? 0 : steadyNow[1];
+        ArMeter.shake.add(pose.qx(), pose.qy(), pose.qz(), pose.qw(), across, down, model, shownTurn, timestampNs);
     }
 
     // ARCore's depth image of this frame as the renderer's depth texture, while occlusion is on and a figure shows;
@@ -1010,6 +1023,10 @@ final class ArVision implements Runnable {
             (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / BYTES_PER_MB,
             anchors.size(), ArStatus.mode().code));
         AppLog.info(ArMeter.line());
+        String steadyLine = ArMeter.steadyLine();
+        if (steadyLine != null) {
+            AppLog.info(steadyLine);
+        }
     }
 
     private void detachAnchors(String reason) {

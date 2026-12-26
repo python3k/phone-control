@@ -20,6 +20,7 @@ final class ArMeter {
     static final ArTiming draw = new ArTiming();
     static final ArTiming gl = new ArTiming();
     static final ArTiming occl = new ArTiming();
+    static final ArShake shake = new ArShake();
     private static final AtomicInteger shown = new AtomicInteger();
     private static final AtomicInteger frames = new AtomicInteger();
 
@@ -32,6 +33,8 @@ final class ArMeter {
     static volatile double drawMs;
     static volatile double glMs;
     static volatile double occlMs;
+    static volatile double shakeRawPx;
+    static volatile double shakeSteadyPx;
 
     private static long fromNanos;
     private static long fromTicks = -1;
@@ -54,6 +57,7 @@ final class ArMeter {
         draw.take();
         gl.take();
         occl.take();
+        shake.reset();
         shown.set(0);
         frames.set(0);
         fromNanos = System.nanoTime();
@@ -85,6 +89,14 @@ final class ArMeter {
             shownFps, updateFps, frameFps, updates.averageMs, updates.maxMs, pictures.averageMs, pictures.maxMs, pictures.count,
             draws.averageMs, draws.maxMs, draws.count, glDraws.averageMs, glDraws.maxMs, glDraws.count,
             occlusions.averageMs, occlusions.maxMs, occlusions.count, cpuPercent, Runtime.getRuntime().availableProcessors());
+    }
+
+    // The steady picture's shake line for the same interval, or null with CPU drawing (no GL frame measured).
+    static String steadyLine() {
+        ArShake.Reading reading = shake.take();
+        shakeRawPx = reading.rawPx;
+        shakeSteadyPx = reading.steadyPx;
+        return ArShake.line(reading);
     }
 
     static double rounded(double value) {

@@ -127,6 +127,8 @@ final class ArGlRenderer {
     private int depthHeight;
     private boolean depthReady;
     private ByteBuffer depthRows;
+    private float lastFitWidth;
+    private float lastFitHeight;
 
     private ArGlRenderer(OffscreenGl gl, int cameraTexture, int cameraProgram, int figureProgram, float density) {
         this.gl = gl;
@@ -209,9 +211,14 @@ final class ArGlRenderer {
     int draw(List<Figure> figures, boolean tracking, int pictureWidth, int pictureHeight, float[] shown, int turn, float[] steady) {
         sweep();
         int drawn = 0;
+        boolean chatMeasured = false;
         for (ArScreen screen : ArScreen.live) {
             if (screen.drawable() && drawInto(screen, figures, tracking, pictureWidth, pictureHeight, shown, turn, steady)) {
                 drawn++;
+                if (!chatMeasured) {
+                    ArMeter.shake.scale(lastFitWidth, lastFitHeight);
+                    chatMeasured = screen.countsShown;
+                }
             }
         }
         gl.backOffscreen();
@@ -265,6 +272,8 @@ final class ArGlRenderer {
         if (fit == null) {
             return false;
         }
+        lastFitWidth = fit.width;
+        lastFitHeight = fit.height;
         if (!gl.drawInto(window)) {
             failed("eglMakeCurrent " + OffscreenGl.lastError());
             return false;
