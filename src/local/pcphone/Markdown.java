@@ -6,11 +6,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 // A small subset of GitLab Flavored Markdown for chat messages: headings, paragraphs, bullet and numbered lists,
-// tables, fenced code blocks, images and, inside text, bold, italic, inline code and links. Anything else stays plain
-// text. An image in a paragraph line splits it: the image becomes its own block between the text before and after.
+// tables, fenced code blocks, images, sets of views (a fenced "views" block, see ViewSet) and, inside text, bold,
+// italic, inline code and links. Anything else stays plain text. An image in a paragraph line splits it: the image
+// becomes its own block between the text before and after.
 final class Markdown {
 
-    enum Kind { HEADING, PARAGRAPH, BULLET, NUMBERED, TABLE, CODE, CHART, IMAGE }
+    enum Kind { HEADING, PARAGRAPH, BULLET, NUMBERED, TABLE, CODE, CHART, IMAGE, VIEWS }
 
     static final Pattern IMAGE = Pattern.compile("!\\[([^\\]]*)\\]\\(\\s*([^)\\s]+)\\s*\\)");
 
@@ -64,6 +65,7 @@ final class Markdown {
             if (trimmed.startsWith("```")) {
                 flush(paragraph, blocks);
                 boolean chart = trimmed.substring(3).trim().equalsIgnoreCase("chart");
+                boolean views = ViewSet.opens(trimmed);
                 StringBuilder code = new StringBuilder();
                 index++;
                 while (index < lines.length && !lines[index].trim().startsWith("```")) {
@@ -74,7 +76,8 @@ final class Markdown {
                     index++;
                 }
                 boolean drawable = chart && ChartSpec.parse(code.toString()) != null;
-                blocks.add(new Block(drawable ? Kind.CHART : Kind.CODE, 0, code.toString(), null));
+                boolean viewSet = views && ViewSet.parse(code.toString()) != null;
+                blocks.add(new Block(drawable ? Kind.CHART : viewSet ? Kind.VIEWS : Kind.CODE, 0, code.toString(), null));
                 index++;
                 continue;
             }
@@ -195,7 +198,8 @@ final class Markdown {
                     out.append(plain(String.join(" | ", row))).append('\n');
                 }
             } else {
-                out.append(block.kind == Kind.CODE ? block.text : block.kind == Kind.IMAGE ? block.alt : plain(block.text));
+                out.append(block.kind == Kind.CODE ? block.text : block.kind == Kind.IMAGE ? block.alt
+                    : block.kind == Kind.VIEWS ? ViewSet.parse(block.text).plainText() : plain(block.text));
             }
         }
         return out.toString().trim();

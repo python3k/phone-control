@@ -776,7 +776,7 @@ public class VoiceService extends Service {
                 if (command.trim().startsWith("edit ")) {
                     String[] parts = command.trim().split(" ", 3);
                     RichSay rich = RichSay.decode(parts.length > 2 ? parts[2] : "");
-                    ImageUpload.Taken taken = upload.take();
+                    ImageUpload.Taken taken = upload.take(ChatImages.hasViews(rich.text));
                     if (taken.problem != null) {
                         sendTo(out, event("error").put("where", "edit").put("message", taken.problem).json);
                     } else {
@@ -786,7 +786,7 @@ public class VoiceService extends Service {
                     }
                 } else if (command.trim().startsWith("say-rich ")) {
                     RichSay rich = RichSay.decode(command.trim().substring("say-rich ".length()));
-                    ImageUpload.Taken taken = upload.take();
+                    ImageUpload.Taken taken = upload.take(ChatImages.hasViews(rich.text));
                     if (taken.problem != null) {
                         sendTo(out, event("error").put("where", "say").put("message", taken.problem).json);
                     } else {
@@ -795,7 +795,7 @@ public class VoiceService extends Service {
                         mainHandler.post(() -> sayFrom(out, sid, text, !rich.plain, rich.spoken, rich.thread, images));
                     }
                 } else if (command.trim().startsWith("say ")) {
-                    upload.take();
+                    upload.take(false);
                     String text = command.trim().substring(4);
                     mainHandler.post(() -> sayFrom(out, sid, text, false, "", SessionDirectory.MAIN_CHAT, Collections.emptyMap()));
                 } else if (command.trim().equals("received")) {
@@ -1356,7 +1356,7 @@ public class VoiceService extends Service {
         mainHandler.postDelayed(saveSessionsTask, SESSIONS_SAVE_DELAY_MS);
     }
 
-    // Hashed on the client's reader thread, not the main thread: up to ChatImages.MAX_BYTES per message.
+    // Hashed on the client's reader thread, not the main thread: up to ViewSet.MAX_BYTES per message.
     private static Map<String, byte[]> imagesByHash(List<byte[]> images) {
         Map<String, byte[]> byHash = new LinkedHashMap<>();
         for (byte[] image : images) {

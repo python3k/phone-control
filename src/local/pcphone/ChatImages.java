@@ -63,6 +63,15 @@ final class ChatImages {
         return out.append(text.substring(from)).toString();
     }
 
+    static boolean hasViews(String text) {
+        for (Markdown.Block block : Markdown.blocks(text)) {
+            if (block.kind == Markdown.Kind.VIEWS) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // The stored image an image source names, or null when it names none.
     static String storedHash(String source) {
         if (!source.startsWith(STORED)) {

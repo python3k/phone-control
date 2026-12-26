@@ -25,6 +25,9 @@ const huge = file('huge.png', png(8 * 1024 * 1024 + 1, 2));
 const half1 = file('half1.png', png(5 * 1024 * 1024, 3));
 const half2 = file('half2.png', png(5 * 1024 * 1024, 4));
 const five = [1, 2, 3, 4, 5].map((n) => file('n' + n + '.png', png(20, n)));
+const ring = Array.from({ length: 49 }, (unused, n) => file('view-' + n + '.png', png(30, n + 10)));
+const sixes = [1, 2, 3, 4].map((n) => file('six' + n + '.png', png(6 * 1024 * 1024, n + 60)));
+const views = (paths, title) => '```views\n' + (title ? 'title: ' + title + '\n' : '') + paths.map((where, n) => '![' + n * 15 + '°](' + where + ')').join('\n') + '\n```';
 
 let connections = [];
 const server = net.createServer((socket) => {
@@ -126,6 +129,32 @@ server.listen(0, '127.0.0.1', async () => {
   const editSent = decode(connections[0]);
   check('edit sends its image first', editSent.images.length === 1 && editSent.payload.text === 'New ![x](attachment:0)');
 
+  connections = [];
+  const set = await run(['say', 'All round:\n' + views(ring.slice(0, 12), 'Robot') + '\nAnd ![one](small.jpg)\n```\n![code](missing.png)\n```'], port);
+  const setSent = set.status === 0 ? decode(connections[0]) : null;
+  check('a set of 12 views and one image goes out (' + set.stderr.trim() + ')', setSent && setSent.images.length === 13);
+  check('views inside the fence are attachments, other fences stay text', setSent && setSent.payload.text.startsWith('All round:\n```views\ntitle: Robot\n![0°](attachment:0)\n![15°](attachment:1)\n')
+    && setSent.payload.text.includes('![165°](attachment:11)\n```\nAnd ![one](attachment:12)\n```\n![code](missing.png)\n```'));
+
+  connections = [];
+  const full = await run(['say', views(ring.slice(0, 48))], port);
+  check('a set takes 48 views', full.status === 0 && decode(connections[0]).images.length === 48);
+
+  connections = [];
+  const repeated = await run(['edit', '5', views([ring[0], ring[1], ring[0]])], port);
+  const repeatedSent = repeated.status === 0 ? decode(connections[0]) : null;
+  check('edit replaces a set, the same file goes once', repeatedSent && repeatedSent.images.length === 2
+    && repeatedSent.payload.text === '```views\n![0°](attachment:0)\n![15°](attachment:1)\n![30°](attachment:0)\n```');
+
+  connections = [];
+  const big18 = await run(['say', views(sixes.slice(0, 3))], port);
+  check('18 MB fits a set', big18.status === 0 && decode(connections[0]).images.length === 3);
+
+  await refused('49 views', ['say', views(ring)], 'at most 48 images per message with a set of views, this one has 49');
+  await refused('more than 24 MB in a set', ['say', views(sixes.concat([small]))], 'the images are 24.0 MB together, at most 24 MB per message with a set of views');
+  await refused('a set does not raise the limit of other fences', ['say', '```views\nno images\n```\n' + five.map((where) => '![](' + where + ')').join(' ')], 'at most 4 images per message, this one has 5');
+  await refused('a set checks its files', ['say', views(['nothere.png'])], 'cannot read the image nothere.png (ENOENT)');
+
   await refused('a missing file', ['say', '![x](nothere.png)'], 'cannot read the image nothere.png (ENOENT)');
   await refused('not an image', ['say', '--image', gif], 'is not a PNG, JPEG or WebP image');
   await refused('one file too large', ['say', '![x](huge.png)'], 'huge.png is larger than 8 MB');
@@ -137,6 +166,8 @@ server.listen(0, '127.0.0.1', async () => {
 
   const help = await run([], port);
   check('help shows --image', help.stderr.includes('[--image PATH]') && help.stderr.includes('at most 4 images and 8 MB per message'));
+  check('help shows views', help.stderr.includes('a ```views block holds a set of views') && help.stderr.includes('48 images and 24 MB')
+    && help.stderr.includes('a new ```views block replaces the set'));
 
   server.close();
   fs.rmSync(dir, { recursive: true, force: true });

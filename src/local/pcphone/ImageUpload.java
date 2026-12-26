@@ -8,7 +8,8 @@ import java.util.List;
 
 // The images a client sends ahead of its next say-rich or edit line, on the same connection: each image as lines
 // "image-chunk BASE64" (each line decodes on its own, at most MAX_LINE characters) closed by "image-end". The next
-// message takes them all; past the limits, or with a broken chunk, that message is refused with the reason.
+// message takes them all; past the limits, or with a broken chunk, that message is refused with the reason. While
+// receiving, only the larger limits of a message with a set of views apply: which message comes is known only at take.
 final class ImageUpload {
 
     static final String CHUNK = "image-chunk ";
@@ -50,8 +51,8 @@ final class ImageUpload {
         try {
             byte[] bytes = Base64.getDecoder().decode(encoded);
             total += bytes.length;
-            if (total > ChatImages.MAX_BYTES) {
-                problem = "the images are larger than " + ChatImages.MAX_BYTES / (1024 * 1024) + " MB together";
+            if (total > ViewSet.MAX_BYTES) {
+                problem = tooLarge(ViewSet.MAX_BYTES);
                 return;
             }
             current.write(bytes, 0, bytes.length);
@@ -60,10 +61,18 @@ final class ImageUpload {
         }
     }
 
-    // The images sent since the last message, or why they cannot be shown; either way the upload starts afresh.
-    Taken take() {
+    // The images sent since the last message, or why they cannot be shown; either way the upload starts afresh. A
+    // message with a set of views may carry up to ViewSet's limits, any other up to ChatImages'.
+    Taken take(boolean views) {
         if (problem == null && current.size() > 0) {
             problem = "an image was not closed with image-end";
+        }
+        int maxImages = views ? ViewSet.MAX_IMAGES : ChatImages.MAX_IMAGES;
+        int maxBytes = views ? ViewSet.MAX_BYTES : ChatImages.MAX_BYTES;
+        if (problem == null && images.size() > maxImages) {
+            problem = tooMany(maxImages);
+        } else if (problem == null && total > maxBytes) {
+            problem = tooLarge(maxBytes);
         }
         Taken taken = problem != null ? new Taken(Collections.emptyList(), problem) : new Taken(new ArrayList<>(images), null);
         images.clear();
@@ -76,12 +85,20 @@ final class ImageUpload {
     private void finishImage() {
         byte[] image = current.toByteArray();
         current = new ByteArrayOutputStream();
-        if (images.size() >= ChatImages.MAX_IMAGES) {
-            problem = "more than " + ChatImages.MAX_IMAGES + " images in one message";
+        if (images.size() >= ViewSet.MAX_IMAGES) {
+            problem = tooMany(ViewSet.MAX_IMAGES);
         } else if (!ChatImages.knownFormat(image)) {
             problem = "image " + (images.size() + 1) + " is not a PNG, JPEG or WebP file";
         } else {
             images.add(image);
         }
+    }
+
+    private static String tooMany(int limit) {
+        return "more than " + limit + " images in one message";
+    }
+
+    private static String tooLarge(int limit) {
+        return "the images are larger than " + limit / (1024 * 1024) + " MB together";
     }
 }

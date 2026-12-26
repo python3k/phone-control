@@ -20,7 +20,7 @@ import android.widget.TableRow;
 import android.widget.TextView;
 
 // Draws a markdown chat message as views: formatted text, tables and code blocks that scroll sideways so their lines
-// keep their width on a narrow phone, charts, and images that open full screen on a tap.
+// keep their width on a narrow phone, charts, images that open full screen on a tap, and sets of views to swipe through.
 final class RichMessage {
 
     private static final int TEXT = Color.WHITE;
@@ -35,11 +35,19 @@ final class RichMessage {
     private final Context context;
     private final float density;
     private final int cellMaxWidth;
+    private final String key;
+    private int viewSets;
 
     // Long table cells wrap at a share of the window's own width (follows split screen, rotation and folding phones),
     // so a two-column table fits without scrolling; wider tables still scroll sideways.
     RichMessage(Context context) {
+        this(context, null);
+    }
+
+    // Key names the message, so a set of views keeps the view it shows when the chat is rebuilt or the set is edited.
+    RichMessage(Context context, String key) {
         this.context = context;
+        this.key = key;
         this.density = context.getResources().getDisplayMetrics().density;
         this.cellMaxWidth = Math.round(context.getResources().getConfiguration().screenWidthDp * CELL_MAX_SHARE * density);
     }
@@ -49,7 +57,7 @@ final class RichMessage {
         column.setOrientation(LinearLayout.VERTICAL);
         for (Markdown.Block block : Markdown.blocks(markdown)) {
             View view = block(block);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(block.kind == Markdown.Kind.CHART || block.kind == Markdown.Kind.IMAGE ? LinearLayout.LayoutParams.MATCH_PARENT : LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(block.kind == Markdown.Kind.CHART || block.kind == Markdown.Kind.IMAGE || block.kind == Markdown.Kind.VIEWS ? LinearLayout.LayoutParams.MATCH_PARENT : LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             params.topMargin = column.getChildCount() == 0 ? 0 : dp(block.kind == Markdown.Kind.BULLET || block.kind == Markdown.Kind.NUMBERED ? 2 : 6);
             column.addView(view, params);
         }
@@ -74,6 +82,8 @@ final class RichMessage {
                 return chart(ChartSpec.parse(block.text));
             case IMAGE:
                 return image(block);
+            case VIEWS:
+                return new ViewSetView(context, ViewSet.parse(block.text), key == null ? null : key + "#" + viewSets++, dp(8));
             default:
                 return text(block.text, 16f);
         }

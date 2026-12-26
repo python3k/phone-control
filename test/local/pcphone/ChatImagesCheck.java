@@ -99,27 +99,27 @@ public final class ChatImagesCheck {
         ImageUpload upload = new ImageUpload();
         send(upload, image);
         send(upload, png(10));
-        ImageUpload.Taken taken = upload.take();
+        ImageUpload.Taken taken = upload.take(false);
         expect("no problem", null, taken.problem);
         expect("two images", 2, taken.images.size());
         expect("the bytes arrive whole", true, Arrays.equals(image, taken.images.get(0)));
-        expect("taking empties the upload", 0, upload.take().images.size());
+        expect("taking empties the upload", 0, upload.take(false).images.size());
         for (int i = 0; i <= ChatImages.MAX_IMAGES; i++) {
             send(upload, png(10));
         }
-        expect("too many images", "more than 4 images in one message", upload.take().problem);
-        expect("the next message starts afresh", null, upload.take().problem);
+        expect("too many images", "more than 4 images in one message", upload.take(false).problem);
+        expect("the next message starts afresh", null, upload.take(false).problem);
         send(upload, png(ChatImages.MAX_BYTES + 1));
-        expect("too many bytes", "the images are larger than 8 MB together", upload.take().problem);
+        expect("too many bytes", "the images are larger than 8 MB together", upload.take(false).problem);
         upload.accept("image-chunk @@@@");
         upload.accept("image-end");
-        expect("broken base64", "an image chunk is not valid base64", upload.take().problem);
+        expect("broken base64", "an image chunk is not valid base64", upload.take(false).problem);
         send(upload, "GIF89a".getBytes(StandardCharsets.ISO_8859_1));
-        expect("not an image", "image 1 is not a PNG, JPEG or WebP file", upload.take().problem);
+        expect("not an image", "image 1 is not a PNG, JPEG or WebP file", upload.take(false).problem);
         upload.accept("image-chunk " + Base64.getEncoder().encodeToString(png(10)));
-        expect("an unclosed image", "an image was not closed with image-end", upload.take().problem);
+        expect("an unclosed image", "an image was not closed with image-end", upload.take(false).problem);
         upload.accept("image-chunk " + repeat('A', ImageUpload.MAX_LINE + 4));
-        expect("an over-long line", "an image chunk is longer than 65536 characters", upload.take().problem);
+        expect("an over-long line", "an image chunk is longer than 65536 characters", upload.take(false).problem);
         expect("upload lines are recognised", true, ImageUpload.handles("image-chunk AAAA") && ImageUpload.handles("image-end"));
         expect("other lines are not", false, ImageUpload.handles("say-rich x") || ImageUpload.handles("image-endless"));
     }

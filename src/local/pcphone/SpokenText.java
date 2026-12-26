@@ -12,7 +12,7 @@ final class SpokenText {
         boolean pointedToChat = false;
         for (Markdown.Block block : Markdown.blocks(markdown)) {
             if (block.kind == Markdown.Kind.TABLE || block.kind == Markdown.Kind.CODE || block.kind == Markdown.Kind.CHART
-                || block.kind == Markdown.Kind.IMAGE) {
+                || block.kind == Markdown.Kind.IMAGE || block.kind == Markdown.Kind.VIEWS) {
                 if (!pointedToChat) {
                     sentence(out, "Details are in the chat.");
                     pointedToChat = true;

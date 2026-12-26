@@ -16,6 +16,9 @@ const LOG_FOLLOW_EVERY_MS = 1000;
 const IMAGE_LIMIT = 4;
 const IMAGE_BYTES_LIMIT = 8 * 1024 * 1024;
 const IMAGE_CHUNK_BYTES = 48 * 1024;
+const VIEWS_IMAGE_LIMIT = 48;
+const VIEWS_BYTES_LIMIT = 24 * 1024 * 1024;
+const VIEWS_FENCE = /^```\s*views\s*$/i;
 
 const [command, ...rest] = process.argv.slice(2);
 
@@ -25,8 +28,8 @@ const SCREEN_COMMANDS = ['tap', 'swipe', 'back', 'home', 'recents', 'notificatio
 const usage = [
   'pcphone listen [--once] [--timeout SECONDS]   print each phrase as a line of text (a turn the user typed or said while this tab had no AI comes when it listens again, oldest first, as [queued at YYYY-MM-DD HH:MM] before the usual line), and [conversation renamed by the user: NAME] when the user renames it; while this is the selected session, also one [vision] {json} line per vision queue item, one at a time (not with --once): {id, kind interval|snapshot|translate, file, width, height, translate, target, waiting, known:[{id,label,kind,text,box}], texts (translate), rules}; answer each with vision-result or vision-skip',
   'pcphone events [--timeout SECONDS]            print every event as JSON',
-  'pcphone say TEXT... [--spoken EXPLANATION] [--plain] [--thread ID] [--image PATH]   show TEXT in the chat (markdown: headings, bold, lists, tables, code, links, ```chart blocks, images ![caption](PATH) where PATH is a local PNG, JPEG or WebP file, shown at chat width, tap for full screen; --image PATH adds one image at the end, may repeat; at most ' + IMAGE_LIMIT + ' images and ' + IMAGE_BYTES_LIMIT / (1024 * 1024) + ' MB per message; TEXT - reads it from stdin) and speak it while a voice call is on; with --spoken the voice says only EXPLANATION (a short spoken explanation, never markup read out); --plain sends plain text; --thread ID answers in the thread of message ID (a turn typed there arrives as [typed] [thread:ID] text); prints spoke, stopped or why not spoken, then on a second line "id N", the new message\'s id',
-  'pcphone edit ID TEXT... [--plain] [--image PATH]   replace the text of message ID (an id that pcphone say printed in this same session; only your own messages) in place, images as in say, without speaking; the chat marks it "edited" and keeps the earlier versions; TEXT - reads it from stdin',
+  'pcphone say TEXT... [--spoken EXPLANATION] [--plain] [--thread ID] [--image PATH]   show TEXT in the chat (markdown: headings, bold, lists, tables, code, links, ```chart blocks, images ![caption](PATH) where PATH is a local PNG, JPEG or WebP file, shown at chat width, tap for full screen; --image PATH adds one image at the end, may repeat; at most ' + IMAGE_LIMIT + ' images and ' + IMAGE_BYTES_LIMIT / (1024 * 1024) + ' MB per message; a ```views block holds a set of views of one figure, one ![label](PATH) per line, optional first line title: TEXT, shown one at a time in one bubble to swipe through, ordered by the angle in the label (90°, 90 deg, 0° from above, 0° from below), else as listed; a message with a set may carry ' + VIEWS_IMAGE_LIMIT + ' images and ' + VIEWS_BYTES_LIMIT / (1024 * 1024) + ' MB; TEXT - reads it from stdin) and speak it while a voice call is on; with --spoken the voice says only EXPLANATION (a short spoken explanation, never markup read out); --plain sends plain text; --thread ID answers in the thread of message ID (a turn typed there arrives as [typed] [thread:ID] text); prints spoke, stopped or why not spoken, then on a second line "id N", the new message\'s id',
+  'pcphone edit ID TEXT... [--plain] [--image PATH]   replace the text of message ID (an id that pcphone say printed in this same session; only your own messages) in place, images as in say (a new ```views block replaces the set, so a set can grow as more views arrive), without speaking; the chat marks it "edited" and keeps the earlier versions; TEXT - reads it from stdin',
   'pcphone stop-speaking                         stop the spoken answer',
   'pcphone sessions [--full]                    list the Claude sessions (green = connected, * = selected; voice goes only to the selected one); --full shows whole ids; a name the user gave in the app wins over the tab title; only the user can rename or delete a conversation, in the app; N queued = turns waiting for that tab to listen again; detached = a conversation the user started in the app, tied to no tab, whose messages are never sent',
   'pcphone tab-id                               this tab\'s id as the app knows it (a resumed Claude session keeps its earlier tab id while that tab is gone)',
@@ -781,9 +784,9 @@ function optionValues(args, name) {
   return args.filter((word, index) => index > 0 && args[index - 1] === name);
 }
 
-// The app cannot read Termux files: each local image ![alt](PATH) outside fenced code, and each --image PATH added at
-// the end, becomes ![alt](attachment:N) and its bytes go to the app ahead of the message (sendImages). The same file
-// twice is sent once. Exits with the reason when a file is missing, not an image, or over the limits.
+// The app cannot read Termux files: each local image ![alt](PATH) outside fenced code or inside a ```views block, and
+// each --image PATH added at the end, becomes ![alt](attachment:N) and its bytes go to the app ahead of the message
+// (sendImages). The same file twice is sent once. Exits with the reason when a file is missing, not an image, or over the limits.
 function withImages(text, extraPaths) {
   const fs = require('fs');
   const path = require('path');
@@ -798,19 +801,29 @@ function withImages(text, extraPaths) {
     const file = path.resolve(source.replace(/^~(?=\/|$)/, require('os').homedir()));
     let index = files.findIndex((known) => known.file === file);
     if (index === -1) {
-      files.push({ file, bytes: readImage(fs, source, file) });
+      files.push({ file, bytes: readImage(fs, source, file, fileLimit) });
       index = files.length - 1;
     }
     return 'attachment:' + index;
   };
+  const fileLimit = text.split('\n').some((line) => VIEWS_FENCE.test(line.trim())) ? VIEWS_BYTES_LIMIT : IMAGE_BYTES_LIMIT;
   let fenced = false;
+  let inViews = false;
+  let viewsAttached = false;
   const lines = text.split('\n').map((line) => {
     if (line.trim().startsWith('```')) {
       fenced = !fenced;
+      inViews = fenced && VIEWS_FENCE.test(line.trim());
       return line;
     }
-    if (fenced) {
+    if (fenced && !inViews) {
       return line;
+    }
+    if (inViews) {
+      return line.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)\s*\)/g, (all, alt, source) => {
+        viewsAttached = true;
+        return '![' + alt + '](' + attach(source) + ')';
+      });
     }
     // Inline code (`...`) is left as text: an image written there is an example, not a picture to send.
     return line.split(/(`[^`]*`)/).map((part, i) => i % 2 === 1 ? part
@@ -818,24 +831,28 @@ function withImages(text, extraPaths) {
   });
   const added = extraPaths.map((source) => '![](' + attach(source) + ')');
   const joined = [lines.join('\n')].concat(added.length ? [added.join('\n')] : []).filter((part) => part !== '').join('\n\n');
-  if (files.length > IMAGE_LIMIT) {
-    refuseImage('at most ' + IMAGE_LIMIT + ' images per message, this one has ' + files.length);
+  // A message with a set of views (a ```views block) may carry more images than any other.
+  const imageLimit = viewsAttached ? VIEWS_IMAGE_LIMIT : IMAGE_LIMIT;
+  const bytesLimit = viewsAttached ? VIEWS_BYTES_LIMIT : IMAGE_BYTES_LIMIT;
+  const kind = viewsAttached ? 'message with a set of views' : 'message';
+  if (files.length > imageLimit) {
+    refuseImage('at most ' + imageLimit + ' images per ' + kind + ', this one has ' + files.length);
   }
   const total = files.reduce((sum, known) => sum + known.bytes.length, 0);
-  if (total > IMAGE_BYTES_LIMIT) {
-    refuseImage('the images are ' + (total / (1024 * 1024)).toFixed(1) + ' MB together, at most ' + IMAGE_BYTES_LIMIT / (1024 * 1024) + ' MB per message; make them smaller first');
+  if (total > bytesLimit) {
+    refuseImage('the images are ' + (total / (1024 * 1024)).toFixed(1) + ' MB together, at most ' + bytesLimit / (1024 * 1024) + ' MB per ' + kind + '; make them smaller first');
   }
   return { text: joined, images: files.map((known) => known.bytes) };
 }
 
-function readImage(fs, source, file) {
+function readImage(fs, source, file, limit) {
   let bytes;
   try {
     if (!fs.statSync(file).isFile()) {
       refuseImage('not a file: ' + source);
     }
-    if (fs.statSync(file).size > IMAGE_BYTES_LIMIT) {
-      refuseImage(source + ' is larger than ' + IMAGE_BYTES_LIMIT / (1024 * 1024) + ' MB; make it smaller first');
+    if (fs.statSync(file).size > limit) {
+      refuseImage(source + ' is larger than ' + limit / (1024 * 1024) + ' MB; make it smaller first');
     }
     bytes = fs.readFileSync(file);
   } catch (error) {
