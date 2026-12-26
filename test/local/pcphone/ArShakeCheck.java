@@ -158,9 +158,28 @@ public final class ArShakeCheck {
     }
 
     private static void lineFormat() {
-        String line = ArShake.line(new ArShake.Reading(12.34, 3.08, 41.27, 298));
-        expect("line", "ar steady shake raw=12.3 px steady=3.1 px cut=75% shift max=41.3 px n=298", line);
-        expect("cut with no raw shake is 0", 0.0, new ArShake.Reading(0, 0, 0, 5).cutPercent);
+        String line = ArShake.line(new ArShake.Reading(12.34, 3.08, 41.27, 102.96, 298));
+        expect("line", "ar steady shake raw=12.3 px steady=3.1 px cut=75% shift max=41.3 px limit=103.0 px n=298", line);
+        expect("cut with no raw shake is 0", 0.0, new ArShake.Reading(0, 0, 0, 0, 5).cutPercent);
+        limitIsTheRoomOfTheLargestShift();
+    }
+
+    // The limit is the room on the axis of the largest shift (in pixels of that axis), taken at that frame.
+    private static void limitIsTheRoomOfTheLargestShift() {
+        ArShake shake = new ArShake();
+        shake.scale(PANE_WIDTH, PANE_HEIGHT);
+        double[] a = yawPitch(0.2, 0.1);
+        shake.add(a[0], a[1], a[2], a[3], 0.01, 0.02, 0.06, 0.25, MODEL, 90, 1_000L);
+        shake.add(a[0], a[1], a[2], a[3], 0.05, -0.01, 0.06, 0.25, MODEL, 90, 1_000L + FRAME_NS);
+        shake.add(a[0], a[1], a[2], a[3], -0.03, 0.01, 0.07, 0.25, MODEL, 90, 1_000L + 2 * FRAME_NS);
+        ArShake.Reading across = shake.take();
+        near("largest shift across", 0.05 * PANE_WIDTH, across.shiftMaxPx, 1e-3);
+        near("limit is the across room at that frame", 0.06 * PANE_WIDTH, across.limitPx, 1e-3);
+        shake.add(a[0], a[1], a[2], a[3], 0.01, 0.2, 0.06, 0.25, MODEL, 90, 1_000L + 3 * FRAME_NS);
+        ArShake.Reading down = shake.take();
+        near("largest shift down", 0.2 * PANE_HEIGHT, down.shiftMaxPx, 1e-3);
+        near("limit is the down room", 0.25 * PANE_HEIGHT, down.limitPx, 1e-3);
+        near("a new interval starts without a limit", 0, shake.take().limitPx, 0);
     }
 
     private static void wiring() {
@@ -171,6 +190,7 @@ public final class ArShakeCheck {
         String measure = body(vision, "private void measureShake(");
         expect("lost tracking starts over", true, measure.contains("ArMeter.shake.forget();"));
         expect("the applied shift, none while off", true, measure.contains("steadyNow == null ? 0 : steadyNow[0]"));
+        expect("with the room the shift had", true, measure.contains("steadyRoom[0], steadyRoom[1], model, shownTurn, timestampNs"));
         expect("not only while steadying", false, measure.contains("steadying"));
         expect("CPU path not measured", false, body(vision, "private void publish(").contains("shake"));
         expect("line beside the perf line", true, vision.contains("String steadyLine = ArMeter.steadyLine();"));

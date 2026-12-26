@@ -7,7 +7,8 @@ import java.util.Locale;
 // lies in the previous camera's picture (raw); what is shown moves by that minus the change of the applied steady
 // shift. Each motion loses its slow trend (an average over TREND_S, so pans do not count) and the rest is the shake: the
 // root mean square over the interval, in picture shares, turned into pixels with the latest shown picture size. Adding
-// costs no allocation.
+// costs no allocation. The limit is the room the shift had (ArSteady.room) on the axis and at the frame of the largest
+// shift, so a shift max equal to the limit means the shift reached the edge.
 final class ArShake {
 
     static final double TREND_S = 0.5;
@@ -18,13 +19,15 @@ final class ArShake {
         final double steadyPx;
         final double cutPercent;
         final double shiftMaxPx;
+        final double limitPx;
         final int count;
 
-        Reading(double rawPx, double steadyPx, double shiftMaxPx, int count) {
+        Reading(double rawPx, double steadyPx, double shiftMaxPx, double limitPx, int count) {
             this.rawPx = rawPx;
             this.steadyPx = steadyPx;
             this.cutPercent = rawPx <= 0 ? 0 : 100 * (1 - steadyPx / rawPx);
             this.shiftMaxPx = shiftMaxPx;
+            this.limitPx = limitPx;
             this.count = count;
         }
     }
@@ -53,6 +56,8 @@ final class ArShake {
     private double shownSquaresDown;
     private double shiftMaxAcross;
     private double shiftMaxDown;
+    private double roomAtMaxAcross;
+    private double roomAtMaxDown;
 
     // The whole shown picture's size in pane pixels, digital zoom and steady crop included.
     void scale(float width, float height) {
@@ -63,6 +68,12 @@ final class ArShake {
     // One drawn frame while tracking: the real orientation (x, y, z, w) and the steady shift applied to it (shares of
     // the upright picture, 0 while the steady picture is off).
     synchronized void add(double x, double y, double z, double w, double shiftAcross, double shiftDown, ArCameraModel model, int turn, long nanos) {
+        add(x, y, z, w, shiftAcross, shiftDown, 0, 0, model, turn, nanos);
+    }
+
+    // As above, with the room the shift had (shares across and down).
+    synchronized void add(double x, double y, double z, double w, double shiftAcross, double shiftDown, double roomAcross, double roomDown,
+            ArCameraModel model, int turn, long nanos) {
         double length = Math.sqrt(x * x + y * y + z * z + w * w);
         if (length <= 0) {
             forget();
@@ -118,8 +129,14 @@ final class ArShake {
         double shownAcross = rawAcross - (shiftAcross - previousShiftAcross);
         double shownDown = rawDown - (shiftDown - previousShiftDown);
         remember(x, y, z, w, shiftAcross, shiftDown, nanos);
-        shiftMaxAcross = Math.max(shiftMaxAcross, Math.abs(shiftAcross));
-        shiftMaxDown = Math.max(shiftMaxDown, Math.abs(shiftDown));
+        if (Math.abs(shiftAcross) >= shiftMaxAcross) {
+            shiftMaxAcross = Math.abs(shiftAcross);
+            roomAtMaxAcross = roomAcross;
+        }
+        if (Math.abs(shiftDown) >= shiftMaxDown) {
+            shiftMaxDown = Math.abs(shiftDown);
+            roomAtMaxDown = roomDown;
+        }
         if (!hasTrend) {
             hasTrend = true;
             rawTrendAcross = rawAcross;
@@ -155,10 +172,12 @@ final class ArShake {
     synchronized Reading take() {
         double width = widthPx;
         double height = heightPx;
+        boolean acrossLarger = shiftMaxAcross * width >= shiftMaxDown * height;
         Reading reading = new Reading(
             rms(rawSquaresAcross, rawSquaresDown, width, height, count),
             rms(shownSquaresAcross, shownSquaresDown, width, height, count),
-            Math.max(shiftMaxAcross * width, shiftMaxDown * height), count);
+            Math.max(shiftMaxAcross * width, shiftMaxDown * height),
+            acrossLarger ? roomAtMaxAcross * width : roomAtMaxDown * height, count);
         count = 0;
         rawSquaresAcross = 0;
         rawSquaresDown = 0;
@@ -166,6 +185,8 @@ final class ArShake {
         shownSquaresDown = 0;
         shiftMaxAcross = 0;
         shiftMaxDown = 0;
+        roomAtMaxAcross = 0;
+        roomAtMaxDown = 0;
         return reading;
     }
 
@@ -179,8 +200,8 @@ final class ArShake {
         if (reading.count == 0) {
             return null;
         }
-        return String.format(Locale.ROOT, "ar steady shake raw=%.1f px steady=%.1f px cut=%.0f%% shift max=%.1f px n=%d",
-            reading.rawPx, reading.steadyPx, reading.cutPercent, reading.shiftMaxPx, reading.count);
+        return String.format(Locale.ROOT, "ar steady shake raw=%.1f px steady=%.1f px cut=%.0f%% shift max=%.1f px limit=%.1f px n=%d",
+            reading.rawPx, reading.steadyPx, reading.cutPercent, reading.shiftMaxPx, reading.limitPx, reading.count);
     }
 
     private void remember(double x, double y, double z, double w, double shiftAcross, double shiftDown, long nanos) {

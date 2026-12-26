@@ -2,21 +2,29 @@ package local.pcphone;
 
 // The virtual stabilizer of the GL picture in AR: a smoothed camera orientation follows ARCore's real one, and the
 // picture is shifted by where the real camera's optical axis lies in the smoothed camera's view. The picture is zoomed
-// in by CROP_ZOOM so a shift of up to MARGIN of the shown window on each side never shows an edge. Only the shift is
-// corrected (pitch and yaw), not the roll; translation is not smoothed. The overlay, taps, figures and depth all go
-// through the same shifted fit, so they stay on the shifted picture.
+// in by CROP_ZOOM; the room the shift may use without showing an edge is measured per frame on every shown pane (room):
+// at least MARGIN of the shown window on each side, more where the pane cuts the window or the user zoomed in. Only the
+// shift is corrected (pitch and yaw), not the roll; translation is not smoothed. The overlay, taps, figures and depth
+// all go through the same shifted fit, so they stay on the shifted picture.
 //
 // The smoothing is two equal low passes in a row on the rotation (critically damped, so hand sway of about 1 Hz is cut
 // far more than by one). Their cutoff is MIN_CUTOFF_HZ while the phone is held, and rises with the pan speed (the
-// averaged signed turn rate above PAN_DEADBAND_RAD_S: sway averages out, a pan does not) and as the lag nears
-// MAX_LAG_RAD, so pans follow before the shift runs out of margin. Each frame is cut into steps of at most STEP_S with
-// the real orientation interpolated between frames, so 10 and 30 frames a second smooth alike.
+// averaged signed turn rate above PAN_DEADBAND_RAD_S: sway averages out, a pan does not) and as the lag nears its
+// limit, so pans follow. The lag is measured where the shift is: the real optical axis in the smoothed camera's view,
+// per sensor axis, against that axis's limit (ROOM_OVERSHOOT times the room, at most MAX_ROOM_RAD); the shift itself is
+// cut at the room. Each frame is cut into steps of at most STEP_S with the real orientation interpolated between frames,
+// so 10 and 30 frames a second smooth alike.
 final class ArSteady {
 
     static final double MARGIN = 0.08;
     static final double CROP_ZOOM = 1 / (1 - 2 * MARGIN);
-    // The shift is about the focal length (up to about 1.06 shares of the picture) times the lag: kept inside MARGIN.
+    // The lag limit without a measured room: MARGIN with a focal length of up to about 1.06 shares of the picture.
     static final double MAX_LAG_RAD = 0.075;
+    static final double MAX_ROOM_RAD = 0.1;
+    // The filter may lag this much further than the room before it is capped; the shift stops at the room's edge. A
+    // short stop at the edge (the shake shows there) cuts more shake overall than following early (simulated).
+    static final double ROOM_OVERSHOOT = 1.3;
+    static final double LAG_ANGLE_CAP_RAD = 0.5;
     static final double MIN_CUTOFF_HZ = 0.2;
     static final double PAN_SPEED_CUTOFF_HZ = 0.5;
     static final double PAN_DEADBAND_RAD_S = 0.1;
@@ -35,6 +43,20 @@ final class ArSteady {
     // The smoothed orientation (x, y, z, w) after the real one at this time; the first, or one after a gap, is taken
     // as it is.
     double[] update(double[] real, long nanos) {
+        double lag = Math.tan(MAX_LAG_RAD);
+        return follow(real, nanos, lag, lag);
+    }
+
+    // As above, with the room (tangent of the largest shift) along the sensor's x and y, from tanRoom: the filter's lag
+    // limit is ROOM_OVERSHOOT times the room, at most MAX_ROOM_RAD.
+    double[] update(double[] real, long nanos, double roomX, double roomY) {
+        double cap = Math.tan(MAX_ROOM_RAD);
+        return follow(real, nanos, Math.min(cap, ROOM_OVERSHOOT * roomX), Math.min(cap, ROOM_OVERSHOOT * roomY));
+    }
+
+    private double[] follow(double[] real, long nanos, double limitX, double limitY) {
+        double lagX = Math.max(1e-6, limitX);
+        double lagY = Math.max(1e-6, limitY);
         double[] unit = normalized(real);
         double dt = (nanos - lastNanos) / 1e9;
         lastNanos = nanos;
@@ -58,20 +80,49 @@ final class ArSteady {
         double step = dt / steps;
         for (int at = 1; at <= steps; at++) {
             double[] target = at == steps ? unit : slerp(lastReal, unit, at / (double) steps);
-            double edge = Math.max(0, Math.min(1, (angle(smooth, target) / MAX_LAG_RAD - EDGE_START) / (1 - EDGE_START)));
+            double edge = Math.max(0, Math.min(1, (lagShare(smooth, target, lagX, lagY) - EDGE_START) / (1 - EDGE_START)));
             double a = alpha(MIN_CUTOFF_HZ + PAN_HZ_PER_RAD_S * pan + EDGE_HZ * edge * edge * edge, step);
             first = slerp(first, target, a);
             smooth = slerp(smooth, first, a);
         }
-        first = capped(first, unit);
-        smooth = capped(smooth, unit);
+        first = capped(first, unit, lagX, lagY);
+        smooth = capped(smooth, unit, lagX, lagY);
         lastReal = unit;
         return smooth.clone();
     }
 
-    private static double[] capped(double[] smoothed, double[] real) {
-        double lag = angle(smoothed, real);
-        return lag > MAX_LAG_RAD ? slerp(smoothed, real, 1 - MAX_LAG_RAD / lag) : smoothed;
+    // The smoothed orientation moved toward the real one until the lag fits its limit on both axes; the lag's turn keeps
+    // its axis, so the shift only shrinks.
+    private static double[] capped(double[] smoothed, double[] real, double limitX, double limitY) {
+        double angle = angle(smoothed, real);
+        if (angle > LAG_ANGLE_CAP_RAD) {
+            smoothed = slerp(smoothed, real, 1 - LAG_ANGLE_CAP_RAD / angle);
+        }
+        if (lagShare(smoothed, real, limitX, limitY) <= 1) {
+            return smoothed;
+        }
+        double inside = 1;
+        double outside = 0;
+        for (int i = 0; i < 30; i++) {
+            double middle = (inside + outside) / 2;
+            if (lagShare(slerp(smoothed, real, middle), real, limitX, limitY) <= 1) {
+                inside = middle;
+            } else {
+                outside = middle;
+            }
+        }
+        return slerp(smoothed, real, inside);
+    }
+
+    // How much of its limit the lag uses: the real optical axis in the smoothed camera's view, as the tangent along the
+    // sensor's x and y, over that axis's limit; the larger of the two (1 at the limit).
+    static double lagShare(double[] smoothed, double[] real, double limitX, double limitY) {
+        double[] axis = rotate(multiply(conjugate(smoothed), real), new double[] {0, 0, -1});
+        double depth = -axis[2];
+        if (depth < 1e-6) {
+            return Double.POSITIVE_INFINITY;
+        }
+        return Math.max(Math.abs(axis[0] / depth) / limitX, Math.abs(axis[1] / depth) / limitY);
     }
 
     void reset() {
@@ -96,18 +147,53 @@ final class ArSteady {
         return new double[] {moved[0] - centre[0], moved[1] - centre[1]};
     }
 
-    // The shift cut to MARGIN of the shown window (left, top, right, bottom shares) each way, with the crop zoom: the
-    // steady part of a PreviewFrame and of the GL draw.
+    // The shift cut to MARGIN of the shown window (left, top, right, bottom shares) each way, with the crop zoom.
     static float[] steady(double[] shift, float[] window) {
-        double spanAcross = window == null ? 1 : window[2] - window[0];
-        double spanDown = window == null ? 1 : window[3] - window[1];
-        double limitAcross = MARGIN * spanAcross;
-        double limitDown = MARGIN * spanDown;
+        return steadyWithin(shift, defaultRoom(window));
+    }
+
+    // The shift cut to the room (across, down shares of the upright picture), with the crop zoom: the steady part of a
+    // PreviewFrame and of the GL draw.
+    static float[] steadyWithin(double[] shift, double[] room) {
         return new float[] {
-            (float) Math.max(-limitAcross, Math.min(limitAcross, shift[0])),
-            (float) Math.max(-limitDown, Math.min(limitDown, shift[1])),
+            (float) Math.max(-room[0], Math.min(room[0], shift[0])),
+            (float) Math.max(-room[1], Math.min(room[1], shift[1])),
             (float) CROP_ZOOM
         };
+    }
+
+    static double[] defaultRoom(float[] window) {
+        double spanAcross = window == null ? 1 : window[2] - window[0];
+        double spanDown = window == null ? 1 : window[3] - window[1];
+        return new double[] {MARGIN * spanAcross, MARGIN * spanDown};
+    }
+
+    // The shift (across, down shares of the upright picture) a view allows before an edge of the window shows: the
+    // window drawn as the GL draws it (covering the view, zoomed, cropped by CROP_ZOOM), and how far it reaches past
+    // the view on its nearer side, each way. Never below 0.
+    static double[] room(int viewWidth, int viewHeight, int pictureWidth, int pictureHeight, float[] window, float zoom) {
+        float[] shown = window == null ? new float[] {0, 0, 1, 1} : window;
+        PictureFit fit = PictureFit.shown(viewWidth, viewHeight, 0, pictureWidth, pictureHeight, shown, zoom, new float[] {0, 0, (float) CROP_ZOOM});
+        if (fit == null || fit.width <= 0 || fit.height <= 0) {
+            return new double[] {0, 0};
+        }
+        double across = Math.min(-fit.x(shown[0]), fit.x(shown[2]) - viewWidth) / fit.width;
+        double down = Math.min(-fit.y(shown[1]), fit.y(shown[3]) - viewHeight) / fit.height;
+        return new double[] {Math.max(0, across), Math.max(0, down)};
+    }
+
+    // The smaller room of the two, each way.
+    static double[] tighter(double[] a, double[] b) {
+        return a == null ? b : new double[] {Math.min(a[0], b[0]), Math.min(a[1], b[1])};
+    }
+
+    // The room in upright shares as the filter's room: the tangent of the largest lag along the sensor's x and y (the
+    // shift along an axis is the focal length times that tangent; turns of 90 and 270 swap across and down).
+    static double[] tanRoom(double[] room, ArCameraModel model, int turn) {
+        boolean sideways = (((turn % 360) + 360) % 360) % 180 == 90;
+        double alongX = sideways ? room[1] : room[0];
+        double alongY = sideways ? room[0] : room[1];
+        return new double[] {alongX / model.fx, alongY / model.fy};
     }
 
     // The share a low pass at this cutoff moves toward a held input in dt: exact, so it does not depend on the step.

@@ -164,6 +164,7 @@ final class ArVision implements Runnable {
     private volatile boolean steadyWanted;
     private final ArSteady steadyFilter = new ArSteady();
     private float[] steadyNow;
+    private double[] steadyRoom = {0, 0};
     private volatile boolean steadying;
     private volatile boolean occluding;
     private boolean depthLogged;
@@ -772,24 +773,39 @@ final class ArVision implements Runnable {
     }
 
     // The steady picture for this frame: the crop always while it is on (so the zoom never jumps), the shift from the
-    // smoothed orientation only while tracking; null while it is off.
+    // smoothed orientation only while tracking, within the room every shown pane leaves; null while it is off.
     private float[] steadyFor(Pose pose, ArCameraModel model, boolean tracking, long timestampNs) {
         boolean on = ArDrawSettings.steadies(gpu, steadyWanted);
         if (on != steadying) {
             steadying = on;
             AppLog.info("ar steady " + (on ? "on" : "off"));
         }
+        steadyRoom = shownRoom();
         if (!on) {
             steadyFilter.reset();
             return null;
         }
         if (!tracking) {
             steadyFilter.reset();
-            return ArSteady.steady(new double[] {0, 0}, window);
+            return ArSteady.steadyWithin(new double[] {0, 0}, steadyRoom);
         }
         double[] real = {pose.qx(), pose.qy(), pose.qz(), pose.qw()};
-        double[] smooth = steadyFilter.update(real, timestampNs);
-        return ArSteady.steady(ArSteady.shift(real, smooth, model, shownTurn), window);
+        double[] tanRoom = ArSteady.tanRoom(steadyRoom, model, shownTurn);
+        double[] smooth = steadyFilter.update(real, timestampNs, tanRoom[0], tanRoom[1]);
+        return ArSteady.steadyWithin(ArSteady.shift(real, smooth, model, shownTurn), steadyRoom);
+    }
+
+    // The room for the steady shift: the tightest of the panes the GL draws into, as they are sized and zoomed now;
+    // MARGIN of the window while none is shown.
+    private double[] shownRoom() {
+        int[] size = GlGeometry.uprightSize(imageWidth, imageHeight, shownTurn);
+        double[] room = null;
+        for (ArScreen screen : ArScreen.live) {
+            if (screen.drawable()) {
+                room = ArSteady.tighter(room, ArSteady.room(screen.width, screen.height, size[0], size[1], window, screen.zoom));
+            }
+        }
+        return room == null ? ArSteady.defaultRoom(window) : room;
     }
 
     // The shake of this GL frame with and without the steady shift, whether the steady picture is on or off (off: no
@@ -801,7 +817,7 @@ final class ArVision implements Runnable {
         }
         float across = steadyNow == null ? 0 : steadyNow[0];
         float down = steadyNow == null ? 0 : steadyNow[1];
-        ArMeter.shake.add(pose.qx(), pose.qy(), pose.qz(), pose.qw(), across, down, model, shownTurn, timestampNs);
+        ArMeter.shake.add(pose.qx(), pose.qy(), pose.qz(), pose.qw(), across, down, steadyRoom[0], steadyRoom[1], model, shownTurn, timestampNs);
     }
 
     // ARCore's depth image of this frame as the renderer's depth texture, while occlusion is on and a figure shows;
