@@ -61,9 +61,9 @@ public final class ArGpuCheck {
         expect("GL draws only on fresh frames", true, loop.indexOf("drawGpu(") > loop.indexOf("if (fresh) {") && loop.indexOf("drawGpu(") < loop.indexOf("} else if (renderer != null) {"));
         expect("both frames and gl in the perf line", true, read("src/local/pcphone/ArMeter.java").contains("frames=%.1f") && read("src/local/pcphone/ArMeter.java").contains("gl=%.1f/%.1f"));
         String figures = body(vision, "private List<ArGlRenderer.Figure> figures(");
-        expect("GL sprite uses the figure's own height", true, figures.contains("NpcStage.shared.heightFor(entry.getKey())")
+        expect("GL sprite uses the figure's own height", true, figures.contains("NpcStage.shared.heightFor(id)")
             && figures.contains("NpcMath.billboard(feet, heightM, pose, model, shownTurn)"));
-        expect("GL figures follow the current anchors (drag, Undo)", true, figures.contains("entry.getValue().getPose().getTranslation()")
+        expect("GL figures follow the current anchors (drag, Undo)", true, figures.contains("Map<Long, float[]> points = npcPoints();") && body(vision, "private Map<Long, float[]> npcPoints()").contains("entry.getValue().getPose().getTranslation()")
             && body(vision, "void restoreNpc(").contains("npcAnchors.put(npcId, anchor)"));
     }
 
@@ -241,7 +241,7 @@ public final class ArGpuCheck {
         expect("fix is final: the figure is no longer movable, so no outline", true, body(stage, "void fix(").contains("forgetMovable();") && body(stage, "void fix(").contains("changed();"));
         String vision = read("src/local/pcphone/ArVision.java");
         String figures = body(vision, "private List<ArGlRenderer.Figure> figures(");
-        expect("GL figure outlined from the stage each frame", true, figures.contains("NpcStage.shared.outlined(entry.getKey())"));
+        expect("GL figure outlined from the stage each frame", true, figures.contains("NpcStage.shared.outlined(id)"));
         expect("outline changes logged", true, figures.contains("ar gpu outline "));
         String gl = read("src/local/pcphone/ArGlRenderer.java");
         expect("dash only under the outline flag", true, gl.contains("if (u_outlined > 0.5)") && gl.contains("figure.outlined ? 1f : 0f"));

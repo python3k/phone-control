@@ -104,14 +104,18 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         PictureFit visible = fit.visibleIn(getWidth(), getHeight());
         canvas.save();
         canvas.clipRect(visible.left, visible.top, visible.left + visible.width, visible.top + visible.height);
+        NpcStage.Sprite movable = null;
         for (NpcStage.Sprite sprite : sprites) {
             if (figuresOnCanvas) {
                 drawNpc(canvas, sprite, fit);
             }
             if (sprite.movable) {
-                placingDot.draw(canvas, fit.x((float) sprite.billboard.feetX), fit.y((float) sprite.billboard.feetY), sprite.guessed);
-                dotShown = true;
+                movable = sprite;
             }
+        }
+        if (movable != null) {
+            placingDot.draw(canvas, fit.x((float) movable.billboard.feetX), fit.y((float) movable.billboard.feetY), movable.guessed);
+            dotShown = true;
         }
         for (VisionMark mark : marks) {
             drawVision(canvas, mark, fit, visible);

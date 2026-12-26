@@ -127,7 +127,7 @@ public final class NpcLeanCheck {
                 && body(gl, "private void drawFigures(").contains("figure.leanDegrees, fit);"));
         String vision = read("src/local/pcphone/ArVision.java");
         expect("each GL figure carries its own lean from the stage", true,
-            body(vision, "private List<ArGlRenderer.Figure> figures(").contains("NpcStage.shared.leanFor(entry.getKey())"));
+            body(vision, "private List<ArGlRenderer.Figure> figures(").contains("NpcStage.shared.leanFor(id)"));
         expect("leanFor reads the published figures (AR thread)", true, body(stage, "double leanFor(long id)").contains("placedNow.get(id)"));
     }
 

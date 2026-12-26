@@ -146,12 +146,12 @@ public final class NpcPlaceCheck {
         String layer = read("src/local/pcphone/DrawingLayer.java");
         String draw = body(layer, "private void drawContent(");
         expect("the dot is drawn at the movable figure's feet", true, draw.contains("if (sprite.movable) {")
-            && draw.contains("placingDot.draw(canvas, fit.x((float) sprite.billboard.feetX), fit.y((float) sprite.billboard.feetY), sprite.guessed);"));
+            && draw.contains("placingDot.draw(canvas, fit.x((float) movable.billboard.feetX), fit.y((float) movable.billboard.feetY), movable.guessed);"));
         expect("in both drawing paths: sprites for the dot also on GPU, bitmaps only on CPU", true,
             draw.contains("fit != null && view != null ? NpcStage.shared.sprites(view)") && draw.contains("if (figuresOnCanvas) {\n                drawNpc("));
         expect("the overlay keeps redrawing while the dot shows", true, draw.contains("if (moving || dotShown) {"));
         String stage = read("src/local/pcphone/NpcStage.java");
-        expect("the dot follows the outline flag, so Fix hides it", true, body(stage, "List<Sprite> sprites(ArView view)").contains("entry.getKey() == outlinedNow")
+        expect("the dot follows the outline flag, so Fix hides it", true, body(stage, "List<Sprite> sprites(ArView view)").contains("id == outlinedNow")
             && body(stage, "private void changed()").contains("outlinedNow = placing() ? movableId : NONE;"));
         String placed = body(stage, "private void placedAt(");
         expect("no surface found is a guess", true, placed.contains("boolean guessed = GUESSED_SOURCE.equals(source);"));
@@ -180,7 +180,7 @@ public final class NpcPlaceCheck {
         String changed = body(stage, "private void changed()");
         expect("the outline only while placing", true, changed.contains("outlinedNow = placing() ? movableId : NONE;"));
         String sprites = body(stage, "List<Sprite> sprites(ArView view)");
-        expect("sprites carry the outline flag", true, sprites.contains("entry.getKey() == outlinedNow"));
+        expect("sprites carry the outline flag", true, sprites.contains("id == outlinedNow"));
         String layer = read("src/local/pcphone/DrawingLayer.java");
         String draw = body(layer, "private void drawNpc(");
         expect("dashed yellow outline for the movable figure", true, draw.contains("if (sprite.movable)") && draw.contains("canvas.drawPath(path, npcOutline)"));

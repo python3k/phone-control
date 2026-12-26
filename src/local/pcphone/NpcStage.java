@@ -736,7 +736,7 @@ final class NpcStage {
         return id == outlinedNow;
     }
 
-    // The placed NPCs as this AR frame shows them, each with the view nearest the camera's angle around it.
+    // The placed NPCs as this AR frame shows them, farthest first, each with the view nearest the camera's angle around it.
     List<Sprite> sprites(ArView view) {
         List<Sprite> sprites = new ArrayList<>();
         Map<Long, Placed> now = placedNow;
@@ -744,18 +744,18 @@ final class NpcStage {
             return sprites;
         }
         float[] camera = ArMath.translation(view.pose);
-        for (Map.Entry<Long, Placed> entry : now.entrySet()) {
-            float[] feet = view.npcs.get(entry.getKey());
-            if (feet == null) {
+        for (Long id : NpcMath.farthestFirst(view.npcs, camera)) {
+            Placed one = now.get(id);
+            if (one == null) {
                 continue;
             }
-            Placed one = entry.getValue();
+            float[] feet = view.npcs.get(id);
             NpcMath.Billboard billboard = NpcMath.billboard(feet, one.heightM, view.pose, view.model, view.turn);
             if (billboard == null) {
                 continue;
             }
             double angle = NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth;
-            sprites.add(new Sprite(entry.getKey(), billboard, one.figure.facing(angle).picture, view.tracking, entry.getKey() == outlinedNow,
+            sprites.add(new Sprite(id, billboard, one.figure.facing(angle).picture, view.tracking, id == outlinedNow,
                 one.leanDegrees, one.guessed));
         }
         return sprites;

@@ -124,7 +124,7 @@ public final class NpcMultiCheck {
         expect("attach is one step, recorded before", true, upload.indexOf("List<Shot> before = snapshot();") < upload.indexOf("forgetMovable();")
             && upload.contains("history.record(before);"));
         expect("no more replacing", false, stage.contains("replacePlaced"));
-        expect("several placed figures drawn", true, body(stage, "List<Sprite> sprites(ArView view)").contains("for (Map.Entry<Long, Placed> entry : now.entrySet())"));
+        expect("several placed figures drawn", true, body(stage, "List<Sprite> sprites(ArView view)").contains("for (Long id : NpcMath.farthestFirst(view.npcs, camera)) {"));
         expect("the new one waits; the first tap places it", true, body(stage, "boolean takesTaps()").contains("return pending != null;"));
         expect("only the latest placed one is movable", true, body(stage, "private void placedAt(").contains("movableId = figure.id;"));
     }

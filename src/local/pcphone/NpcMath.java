@@ -230,6 +230,24 @@ final class NpcMath {
         return across >= -margin && across <= width + margin && along >= -margin && along <= height + margin;
     }
 
+    // Painter's order: figures are flat pictures, so the farthest from the camera is drawn first and nearer ones cover
+    // it; equal distances keep a fixed order by id, so two figures never swap from frame to frame.
+    static java.util.List<Long> farthestFirst(java.util.Map<Long, float[]> feet, float[] camera) {
+        java.util.List<Long> ids = new java.util.ArrayList<>(feet.keySet());
+        ids.sort((a, b) -> {
+            int byDistance = Double.compare(squaredDistance(feet.get(b), camera), squaredDistance(feet.get(a), camera));
+            return byDistance != 0 ? byDistance : Long.compare(a, b);
+        });
+        return ids;
+    }
+
+    private static double squaredDistance(float[] a, float[] b) {
+        double x = a[0] - b[0];
+        double y = a[1] - b[1];
+        double z = a[2] - b[2];
+        return x * x + y * y + z * z;
+    }
+
     // Compass-like angle (0..360) of the camera around the figure on the ground plane.
     static double azimuthDegrees(float[] figure, float[] camera) {
         double degrees = Math.toDegrees(Math.atan2(camera[0] - figure[0], camera[2] - figure[2]));

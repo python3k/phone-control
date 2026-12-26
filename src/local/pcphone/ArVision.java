@@ -911,28 +911,26 @@ final class ArVision implements Runnable {
     }
 
     // Each placed figure's feet and head in the picture through the CPU image's camera model, as the overlay and the
-    // long press see them; the movable one, and only that one, outlined.
+    // long press see them, farthest first; the movable one, and only that one, outlined.
     private List<ArGlRenderer.Figure> figures(float[] pose, ArCameraModel model) {
         List<ArGlRenderer.Figure> figures = new ArrayList<>(npcAnchors.size());
         float[] cameraAt = ArMath.translation(pose);
         long outlinedId = -1;
-        for (Map.Entry<Long, Anchor> entry : npcAnchors.entrySet()) {
-            if (entry.getValue().getTrackingState() == TrackingState.STOPPED) {
-                continue;
-            }
-            float[] feet = entry.getValue().getPose().getTranslation();
-            Bitmap picture = NpcStage.shared.pictureFor(entry.getKey(), feet, cameraAt);
-            double heightM = NpcStage.shared.heightFor(entry.getKey());
+        Map<Long, float[]> points = npcPoints();
+        for (Long id : NpcMath.farthestFirst(points, cameraAt)) {
+            float[] feet = points.get(id);
+            Bitmap picture = NpcStage.shared.pictureFor(id, feet, cameraAt);
+            double heightM = NpcStage.shared.heightFor(id);
             NpcMath.Billboard billboard = heightM <= 0 ? null : NpcMath.billboard(feet, heightM, pose, model, shownTurn);
             if (picture == null || billboard == null) {
                 continue;
             }
-            boolean outlined = NpcStage.shared.outlined(entry.getKey());
+            boolean outlined = NpcStage.shared.outlined(id);
             if (outlined) {
-                outlinedId = entry.getKey();
+                outlinedId = id;
             }
             float[] head = {feet[0], (float) (feet[1] + heightM), feet[2]};
-            figures.add(new ArGlRenderer.Figure(billboard, picture, outlined, NpcStage.shared.leanFor(entry.getKey()),
+            figures.add(new ArGlRenderer.Figure(billboard, picture, outlined, NpcStage.shared.leanFor(id),
                 ArOcclusion.cameraDepthM(feet, pose), ArOcclusion.cameraDepthM(head, pose)));
         }
         if (outlinedId != outlinedShown) {
