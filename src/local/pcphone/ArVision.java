@@ -99,6 +99,7 @@ final class ArVision implements Runnable {
     private static final float BYTES_PER_MB = 1024f * 1024f;
     private static final int MAX_TEXTURE_WIDTH = 1920;
     private static final float[] IMAGE_CORNERS = {0, 0, 1, 0, 0, 1, 1, 1};
+    private static final long OCCLUSION_PROBE_EVERY_MS = 1000;
 
     private static final class Held {
         final Anchor anchor;
@@ -168,6 +169,8 @@ final class ArVision implements Runnable {
     private volatile boolean occluding;
     private boolean depthLogged;
     private boolean depthFailureLogged;
+    private ArDepthCrop depthCrop = ArDepthCrop.WHOLE;
+    private long nextProbeAtMs;
 
     private ArVision(Context context, Listener listener) {
         this.context = context;
@@ -396,7 +399,7 @@ final class ArVision implements Runnable {
 
     private static double depthAt(Frame frame, double sensorX, double sensorY) {
         try (Image image = frame.acquireDepthImage16Bits()) {
-            return ArMath.medianDepthM(depthCopy(image), image.getWidth(), image.getHeight(), sensorX, sensorY, ArPlacement.DEPTH_WINDOW);
+            return depthCropOf(frame).medianM(depthCopy(image), image.getWidth(), image.getHeight(), sensorX, sensorY, ArPlacement.DEPTH_WINDOW);
         } catch (NotYetAvailableException | RuntimeException e) {
             return 0;
         }
@@ -761,7 +764,7 @@ final class ArVision implements Runnable {
             ArCameraModel model = model(camera);
             int[] size = GlGeometry.uprightSize(imageWidth, imageHeight, shownTurn);
             List<ArGlRenderer.Figure> figures = figures(pose, model);
-            occlude(frame, !figures.isEmpty());
+            occlude(frame, figures, size);
             steadyNow = steadyFor(cameraPose, model, tracking, frame.getTimestamp());
             renderer.draw(figures, tracking, size[0], size[1], window, shownTurn, steadyNow);
             measureShake(cameraPose, model, tracking, frame.getTimestamp());
@@ -806,8 +809,8 @@ final class ArVision implements Runnable {
 
     // ARCore's depth image of this frame as the renderer's depth texture, while occlusion is on and a figure shows;
     // without one (switch off, no figure, no depth yet) figures draw whole.
-    private void occlude(Frame frame, boolean anyFigure) {
-        boolean wanted = ArDrawSettings.occludes(gpu, occlusionWanted) && anyFigure;
+    private void occlude(Frame frame, List<ArGlRenderer.Figure> figures, int[] pictureSize) {
+        boolean wanted = ArDrawSettings.occludes(gpu, occlusionWanted) && !figures.isEmpty();
         boolean used = false;
         if (wanted) {
             long from = System.nanoTime();
@@ -820,6 +823,7 @@ final class ArVision implements Runnable {
                 if (plane.getPixelStride() == 2) {
                     renderer.depth(plane.getBuffer(), image.getWidth(), image.getHeight(), plane.getRowStride());
                     used = true;
+                    probe(image, figures.get(0), pictureSize);
                 }
             } catch (NotYetAvailableException e) {
                 used = false;
@@ -840,6 +844,35 @@ final class ArVision implements Runnable {
         }
     }
 
+    // About once a second, the real depth under the first figure against the figure's own depth (debug log): whether a
+    // hand or an object in front shows up in ARCore's depth at all.
+    private void probe(Image image, ArGlRenderer.Figure figure, int[] pictureSize) {
+        long nowMs = System.nanoTime() / 1_000_000;
+        if (nowMs < nextProbeAtMs || figure.picture.isRecycled()) {
+            return;
+        }
+        nextProbeAtMs = nowMs + OCCLUSION_PROBE_EVERY_MS;
+        PictureFit picture = PictureFit.whole(pictureSize[0], pictureSize[1]);
+        float[] sprite = ArGlRenderer.spriteOnSurface(figure.billboard, (double) figure.picture.getWidth() / figure.picture.getHeight(),
+            figure.leanDegrees, picture);
+        if (sprite == null) {
+            return;
+        }
+        float[] points = ArOcclusion.depthUv(ArOcclusion.pointsOver(sprite, ArOcclusion.PROBE_GRID), picture, shownTurn, depthCrop);
+        float[] centre = ArOcclusion.depthUv(ArOcclusion.pointsOver(sprite, 1), picture, shownTurn, depthCrop);
+        String line = ArOcclusion.probeLine(depthCopy(image), image.getWidth(), image.getHeight(), points, centre,
+            (figure.feetDepthM + figure.headDepthM) / 2);
+        if (line != null) {
+            AppLog.debug(line);
+        }
+    }
+
+    private static ArDepthCrop depthCropOf(Frame frame) {
+        float[] imageInTexture = new float[8];
+        frame.transformCoordinates2d(Coordinates2d.IMAGE_NORMALIZED, IMAGE_CORNERS, Coordinates2d.TEXTURE_NORMALIZED, imageInTexture);
+        return ArDepthCrop.fromImageCornersInTexture(imageInTexture);
+    }
+
     // The overlay, the taps and the figures use the CPU image's picture and camera model; the GPU texture can show a
     // different part of the scene (another shape or field of view). ARCore says where the image's corners lie in the
     // texture; the texture's corners in the image follow from that, and the part both show is the window, drawn from
@@ -854,6 +887,9 @@ final class ArVision implements Runnable {
         float outside = GlGeometry.outsideUnit(uv);
         renderer.cameraUv(uv);
         window = shared;
+        depthCrop = ArDepthCrop.fromImageCornersInTexture(imageInTexture);
+        renderer.depthCrop(depthCrop);
+        AppLog.debug("ar occlusion depth crop " + depthCrop.describe());
         AppLog.info(String.format(java.util.Locale.ROOT, "ar gpu window turn=%d rotation=%d image %dx%d texture %dx%d window %.3f,%.3f-%.3f,%.3f uv_outside=%.3f",
             shownTurn, geometryDegrees, imageWidth, imageHeight, textureWidth, textureHeight, shared[0], shared[1], shared[2], shared[3], outside));
     }
@@ -953,7 +989,7 @@ final class ArVision implements Runnable {
         } catch (NotYetAvailableException | RuntimeException e) {
             depth = null;
         }
-        return new ArCapture(pose, model(camera), uprightTurn(), depth, depthWidth, depthHeight);
+        return new ArCapture(pose, model(camera), uprightTurn(), depth, depthWidth, depthHeight, depthCropOf(frame));
     }
 
     private static ArCameraModel model(Camera camera) {
