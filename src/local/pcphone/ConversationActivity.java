@@ -1299,17 +1299,15 @@ public class ConversationActivity extends Activity {
         cameraView.post(() -> {
             if (cameraPane.getVisibility() == View.VISIBLE) {
                 PreviewFrame before = shownFrame;
-                if (frame.onGpu) {
-                    if (before == null || !before.onGpu) {
-                        cameraView.setImageDrawable(null);
-                    }
-                } else {
-                    cameraView.setImageBitmap(frame.picture);
+                if (frame instanceof PreviewFrame.Cpu) {
+                    cameraView.setImageBitmap(((PreviewFrame.Cpu) frame).picture);
                     if (frame.fromAr) {
                         ArMeter.frameShown();
                     }
+                } else if (before == null || !before.onGpu()) {
+                    cameraView.setImageDrawable(null);
                 }
-                arScreen.show(frame.onGpu);
+                arScreen.show(frame.onGpu());
                 shownFrame = frame;
                 if (!frame.sameShape(before)) {
                     showZoomed();

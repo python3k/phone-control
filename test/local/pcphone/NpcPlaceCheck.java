@@ -291,7 +291,7 @@ public final class NpcPlaceCheck {
         String page = read("src/local/pcphone/ConversationActivity.java");
         String shown = body(page, "private PictureFit shownFit(");
         expect("one zoomed fit for everything", true, shown.contains("frame.fitIn(width, height, 0, digitalZoom(frame))")
-            && body(read("src/local/pcphone/PreviewFrame.java"), "PictureFit fitIn(").contains("PictureFit.shown(viewWidth, viewHeight, border, width, height, window, zoom, steady)")
+            && body(read("src/local/pcphone/PreviewFrame.java"), "static final class Gpu ").contains("PictureFit.shown(viewWidth, viewHeight, border, width, height, window, zoom, steady)")
             && body(read("src/local/pcphone/PictureFit.java"), "static PictureFit shown(").contains("fit.zoomed(zoom, viewWidth, viewHeight)"));
         expect("only AR frames are zoomed digitally", true, body(page, "private float digitalZoom(").contains("frame != null && frame.fromAr ? paneZoom.zoom() : 1f"));
         expect("the overlay draws with it", true, body(page, "private View cameraPane()").contains("new DrawingLayer(this, (width, height) -> shownFit(width, height))"));
@@ -303,8 +303,8 @@ public final class NpcPlaceCheck {
         String layer = read("src/local/pcphone/DrawingLayer.java");
         expect("overlay clips to the visible part", true, layer.contains("PictureFit visible = fit.visibleIn(getWidth(), getHeight());"));
         expect("AR chip stays in the visible corner", true, body(layer, "private void drawVision(").contains("drawChip(canvas, mark.text, mark.dot, visible)"));
-        expect("AR frames are marked", true, read("src/local/pcphone/ArVision.java").contains("new PreviewFrame(upright, view.turn, true)"));
-        expect("Camera2 frames are not", true, read("src/local/pcphone/LiveCamera.java").contains("new PreviewFrame(upright, rotation, false)"));
+        expect("AR frames are marked", true, read("src/local/pcphone/ArVision.java").contains("PreviewFrame.ofPicture(upright, view.turn, true)"));
+        expect("Camera2 frames are not", true, read("src/local/pcphone/LiveCamera.java").contains("PreviewFrame.ofPicture(upright, rotation, false)"));
     }
 
     private static void cameraZoomOutsideAr() {

@@ -492,7 +492,7 @@ final class LiveCamera {
         image.close();
         latestUpright = upright;
         latestShownTurn = DisplayTurn.shownTurn(DisplayTurn.degrees());
-        onPreview.accept(new PreviewFrame(upright, rotation, false));
+        onPreview.accept(PreviewFrame.ofPicture(upright, rotation, false));
     }
 
     private Bitmap uprightBitmap(Image image, int rotation) {

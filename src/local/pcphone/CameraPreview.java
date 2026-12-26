@@ -85,7 +85,7 @@ final class CameraPreview {
             if (temporary) {
                 addView();
             }
-            View flashed = shownFrame != null && shownFrame.onGpu ? view : image;
+            View flashed = shownFrame != null && shownFrame.onGpu() ? view : image;
             ColorDrawable white = new ColorDrawable(Color.WHITE);
             flashed.setForeground(white);
             ValueAnimator fade = ValueAnimator.ofInt(FLASH_PEAK_ALPHA, 0);
@@ -129,14 +129,12 @@ final class CameraPreview {
             if (view != null) {
                 PreviewFrame before = shownFrame;
                 matchWindowToFrame(frame.width, frame.height);
-                if (frame.onGpu) {
-                    if (before == null || !before.onGpu) {
-                        image.setImageDrawable(new ColorDrawable(Color.BLACK));
-                    }
-                } else {
-                    image.setImageBitmap(frame.picture);
+                if (frame instanceof PreviewFrame.Cpu) {
+                    image.setImageBitmap(((PreviewFrame.Cpu) frame).picture);
+                } else if (before == null || !before.onGpu()) {
+                    image.setImageDrawable(new ColorDrawable(Color.BLACK));
                 }
-                arScreen.show(frame.onGpu);
+                arScreen.show(frame.onGpu());
                 shownFrame = frame;
                 if (!frame.sameShape(before)) {
                     drawing.invalidate();

@@ -255,7 +255,7 @@ public final class ArSteadyCheck {
         expect("panes get the same steady picture", true, body(vision, "private void publishGpu(").contains("steadyNow"));
         expect("CPU picture path unsteadied", false, body(vision, "private void publish(").contains("steady"));
         expect("GL off ends the steady picture", true, body(vision, "private void gpuOff(").contains("steadyNow = null;"));
-        expect("pane fit is the steadied fit", true, body(read("src/local/pcphone/PreviewFrame.java"), "PictureFit fitIn(").contains("window, zoom, steady)"));
+        expect("pane fit is the steadied fit", true, body(read("src/local/pcphone/PreviewFrame.java"), "static final class Gpu ").contains("window, zoom, steady)"));
         expect("GL fit is the steadied fit", true, read("src/local/pcphone/ArGlRenderer.java").contains("PictureFit.shown(width, height, 0, pictureWidth, pictureHeight, shown, screen.zoom, steady)"));
         expect("client usage", true, read("client/pcphone.js").contains("ar-steady on|off") && read("client/pcphone.js").contains("camera-steady on|off"));
         String readme = read("README.md");

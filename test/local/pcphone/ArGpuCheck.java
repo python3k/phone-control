@@ -277,7 +277,7 @@ public final class ArGpuCheck {
         expect("GL screen under the picture view", true, page.indexOf("cameraPane.addView(arScreen.view") < page.indexOf("cameraPane.addView(cameraView"));
         expect("floating box has a GL screen", true, read("src/local/pcphone/CameraPreview.java").contains("new ArScreen(context, false)"));
         expect("GL screen hidden when the camera goes", true, body(page, "private void showCameraPane(").contains("arScreen.show(false)"));
-        expect("a new window re-lays the pane", true, body(read("src/local/pcphone/PreviewFrame.java"), "boolean sameShape(").contains("Arrays.equals(other.window, window)"));
+        expect("a new window re-lays the pane", true, body(read("src/local/pcphone/PreviewFrame.java"), "static final class Gpu ").contains("Arrays.equals(((Gpu) other).window, window)"));
     }
 
     private static void fallbackWiring() {
@@ -387,50 +387,71 @@ public final class ArGpuCheck {
         return size[0] + "x" + size[1];
     }
 
-    // A frame drawn with the graphics chip carries only its size (PreviewFrame.drawnByGpu passes no bitmap): nothing may
-    // read its bitmap. A finger on the picture while placing once crashed on frame.picture.getWidth() in grabFigure.
+    // A frame drawn with the graphics chip carries only its size: only PreviewFrame.Cpu holds a bitmap, so no caller can
+    // read one from a GL frame. A finger on the picture while placing once crashed on frame.picture.getWidth() in grabFigure.
     private static void gpuFramesHaveNoBitmap() {
         PreviewFrame gpu = PreviewFrame.drawnByGpu(1080, 1440, 90, new float[] {0f, 0.1f, 1f, 0.9f});
-        expect("a GL frame has no bitmap", true, gpu.picture == null);
+        expect("a GL frame is the GPU kind", true, gpu instanceof PreviewFrame.Gpu && gpu.onGpu());
         expect("a GL frame keeps its size", "1080x1440", gpu.width + "x" + gpu.height);
+        expect("a GL frame is from AR", true, gpu.fromAr);
         PictureFit fit = gpu.fitIn(1080, 1200, 0, 1f);
         double across = fit.across(540);
         double down = fit.down(600);
         expect("a finger on a GL frame maps to the picture", true, across >= 0 && across <= 1 && down >= 0 && down <= 1);
+        expect("the base frame has no bitmap field", "", bitmapFields(PreviewFrame.class));
+        expect("the GL frame has no bitmap field", "", bitmapFields(PreviewFrame.Gpu.class));
+        expect("only the CPU frame holds the bitmap", "picture", bitmapFields(PreviewFrame.Cpu.class));
+        expect("no other kind of frame can be made", true, onlyPrivateConstructors(PreviewFrame.class)
+            && onlyPrivateConstructors(PreviewFrame.Cpu.class) && onlyPrivateConstructors(PreviewFrame.Gpu.class)
+            && java.lang.reflect.Modifier.isFinal(PreviewFrame.Cpu.class.getModifiers())
+            && java.lang.reflect.Modifier.isFinal(PreviewFrame.Gpu.class.getModifiers()));
+        expect("the CPU frame factory returns the CPU kind", true, factoryReturns("ofPicture", PreviewFrame.Cpu.class));
+        expect("the GL frame factory returns the GPU kind", true, factoryReturns("drawnByGpu", PreviewFrame.Gpu.class));
+        PreviewFrame other = PreviewFrame.drawnByGpu(1080, 1440, 90, new float[] {0f, 0.2f, 1f, 0.8f});
+        expect("a new window is a new shape", false, gpu.sameShape(other));
+        expect("the same window is the same shape", true,
+            gpu.sameShape(PreviewFrame.drawnByGpu(1080, 1440, 90, new float[] {0f, 0.1f, 1f, 0.9f})));
         String page = read("src/local/pcphone/ConversationActivity.java");
         String grab = body(page, "private void grabFigure(");
         expect("the grab uses the frame's size", true,
             grab.contains("movableFeetAt(across, down, frame.width, frame.height)") && !grab.contains(".picture"));
         expect("the drag never reads the bitmap", false, body(page, "private void dragFigureTo(").contains(".picture"));
-        java.util.regex.Pattern declared = java.util.regex.Pattern.compile("PreviewFrame\\s+(\\w+)\\s*[=;,)]");
-        int uses = 0;
-        try (java.util.stream.Stream<java.nio.file.Path> files = Files.list(Paths.get("src/local/pcphone"))) {
-            for (java.nio.file.Path file : (Iterable<java.nio.file.Path>) files.sorted()::iterator) {
-                if (!file.toString().endsWith(".java") || file.getFileName().toString().equals("PreviewFrame.java")) {
-                    continue;
-                }
-                String source = read(file.toString());
-                java.util.Set<String> names = new java.util.TreeSet<>();
-                java.util.regex.Matcher name = declared.matcher(source);
-                while (name.find()) {
-                    names.add(name.group(1));
-                }
-                for (String var : names) {
-                    java.util.regex.Matcher use = java.util.regex.Pattern.compile("\\b" + var + "\\.picture\\b").matcher(source);
-                    while (use.find()) {
-                        uses++;
-                        String where = file.getFileName() + " at " + use.start();
-                        expect("no method on a frame's bitmap: " + where, false, source.startsWith(".", use.end()));
-                        String before = source.substring(Math.max(0, use.start() - 400), use.start());
-                        expect("a frame's bitmap is read only off the GL path: " + where, true,
-                            before.contains("if (" + var + ".onGpu)") && before.lastIndexOf("} else {") > before.lastIndexOf("if (" + var + ".onGpu)"));
-                    }
+        expect("the chat pane shows the bitmap only of a CPU frame", true, body(page, "private void showCameraFrame(")
+            .contains("if (frame instanceof PreviewFrame.Cpu) {\n                    cameraView.setImageBitmap(((PreviewFrame.Cpu) frame).picture);"));
+        expect("the floating box shows the bitmap only of a CPU frame", true, body(read("src/local/pcphone/CameraPreview.java"), "private void showFrame(")
+            .contains("if (frame instanceof PreviewFrame.Cpu) {\n                    image.setImageBitmap(((PreviewFrame.Cpu) frame).picture);"));
+    }
+
+    private static String bitmapFields(Class<?> type) {
+        StringBuilder names = new StringBuilder();
+        for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+            if (field.getType().getName().equals("android.graphics.Bitmap")) {
+                names.append(names.length() == 0 ? "" : ",").append(field.getName());
+            }
+        }
+        return names.toString();
+    }
+
+    private static boolean onlyPrivateConstructors(Class<?> type) {
+        for (java.lang.reflect.Constructor<?> made : type.getDeclaredConstructors()) {
+            if (!made.isSynthetic() && !java.lang.reflect.Modifier.isPrivate(made.getModifiers())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean factoryReturns(String name, Class<?> kind) {
+        boolean found = false;
+        for (java.lang.reflect.Method method : PreviewFrame.class.getDeclaredMethods()) {
+            if (method.getName().equals(name)) {
+                found = true;
+                if (method.getReturnType() != kind) {
+                    return false;
                 }
             }
-        } catch (IOException e) {
-            expect("the sources can be listed", "", e.toString());
         }
-        expect("the scan sees the two pane bitmaps", 2, uses);
+        return found;
     }
 
     private static int count(String text, String part) {
