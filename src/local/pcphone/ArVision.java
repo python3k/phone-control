@@ -315,6 +315,22 @@ final class ArVision implements Runnable {
         });
     }
 
+    // Undo of a removal: a new anchor at the same world point; fails when AR no longer tracks.
+    void restoreNpc(long npcId, float[] feet, Runnable onRestored, Consumer<String> onFailure) {
+        tasks.add((session, frame) -> {
+            if (frame == null || frame.getCamera().getTrackingState() != TrackingState.TRACKING) {
+                onFailure.accept("AR is not tracking");
+                return;
+            }
+            Anchor anchor = session.createAnchor(Pose.makeTranslation(feet[0], feet[1], feet[2]));
+            Anchor old = npcAnchors.put(npcId, anchor);
+            if (old != null) {
+                old.detach();
+            }
+            onRestored.run();
+        });
+    }
+
     void removeNpc(long npcId) {
         tasks.add((session, frame) -> {
             Anchor anchor = npcAnchors.remove(npcId);

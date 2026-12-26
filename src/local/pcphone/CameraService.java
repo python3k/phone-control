@@ -181,6 +181,16 @@ public class CameraService extends Service {
         return true;
     }
 
+    static boolean npcRestore(long npcId, float[] feet, Runnable onRestored, Consumer<String> onFailure) {
+        CameraService service = current;
+        ArVision vision = service == null ? null : service.ar;
+        if (vision == null) {
+            return false;
+        }
+        vision.restoreNpc(npcId, feet, onRestored, onFailure);
+        return true;
+    }
+
     static void npcRemove(long npcId) {
         CameraService service = current;
         ArVision vision = service == null ? null : service.ar;

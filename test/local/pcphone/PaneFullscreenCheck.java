@@ -48,7 +48,8 @@ public final class PaneFullscreenCheck {
     private static void buttonIsLastInTheColumn() {
         String page = read("src/local/pcphone/ConversationActivity.java");
         String pane = body(page, "private View cameraPane()");
-        expect("full screen button is the last one added", pane.lastIndexOf("buttons.addButton("), pane.indexOf("buttons.addButton(fullscreenButton)"));
+        expect("full screen button comes last but for the eraser", pane.lastIndexOf("buttons.addButton("), pane.indexOf("buttons.addButton(eraserButton())"));
+        expect("the eraser follows full screen", true, pane.indexOf("buttons.addButton(eraserButton())") > pane.indexOf("buttons.addButton(fullscreenButton)"));
         expect("it starts with the maximise glyph", true, pane.contains("fullscreenIcon.setGlyph(GlyphView.Glyph.FULLSCREEN);"));
         expect("it is described", true, pane.contains("roundButton(fullscreenIcon, \"Camera full screen\")"));
         String show = body(page, "private void showFullscreen(");
@@ -124,7 +125,7 @@ public final class PaneFullscreenCheck {
     private static void tapsUseTheCurrentSize() {
         String page = read("src/local/pcphone/ConversationActivity.java");
         expect("a tap maps through the pane's current size", true, body(page, "private void tapOnPicture(").contains("shownFit(cameraView.getWidth(), cameraView.getHeight())"));
-        expect("a long press too", true, body(page, "private void longPressOnPicture(").contains("shownFit(cameraView.getWidth(), cameraView.getHeight())"));
+        expect("a drag too", true, body(page, "private void dragFigureTo(").contains("shownFit(cameraView.getWidth(), cameraView.getHeight())"));
         expect("a new pane size redraws the picture's transform", true, page.contains("cameraView.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> showZoomed());"));
         expect("the overlay fits the size it is given", true, page.contains("new DrawingLayer(this, (width, height) -> shownFit(width, height))"));
     }

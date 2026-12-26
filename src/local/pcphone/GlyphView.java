@@ -9,7 +9,7 @@ import android.view.View;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ROTATE, FULLSCREEN, FULLSCREEN_EXIT }
+    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ROTATE, FULLSCREEN, FULLSCREEN_EXIT, ERASER }
 
     private static final float GRID = 24f;
     private static final float LIT_BULB_RADIUS = 2.1f;
@@ -154,6 +154,8 @@ final class GlyphView extends View {
             drawRotate(canvas);
         } else if (glyph == Glyph.FULLSCREEN) {
             drawFullscreen(canvas, false);
+        } else if (glyph == Glyph.ERASER) {
+            drawEraser(canvas);
         } else if (glyph == Glyph.FULLSCREEN_EXIT) {
             drawFullscreen(canvas, true);
         } else if (glyph == Glyph.TRANSLATE) {
@@ -489,6 +491,23 @@ final class GlyphView extends View {
         corners.lineTo(cornerNear, cornerFar);
         corners.lineTo(cornerNear, armFar);
         canvas.drawPath(corners, stroke);
+    }
+
+    // Remove the figure: an eraser block tilted down to the left, its rubber end filled and its body hollow, above a
+    // short erased line.
+    private void drawEraser(Canvas canvas) {
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        stroke.setStrokeWidth(2f);
+        canvas.save();
+        canvas.rotate(-45f, 12.5f, 10.5f);
+        rect.set(6f, 8f, 19f, 13f);
+        canvas.drawRoundRect(rect, 0.9f, 0.9f, stroke);
+        Path rubber = new Path();
+        rect.set(5f, 7f, 10.5f, 14f);
+        rubber.addRoundRect(rect, new float[] {1.8f, 1.8f, 0f, 0f, 0f, 0f, 1.8f, 1.8f}, Path.Direction.CW);
+        canvas.drawPath(rubber, fill);
+        canvas.restore();
+        canvas.drawLine(12.5f, 20.5f, 21f, 20.5f, stroke);
     }
 
     // Vision transcription (mockup V1_SCAN): a small picture, a sun and mountains, inside four scan-corner brackets.

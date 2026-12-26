@@ -30,7 +30,7 @@ final class NpcCommand {
                 answer(null);
                 return;
             case "clear":
-                stage.discardPending();
+                stage.discardCurrent();
                 stage.clearPlaced("npc clear command");
                 answer(null);
                 return;

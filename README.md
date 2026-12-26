@@ -475,7 +475,8 @@ How to use it:
 1. Open a conversation and turn the camera on (the eye), so the camera pane shows.
 2. Tap the figure button (a person with a plus, last in the pane's column) and pick a photo in Android's photo picker.
 3. The photo is cut out on the phone: the most salient subject (usually the person) on a transparent background,
-   trimmed to its edges. A thumbnail appears at the pane's bottom left with an X to discard it; the chip beside it
+   trimmed to its edges. A thumbnail appears at the pane's bottom left with an X to discard it (the X stays while the
+   figure is cut out, waits and is being placed, not once it is fixed); the chip beside it
    reads "Cutting out...". At the same moment AR starts by itself: the small "AR" at the pane's top right turns green
    and the chip at the top left reads "AR starting — move the phone slowly".
 4. Move the phone slowly over a lit, textured spot until the chip reads "AR tracking" and the tray reads "Tap a spot to
@@ -484,14 +485,22 @@ How to use it:
    1.7 m tall by default, and stays put while you walk around; it leaves the picture when you turn away and comes back
    when you turn back. A tap made while AR is still starting is kept (the latest one counts) and placed as soon as AR
    tracks.
-6. Placing: the new figure has a thin dashed yellow outline and a red "✓ Fix here" button shows at the bottom centre
-   of the pane. Every tap on the picture now moves the figure to that spot (a new AR anchor; no new cut-out, nothing
-   uploaded). Pinch with two fingers to make the figure taller or shorter (0.2 m to 5 m, in step with the fingers'
+6. Placing: the new figure has a thin dashed yellow outline, the tray reads "Drag to move, pinch to resize, then Fix
+   here" and a red "✓ Fix here" button shows at the bottom centre of the pane. Put one finger on or near the figure
+   and drag: it slides along the floor under the finger, keeping its offset to the finger, re-anchored with ARCore
+   about once per AR frame (no new cut-out, nothing uploaded). A plain tap no longer moves it (a tap focuses the
+   camera). Pinch with two fingers to make the figure taller or shorter (0.2 m to 5 m, in step with the fingers'
    distance; its feet stay put, it grows upward); a small "1.7 m" label shows while pinching and fades. The height
    belongs to that figure; `pcphone npc height M` only sets the height new figures start with.
-7. Tap "✓ Fix here" to fix it, for good: taps no longer move it (they focus the camera again), a pinch zooms the
-   camera again, the outline goes and nothing shows at the bottom of the pane.
-8. Long press on a placed figure removes it, fixed or not; then a new photo can be picked.
+   A second finger ends a drag, and a pinch never turns into a drag.
+7. Tap "✓ Fix here" to fix it, for good: it can no longer be dragged or sized, a pinch zooms the camera again, the
+   outline goes and nothing shows at the bottom of the pane.
+8. The eraser (an eraser block over a short line, on a red tinted circle, "Remove figure") is the last button of the
+   pane's column, after full screen, and shows only while a figure exists (waiting, being placed or fixed). A tap
+   removes the figure at once (its anchor goes; AR stops when nothing else wants it) and a bar "Figure removed ·
+   Undo" shows at the bottom centre for 5 s. Undo brings the figure back with its height and its placing or fixed
+   state, anchored at the same spot while AR still tracks; if AR stopped meanwhile it comes back waiting to be placed
+   and the tray says "AR stopped: tap a spot to place the figure again". A long press on the picture does nothing.
 9. When no figure is being placed, pinch with two fingers on the picture to zoom (1x to 4x); a small "2.0x" label shows
    while pinching and fades. A pinch never counts as a tap, so it never places or moves a figure. There are no zoom
    buttons.
@@ -500,21 +509,21 @@ How to use it:
     even with auto-rotate off. The camera picture, the figures, the vision boxes, the draw API shapes and taps follow
     the screen's actual rotation, so the picture is never upside down. The camera, AR and the figure stay through the
     turn. In a low landscape pane the buttons wrap into two or three columns.
-11. The last button in the pane's column (four corners pointing out) makes the camera pane fill the whole screen,
+11. The full screen button (four corners pointing out, last in the pane's column but for the eraser) makes the camera pane fill the whole screen,
     edge to edge: the title bar, the chat list, the input row and Android's status and navigation bars go (a swipe
     from an edge shows the bars briefly). The pane's buttons, the AR chip and corner symbol, the tray, "Fix here", the
-    zoom label, vision boxes and draw API shapes stay, laid out for the bigger pane, and taps, pinch and long press
+    zoom label, vision boxes and draw API shapes stay, laid out for the bigger pane, and taps, drags and pinch
     work as before. The button then shows four corners pointing in; tap it, or use Back, to return to the page (Back
     in full screen only does that). The camera starts inside the page as before. Full screen ends by itself when the
     camera turns off, the conversation changes or the keyboard shows. It is only a layout change: the camera, AR and
     the figures carry on, and the rotate button works in both views.
 
-One figure is movable at a time: the latest placed one, until it is fixed. Picking a new photo while it is still
-movable replaces it (it goes at once); a fixed figure stays where it is, for good, and the new one becomes the movable
-one once placed.
+One figure at a time: picking a new photo replaces the placed figure at once, also a fixed one. Ways to remove a
+figure: the eraser, the tray's X (while it is cut out, waits or is being placed), a new photo, `pcphone npc clear`,
+and the camera turning off or the conversation or session ending.
 
 AR runs while a figure is being cut out, waits to be placed or stands placed. It stops when the last figure is
-discarded (X), removed (long press) or cleared (`pcphone npc clear`), when the camera turns off and when the
+discarded (X), erased, replaced by a new photo or cleared (`pcphone npc clear`), when the camera turns off and when the
 conversation or session ends, unless Scan frame with the AR switch on (AR vision, parked) still wants it. If ARCore
 cannot run, the tray reads "AR not available: ..." and the figure cannot be placed. Above walking speed AR pauses
 ("AR paused — moving fast") and placed figures go.
@@ -533,8 +542,11 @@ How it works:
   only in memory; nothing is written to a file (an older build's `cache/npc` folder is removed once at start).
 - Placing: the tap's point in the picture goes to ARCore's CPU image, then ARCore's hit test there (depth point,
   feature point or plane); failing that, the depth image around that pixel; failing that, 2 m along the ray. An
-  anchor is made at that point (the feet). A move does the same for the same figure: the new anchor replaces the old
-  one, which is detached. The app log has `npc placed`, `npc moved`, `npc height id=N m=H (pinch)` and `npc fixed`.
+  anchor is made at that point (the feet). A drag does the same for the same figure at the finger's point (`FigureDrag`):
+  one placement is in flight at a time and the newest finger point waits for it, so moves follow the AR frames; each new
+  anchor replaces the old one, which is detached. The app log has `npc placed`, `npc dragged id=N moves=M` and one
+  `npc moved` for the final spot, `npc height id=N m=H (pinch)`, `npc fixed`, `npc removed id=N (eraser)` and
+  `npc undo id=N: ...`.
 - Zoom: while no figure is being placed (then the pinch sizes the figure, `FigurePinch`), outside AR the pinch goes to the camera (Camera2 `CONTROL_ZOOM_RATIO` from API 30, else a centred
   `SCALER_CROP_REGION`), times the tele lens's own zoom and within the camera's range; pictures for the AI are zoomed
   the same way. In AR, ARCore owns a fixed lens, so the pane zooms the picture digitally around its centre and draws
@@ -568,7 +580,7 @@ How it works:
 Commands: `pcphone npc status|clear|height M` (`height` sets the height new figures start with, 0.1 to 10 m).
 Status fields: `npc_pending`, `npc_placed`, `npc_cutout_ms` (also in `pcphone status`), plus `npc_height_m` (the
 height of the figure being placed, else of the latest placed one, else the starting height), `npc_default_height_m`
-(the starting height), `npc_state`, `npc_message`, `npc_movable` (a placed figure that taps and pinches still move and
+(the starting height), `npc_state`, `npc_message`, `npc_movable` (a placed figure that drags and pinches still move and
 size), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fills the screen) in `pcphone npc status`.
 
 Performance: every 10 s while AR runs, beside the `ar heap MB` line, the app log has
@@ -584,7 +596,7 @@ to `frames`. `pcphone npc status` shows the latest interval as `ar_fps`, `ar_upd
 `ar_cpu_pct`, `ar_ms_update`, `ar_ms_picture` and `ar_ms_draw` (averages; they keep their last values after AR ends).
 
 Known limits: one figure per upload; only the latest placed figure can be moved or sized, and only until it is fixed; the cut-out keeps every salient thing in
-busy pictures; feet go where you tap, so tap the floor; the figure is flat (a billboard), with no shadow or occlusion;
+busy pictures; feet go where you tap or drag, so aim at the floor; the figure is flat (a billboard), with no shadow or occlusion;
 the APK grows by about 176 MB (model) plus the runtime, and the model takes about as much again in the app's files.
 
 ## Checks

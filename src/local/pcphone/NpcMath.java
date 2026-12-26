@@ -145,6 +145,12 @@ final class NpcMath {
     // Whether a picture point (in pixels) falls on the billboard drawn widthPerHeight as wide as it is tall; all in
     // pixels of the same picture.
     static boolean covers(double feetX, double feetY, double headX, double headY, double widthPerHeight, double x, double y) {
+        return coversNear(feetX, feetY, headX, headY, widthPerHeight, x, y, 0);
+    }
+
+    // As covers, with a margin (picture pixels) around the figure's rectangle.
+    static boolean coversNear(double feetX, double feetY, double headX, double headY, double widthPerHeight, double x, double y,
+                              double margin) {
         double ax = headX - feetX;
         double ay = headY - feetY;
         double length = Math.sqrt(ax * ax + ay * ay);
@@ -153,7 +159,7 @@ final class NpcMath {
         }
         double along = ((x - feetX) * ax + (y - feetY) * ay) / length;
         double across = Math.abs((x - feetX) * ay - (y - feetY) * ax) / length;
-        return along >= 0 && along <= length && across <= length * widthPerHeight / 2;
+        return along >= -margin && along <= length + margin && across <= length * widthPerHeight / 2 + margin;
     }
 
     // Compass-like angle (0..360) of the camera around the figure on the ground plane.
