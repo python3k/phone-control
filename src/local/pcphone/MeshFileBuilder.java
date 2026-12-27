@@ -9,7 +9,8 @@ import java.util.function.IntUnaryOperator;
 // AZIMUTH_STEP degrees at each of ELEVATIONS, the level front first. The views share one size, as tall as fits
 // VIEWS_BUDGET_BYTES (at most MAX_HEIGHT_PX), so the result is a normal 3D figure that ViewBlend shows from any
 // direction. The plan (MeshPlan) says whether the mesh is kept for the live drawing and whether the views wait until
-// they are needed (MeshFigures); otherwise the mesh is dropped once they are drawn.
+// they are needed (MeshFigures); otherwise the mesh is dropped once they are drawn. A Gaussian splat PLY becomes a splat
+// figure the same way (SplatMath.fit with the file's own up axis or figure-file-up, SplatFigures).
 final class MeshFileBuilder implements FigureBuilder {
 
     static final double[] ELEVATIONS = {0, -15, 30, 60};
@@ -23,6 +24,8 @@ final class MeshFileBuilder implements FigureBuilder {
     private final MeshFit.Up up;
     private final MeshPlan plan;
     private volatile int triangles;
+    private volatile int splats;
+    private long readMs;
 
     MeshFileBuilder(MeshFit.Up up) {
         this(up, MeshPlan.PICTURES_ONLY);
@@ -38,6 +41,11 @@ final class MeshFileBuilder implements FigureBuilder {
         return triangles;
     }
 
+    // The splats of a splat file read, once it is read; 0 for a mesh.
+    int splats() {
+        return splats;
+    }
+
     @Override
     public NpcFigure build(long id, FigureInput input, Progress progress) throws Exception {
         if (!input.isFile()) {
@@ -45,6 +53,7 @@ final class MeshFileBuilder implements FigureBuilder {
         }
         MeshFiles.Result read;
         long size = input.fileBytes;
+        long started = System.nanoTime();
         try (InputStream stream = input.file.open()) {
             read = MeshFiles.read(stream, input.fileName, size, bytes -> {
                 if (progress.cancelled()) {
@@ -54,6 +63,10 @@ final class MeshFileBuilder implements FigureBuilder {
                     progress.at((int) Math.min(READ_PERCENT, bytes * READ_PERCENT / size), 100);
                 }
             });
+        }
+        readMs = (System.nanoTime() - started) / 1_000_000;
+        if (read.splats != null) {
+            return splatFigure(id, read, progress);
         }
         triangles = read.mesh.triangleCount();
         AppLog.info("npc mesh file read id=" + id + " format=" + read.format.name().toLowerCase(java.util.Locale.ROOT)
@@ -65,6 +78,19 @@ final class MeshFileBuilder implements FigureBuilder {
         read = null;
         MeshFigures.Made made = MeshFigures.around(id, fitted, null, plan, progress, READ_PERCENT);
         AppLog.info("npc mesh file views id=" + id + " views=" + made.viewsDrawn + " size=" + made.width + "x" + made.height
+            + " mb=" + (viewBytes(made.width, made.height, made.viewsDrawn) >> 20) + " plan=" + plan.describe());
+        return made.figure;
+    }
+
+    private NpcFigure splatFigure(long id, MeshFiles.Result read, Progress progress) throws IOException {
+        SplatCloud cloud = read.splats;
+        splats = cloud.count;
+        AppLog.info(String.format(java.util.Locale.ROOT, "npc splat file read id=%d splats=%d dropped=%d sh_bands=%d mip=%b up=%s mb=%.1f ms=%d",
+            id, cloud.count, read.splatsDropped, cloud.shBands, cloud.mip, cloud.up == null ? "figure-file-up " + up.code() : java.util.Arrays.toString(cloud.up),
+            cloud.bytes() / 1048576.0, readMs));
+        SplatCloud fitted = SplatMath.fit(cloud, SplatMath.fitRotation(SplatMath.upOf(cloud, up)));
+        MeshFigures.Made made = SplatFigures.around(id, fitted, plan, progress, READ_PERCENT);
+        AppLog.info("npc splat file views id=" + id + " views=" + made.viewsDrawn + " size=" + made.width + "x" + made.height
             + " mb=" + (viewBytes(made.width, made.height, made.viewsDrawn) >> 20) + " plan=" + plan.describe());
         return made.figure;
     }

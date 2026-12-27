@@ -757,10 +757,36 @@ How it works:
   avg/max draw=A/M` (the time the mesh draw calls take on the AR thread; the chip's own work shows in `gl` and the
   fps). `pcphone status` and `pcphone npc status` show `npc_mesh_live`, `npc_mesh_shade` and `npc_figure_modes` (each
   figure in attach order: `2d`, `views`, `mesh` when the latest GL frame drew it as a live mesh, `mesh-kept` when it has
-  a mesh but shows pictures now). Expected for a 300k-triangle figure (150k vertices): about 4.6 MB on the chip, the
+  a mesh but shows pictures now, `splat` and `splat-kept` likewise for a splat figure). Expected for a 300k-triangle figure (150k vertices): about 4.6 MB on the chip, the
   mesh itself about 7 MB in the app's memory while the figure exists (the packed copy, about 4.6 MB more, only until
   it is uploaded); measured in Termux on this phone, framing and packing it takes about 0.1 s and the front view 72 ms
   against 3.4 s for all 96 views (desktop Java; the app's own runtime measured 13 to 17 s for the 96 views).
+- Live splats (GPU path only): a splat figure (a Gaussian splat PLY, see the 3D file) keeps its splats and is drawn
+  live every frame through the same chain as a live mesh (`ArSplatRenderer`, `SplatLive`, `SplatSorter`): the same
+  model, view and projection matrices (`MeshLive`), so it stands, turns, leans and is placed exactly as a mesh figure,
+  with the shadow, outline and contact band from its front view. Each splat is a quad on screen: its 3D covariance
+  goes through the model view and the Jacobian of the projection at its centre to a 2D covariance in pixels, plus a
+  0.3 px blur (0.1 px with Mip-Splatting's opacity compensation for Brush files exported with `SplatRenderMode:
+  mip`); the quad spans 3 standard deviations along the ellipse's axes (at most 1024 px) and the fragment fades as the
+  Gaussian, premultiplied, blended over the camera picture without depth writes or depth test (the far-to-near order
+  between figures stays). Splats are drawn back to front: a counting sort over 65536 depth steps along the camera's
+  depth axis in the figure's frame (linear in the count; measured in Termux on this phone, desktop Java: 5 ms for a
+  million) runs on a worker thread whenever that axis has turned by more than half a degree; the previous order is
+  drawn until the new one is ready (the first order is sorted at once at the upload). Hidden behind real things by
+  the same occlusion rule as the sprites and meshes, but taken once per splat at its centre in the vertex shader
+  (cheaper than per pixel with heavy overdraw; a splat is small, so its edge follows the real edge within its size).
+  Needs OpenGL ES 3 (the AR context asks for 3 first): the splats sit in an integer texture (`GL_RGBA32UI`, 2048
+  texels wide, 2 texels per splat: centre as floats, colour as bytes, covariance as six half floats, 32 bytes per
+  splat) read with `texelFetch`, and are drawn as one instanced quad per splat, the sorted order as a per-instance
+  index buffer (4 bytes per splat, replaced at each new order): about 36 MB on the chip for a million splats. With an
+  OpenGL ES 2 context, a shader that does not build, a texture taller than the chip allows or a GL error at the
+  upload, that figure shows its pictures instead (all 96 views, drawn on the processor when first needed), with the
+  reason in the log: `npc splat live unavailable: ...` or `npc splat live refused id=`. `npc-mesh-live off` shows the
+  pictures for splat figures too. The log has `npc splat live id= splats= upload_ms= sort_ms= vram_mb=` at each
+  upload and every 10 s beside `ar perf` `ar splat frames= splats= ms avg/max draw=A/M sort=A/M (n=)` (draw: the draw
+  calls on the AR thread; sort: the worker's sorts; the chip's own work shows in `gl` and the fps). Not yet measured on
+  the phone: whether the Mali-G78 compiles the shaders, the frame cost (it grows with the splats and their size on
+  screen) and the memory.
 - Occlusion (GPU path only): Settings, Camera, "Hide figures behind real objects"
   (`pcphone config ar-occlusion on|off`, on by default; small print: only while AR is drawn with the graphics chip). With GL drawing and a figure
   showing, each fresh frame's 16-bit depth image (`acquireDepthImage16Bits`, millimetres along the optical axis, the
@@ -971,10 +997,48 @@ turned into a 3D one inside the app.
     grey, are used.
   - PLY: ascii, binary little endian and binary big endian; vertices with x, y, z and optional red, green, blue
     (uchar, ushort or float); faces with a `vertex_indices` or `vertex_index` list. A Gaussian splat PLY (f_dc_0,
-    opacity, scale_0, rot_0 and no faces) is refused: "This PLY is a Gaussian splat; splats are not supported yet".
-    A point cloud (no faces) is refused too.
+    opacity, scale_0, rot_0 and no faces) becomes a splat figure (see Gaussian splat below). A point cloud (no
+    faces, no splat properties) is refused.
   - Limits: at most 64 MB, 1.5 million triangles and 3 million vertices (larger files are refused, not thinned);
-    empty or broken files are refused with the reason on the thumbnail line ("3D build failed: ...").
+    empty or broken files are refused with the reason on the thumbnail line ("3D build failed: ..."). A splat PLY may
+    be up to 320 MB with at most 1 million splats (see below).
+  - Gaussian splat PLY (`SplatPlyReader`, `SplatMath`): the standard 3D Gaussian splatting layout, as Brush exports it
+    (checked against Brush's `crates/brush-serde/src/export.rs` and `import.rs`: binary little endian, properties
+    `x y z scale_0..2 opacity rot_0..3 f_dc_0..2` then `f_rest_*` for the higher spherical-harmonic bands, no normals,
+    header comments `Exported from Brush`, `Vertical axis: ...`, `SH degree: N`, `SplatRenderMode: default|mip`) and
+    as the original training code writes it (with `nx ny nz`, `f_rest_*` before `opacity`); any property order,
+    binary little or big endian or ascii, any scalar type. Per splat: opacity is a logit (sigmoid), scale the log of
+    the standard deviation per axis (exp), rotation a quaternion w, x, y, z (normalised; Brush's Quat is w first),
+    colour 0.5 + 0.28209479 x f_dc per channel (the base band only: `f_rest_*` is read past, so colours do not change
+    with the viewing angle). The 3D covariance R diag(scale^2) R^T is kept, not the scale and rotation. Splats with
+    opacity under 1/255 or a value that is not a number are dropped. A layout without one of the 14 needed
+    properties, with a list property, or compressed (`packed_position`, as some splat tools write) is refused with
+    the reason. Limits: 1 million splats (refused from the header, not thinned) and 320 MB (enough for a million
+    splats with all 62 values of spherical-harmonic degree 3); kept in memory are 40 bytes per splat (40 MB for a
+    million) while the figure exists, plus 32 bytes per splat packed for the graphics chip until uploaded. Why a
+    million: the app has no large heap, and a million is well above what a figure needs (Brush figures are typically
+    100k to 500k splats), while the per-frame cost on the chip grows with the count (untested on the phone).
+    Up axis: Brush's `Vertical axis` comment wins (`y` means -y, as Brush reads it: the training frame's y points
+    down; `x` +x, `z` -z, or three numbers); without it, `figure-file-up y` means -y (the usual 3D Gaussian
+    splatting frame, y down) and `figure-file-up z` means +z. The splats are turned so that up is +y by the shortest
+    turn (half a turn about x for -y, which is the OpenCV-to-OpenGL turn), then as a y-up mesh file (the front is the
+    file's -z for a y-down file, its +z for a y-up one), centred on their vertical axis, the lowest centre at the feet,
+    scaled to height 1. Stray splats far from the figure (floaters) widen and heighten the frame; they are not
+    removed. Drawn: `SplatRaster` draws the views on the processor in exactly MeshRaster's frame (each splat the same
+    Gaussian ellipse as on the chip, back to front, transparent background), 96 views with the same size rules, so
+    grounding, the tray and the processor drawing work unchanged; with the live drawing expected only the front view
+    is drawn at once and the other 95 later, as for a mesh (measured in Termux on this phone, desktop Java: about 0.4
+    s per 512 px view of 300k splats). The figure behaves as a mesh figure: placing, the yellow dot, Fix, drag, pinch,
+    twist, eraser, feet on the surface, height from the pinch. Log: `npc splat file read id= splats= dropped=
+    sh_bands= mip= up= mb= ms=` (sh_bands 1 is the base colour only, 4 is degree 3), `npc splat file views id=
+    views= size= mb= plan=`, `npc splat views skipped id= views= front_ms= saved_ms_est= splats=`.
+  - Making a splat PLY with Brush (not in the app; trial pending): Brush (https://github.com/ArthurBrussee/brush,
+    Apache-2.0) trains a Gaussian splat from pictures with known cameras and runs headless as `brush-cli`. Idea: the
+    3D+ pictures (or more) with their poses as a nerfstudio `transforms.json` (or a COLMAP folder), `brush-cli` trains
+    and exports `export.ply`, which is then picked with the 3D+ long press. The app reads only the exported file; no
+    Brush code is in the app. The shaders here are written from the published splatting maths, the same approach as
+    antimatter15/splat (MIT, WebGL), which served as a reference only; no code of the original Inria implementation
+    (non-commercial license) is used or should be.
   - Placed upright: up is +y (most files); `pcphone config figure-file-up z` for files that are z-up (some scanners).
     The front (+z, as in glTF; -y in a z-up file) faces the camera at angle 0. The model is centred on its vertical
     axis, its lowest point is the feet, and it is scaled to the figure's height like any figure (pinch still sizes it).

@@ -22,8 +22,8 @@ import java.util.Set;
 // facing the screen, standing on its anchor's projected feet as tall as its projected height, in the same rectangle
 // the overlay's long press tests. A dashed yellow edge marks the figure taps still move. With occlusion on, ARCore's
 // depth image is one more texture: the figure program hides the parts of a figure behind real surfaces. A figure with
-// a live mesh (FigureMesh, npc-mesh-live) is drawn in 3D instead of its sprite (ArMeshRenderer), with its shadow, outline
-// and contact band from its front picture as before.
+// a live mesh (FigureMesh, npc-mesh-live) is drawn in 3D instead of its sprite (ArMeshRenderer, or ArSplatRenderer for
+// a splat figure), with its shadow, outline and contact band from its front picture as before.
 final class ArGlRenderer {
 
     // A placed figure for one frame: its feet and head in the picture, the two views it shows from here (the second
@@ -214,6 +214,7 @@ final class ArGlRenderer {
     private final int figureProgram;
     private final int shadowProgram;
     private final ArMeshRenderer meshes;
+    private final ArSplatRenderer splats;
     private final boolean depthBuffer;
     private final float[] dash;
     private final FloatBuffer cameraVertices = floats(16);
@@ -240,15 +241,18 @@ final class ArGlRenderer {
     private final Set<Long> meshesDrawn = new HashSet<>();
     private int meshTriangles;
     private long meshNanos;
+    private int splatCount;
+    private long splatNanos;
 
     private ArGlRenderer(OffscreenGl gl, int cameraTexture, int cameraProgram, int figureProgram, int shadowProgram, float density,
-                         ArMeshRenderer meshes, boolean depthBuffer) {
+                         ArMeshRenderer meshes, ArSplatRenderer splats, boolean depthBuffer) {
         this.gl = gl;
         this.cameraTexture = cameraTexture;
         this.cameraProgram = cameraProgram;
         this.figureProgram = figureProgram;
         this.shadowProgram = shadowProgram;
         this.meshes = meshes;
+        this.splats = splats;
         this.depthBuffer = depthBuffer;
         this.dash = new float[] {OUTLINE_DP * density, DASH_DP * density, (DASH_DP + GAP_DP) * density};
     }
@@ -263,12 +267,13 @@ final class ArGlRenderer {
         int shadow = program(FIGURE_VERTEX, SHADOW_FRAGMENT);
         int[] depthBits = new int[1];
         GLES20.glGetIntegerv(GLES20.GL_DEPTH_BITS, depthBits, 0);
-        return new ArGlRenderer(gl, cameraTexture, camera, figure, shadow, density, ArMeshRenderer.create(depthBits[0]), depthBits[0] > 0);
+        return new ArGlRenderer(gl, cameraTexture, camera, figure, shadow, density, ArMeshRenderer.create(depthBits[0]),
+            ArSplatRenderer.create(gl.version()), depthBits[0] > 0);
     }
 
     // Whether this mesh will be drawn in 3D (else its figure shows its views).
     boolean drawsMesh(FigureMesh mesh) {
-        return meshes.drawsMesh(mesh);
+        return mesh != null && mesh.isSplat() ? splats.draws(mesh) : meshes.drawsMesh(mesh);
     }
 
     // The meshes of every placed figure, drawn or not this frame: the others' buffers are freed after this frame.
@@ -287,6 +292,15 @@ final class ArGlRenderer {
 
     long meshNanos() {
         return meshNanos;
+    }
+
+    // The splats drawn live in the latest frame and the time their draw calls took.
+    int splatCount() {
+        return splatCount;
+    }
+
+    long splatNanos() {
+        return splatNanos;
     }
 
     // ARCore's 16-bit depth image (little-endian millimetres, rowStride bytes per row) as the depth texture for this
@@ -363,6 +377,8 @@ final class ArGlRenderer {
         meshesDrawn.clear();
         meshTriangles = 0;
         meshNanos = 0;
+        splatCount = 0;
+        splatNanos = 0;
         int drawn = 0;
         boolean chatMeasured = false;
         for (ArScreen screen : ArScreen.live) {
@@ -377,6 +393,7 @@ final class ArGlRenderer {
         gl.backOffscreen();
         forgetUnusedTextures();
         meshes.keepOnly(keptMeshes);
+        splats.keepOnly(keptMeshes);
         return drawn;
     }
 
@@ -408,6 +425,7 @@ final class ArGlRenderer {
         }
         textures.clear();
         meshes.release();
+        splats.release();
         for (int texture : maskTextures.values()) {
             GLES20.glDeleteTextures(1, new int[] {texture}, 0);
         }
@@ -549,7 +567,7 @@ final class ArGlRenderer {
 
     // The figure's mesh in 3D through this frame's camera and this pane's fit; false when it could not be drawn.
     private boolean drawMesh(Figure figure, PictureFit fit, int width, int height, int turn, float alpha, float[] light) {
-        if (viewNow == null || cameraNow == null || !meshes.drawsMesh(figure.mesh)) {
+        if (viewNow == null || cameraNow == null || !drawsMesh(figure.mesh)) {
             return false;
         }
         long from = System.nanoTime();
@@ -560,6 +578,15 @@ final class ArGlRenderer {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        }
+        if (figure.mesh.isSplat()) {
+            boolean drawn = splats.draw(figure.id, figure.mesh, modelView, projection, width, height, alpha, light, depthReady, texel,
+                MeshLive.depthRows(fit, turn, depthCrop, height));
+            if (drawn && meshesDrawn.add(figure.id)) {
+                splatCount += figure.mesh.splats.count;
+            }
+            splatNanos += System.nanoTime() - from;
+            return drawn;
         }
         boolean drawn = meshes.draw(figure.id, figure.mesh, modelView, projection, alpha, light, depthReady, texel,
             MeshLive.depthRows(fit, turn, depthCrop, height));

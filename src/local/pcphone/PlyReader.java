@@ -8,10 +8,10 @@ import java.util.Locale;
 // Reads a PLY mesh, ascii or binary (little or big endian): `element vertex` with x, y, z and optional red, green,
 // blue (uchar 0 to 255, ushort, or float 0 to 1), and `element face` with a vertex_indices (or vertex_index) list.
 // Other elements and properties are read past. A Gaussian splat (vertex properties such as f_dc_0, opacity,
-// scale_0, rot_0 and no faces) is refused before its body is read.
+// scale_0, rot_0 and no faces) is read by SplatPlyReader instead (isSplat, on the same header).
 final class PlyReader {
 
-    static final String SPLAT_MESSAGE = "This PLY is a Gaussian splat; splats are not supported yet";
+    static final String COMPRESSED_MESSAGE = "This PLY is a compressed Gaussian splat (packed_position); export it uncompressed";
     private static final int MAX_HEADER_LINES = 4096;
 
     enum Format { ASCII, LITTLE, BIG }
@@ -57,6 +57,7 @@ final class PlyReader {
     static final class Header {
         Format format;
         final List<Element> elements = new ArrayList<>();
+        final List<String> comments = new ArrayList<>();
 
         Element element(String name) {
             for (Element element : elements) {
@@ -81,7 +82,11 @@ final class PlyReader {
     }
 
     Mesh read() throws IOException {
-        Header header = header(source);
+        return read(header(source));
+    }
+
+    // The body after a header already read from the same source.
+    Mesh read(Header header) throws IOException {
         format = header.format;
         Element vertex = header.element("vertex");
         Element face = header.element("face");
@@ -89,7 +94,10 @@ final class PlyReader {
             throw new MeshFileException("Broken PLY file: no vertex element");
         }
         if (isSplat(header)) {
-            throw new MeshFileException(SPLAT_MESSAGE);
+            throw new MeshFileException("This PLY is a Gaussian splat, not a mesh");
+        }
+        if (vertex.indexOf("packed_position") >= 0) {
+            throw new MeshFileException(COMPRESSED_MESSAGE);
         }
         if (face == null || face.count == 0) {
             throw new MeshFileException("The PLY has no faces (a point cloud?); only meshes are supported");
@@ -156,6 +164,9 @@ final class PlyReader {
                         throw new MeshFileException("Broken PLY file: a property before any element");
                     }
                     header.elements.get(header.elements.size() - 1).properties.add(property(words, line));
+                    break;
+                case "comment":
+                    header.comments.add(line.trim().substring("comment".length()).trim());
                     break;
                 case "end_header":
                     if (header.format == null) {

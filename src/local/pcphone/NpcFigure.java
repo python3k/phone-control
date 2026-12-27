@@ -112,10 +112,12 @@ final class NpcFigure {
         return complete ? views.size() : plannedViews;
     }
 
-    // How it shows (NpcStage.figureModesText): mesh, mesh-kept (a mesh shown as pictures), views or 2d.
+    // How it shows (NpcStage.figureModesText): mesh, mesh-kept (a mesh shown as pictures), splat, splat-kept (splats
+    // shown as pictures), views or 2d.
     String mode(boolean drawnAsMesh) {
         if (mesh != null) {
-            return drawnAsMesh ? "mesh" : "mesh-kept";
+            String kind = mesh.isSplat() ? "splat" : "mesh";
+            return drawnAsMesh ? kind : kind + "-kept";
         }
         return viewCount() > 1 ? "views" : "2d";
     }

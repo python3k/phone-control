@@ -836,7 +836,7 @@ final class NpcStage {
 
     // Status: how each figure is shown, in attach order, the waiting one last: 2d (one picture), views (pictures around
     // it), mesh (drawn as a live mesh in the latest GL frame) or mesh-kept (it has a mesh, but shows pictures now:
-    // waiting, processor drawing, npc-mesh-live off or a GL failure).
+    // waiting, processor drawing, npc-mesh-live off or a GL failure); splat and splat-kept likewise for splat figures.
     String figureModesText() {
         return figureModesNow;
     }

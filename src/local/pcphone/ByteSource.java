@@ -107,12 +107,15 @@ final class ByteSource {
     }
 
     void fully(byte[] into, int count) throws IOException {
-        for (int i = 0; i < count; i++) {
-            int c = next();
-            if (c < 0) {
+        int done = 0;
+        while (done < count) {
+            if (!fill()) {
                 throw new MeshFileException("Broken file: it ends too early");
             }
-            into[i] = (byte) c;
+            int take = Math.min(count - done, limit - position);
+            System.arraycopy(buffer, position, into, done, take);
+            position += take;
+            done += take;
         }
     }
 }

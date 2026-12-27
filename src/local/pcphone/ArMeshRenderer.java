@@ -64,7 +64,7 @@ final class ArMeshRenderer {
     }
 
     boolean drawsMesh(FigureMesh mesh) {
-        return program != 0 && depthBuffer && mesh != null && !refused.containsKey(mesh);
+        return program != 0 && depthBuffer && mesh != null && !mesh.isSplat() && !refused.containsKey(mesh);
     }
 
     // One figure's mesh. modelView: view times model; projection: MeshLive.projection; depthRows: MeshLive.depthRows;
@@ -218,10 +218,15 @@ final class ArMeshRenderer {
 
     // The program, or an IllegalStateException with the compile or link log.
     static int program(String vertexSource, String fragmentSource) {
-        int vertex = shader(GLES20.GL_VERTEX_SHADER, vertexSource);
+        return program("mesh", vertexSource, fragmentSource);
+    }
+
+    // As program, the messages naming what it is for (mesh, splat).
+    static int program(String label, String vertexSource, String fragmentSource) {
+        int vertex = shader(label, GLES20.GL_VERTEX_SHADER, vertexSource);
         int fragment;
         try {
-            fragment = shader(GLES20.GL_FRAGMENT_SHADER, fragmentSource);
+            fragment = shader(label, GLES20.GL_FRAGMENT_SHADER, fragmentSource);
         } catch (IllegalStateException failed) {
             GLES20.glDeleteShader(vertex);
             throw failed;
@@ -237,12 +242,12 @@ final class ArMeshRenderer {
         if (linked[0] == 0) {
             String log = GLES20.glGetProgramInfoLog(program);
             GLES20.glDeleteProgram(program);
-            throw new IllegalStateException("mesh program did not link: " + log);
+            throw new IllegalStateException(label + " program did not link: " + log);
         }
         return program;
     }
 
-    private static int shader(int type, String source) {
+    private static int shader(String label, int type, String source) {
         int shader = GLES20.glCreateShader(type);
         GLES20.glShaderSource(shader, source);
         GLES20.glCompileShader(shader);
@@ -251,7 +256,7 @@ final class ArMeshRenderer {
         if (compiled[0] == 0) {
             String log = GLES20.glGetShaderInfoLog(shader);
             GLES20.glDeleteShader(shader);
-            throw new IllegalStateException("mesh " + (type == GLES20.GL_VERTEX_SHADER ? "vertex" : "fragment") + " shader did not compile: " + log);
+            throw new IllegalStateException(label + " " + (type == GLES20.GL_VERTEX_SHADER ? "vertex" : "fragment") + " shader did not compile: " + log);
         }
         return shader;
     }

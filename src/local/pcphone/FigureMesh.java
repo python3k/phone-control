@@ -11,20 +11,46 @@ import java.util.List;
 // colour (the file's, the photos' paint, or MeshRaster's grey). lit: MeshRaster gives its pictures soft light (3D files,
 // TripoSR); a mesh painted from photos is drawn unlit. ground: the front view drawn by MeshRaster, which stands for the
 // figure where a picture is needed (the contact band, the shadow, the feet trim, the outline, the thumbnail).
+// A splat figure (a Gaussian splat PLY) has splats instead of a mesh (mesh null), framed the same way (SplatMath.fit),
+// drawn live by ArSplatRenderer; its ground picture is drawn by SplatRaster.
 final class FigureMesh {
 
     final Mesh mesh;
+    final SplatCloud splats;
     final boolean lit;
     final Bitmap ground;
-    // The widest distance of a vertex from the vertical axis, in heights.
+    // The widest distance of a vertex (or splat centre) from the vertical axis, in heights.
     final float reach;
     private volatile List<MeshChunks.Packed> packed;
+    private volatile java.nio.ByteBuffer packedSplats;
 
-    private FigureMesh(Mesh mesh, boolean lit, Bitmap ground, float reach) {
+    private FigureMesh(Mesh mesh, SplatCloud splats, boolean lit, Bitmap ground, float reach) {
         this.mesh = mesh;
+        this.splats = splats;
         this.lit = lit;
         this.ground = ground;
         this.reach = reach;
+    }
+
+    // A framed splat figure (SplatMath.fit).
+    static FigureMesh ofSplats(SplatCloud splats, Bitmap ground) {
+        return new FigureMesh(null, splats, false, ground, splats.reach());
+    }
+
+    boolean isSplat() {
+        return splats != null;
+    }
+
+    // The splats packed for the texture (SplatLive.pack): made once on the builder's worker (prepareSplats) and handed
+    // out once for the upload; a later upload packs them again.
+    java.nio.ByteBuffer takePackedSplats() {
+        java.nio.ByteBuffer ready = packedSplats;
+        packedSplats = null;
+        return ready != null ? ready : SplatLive.pack(splats);
+    }
+
+    void prepareSplats() {
+        packedSplats = SplatLive.pack(splats);
     }
 
     // Null when the mesh has no height (nothing to draw).
@@ -38,7 +64,7 @@ final class FigureMesh {
         for (int i = 0; i < p.length; i += 3) {
             widest = Math.max(widest, p[i] * p[i] + p[i + 2] * p[i + 2]);
         }
-        return new FigureMesh(framed, lit, ground, (float) Math.sqrt(widest));
+        return new FigureMesh(framed, null, lit, ground, (float) Math.sqrt(widest));
     }
 
     // The mesh moved and scaled as MeshRaster frames it (see above), with one colour per vertex; null without height.
@@ -98,7 +124,7 @@ final class FigureMesh {
     }
 
     int triangleCount() {
-        return mesh.triangleCount();
+        return mesh == null ? 0 : mesh.triangleCount();
     }
 
     // The parts packed for the graphics chip: made once on the builder's worker (prepare) and handed out once for the

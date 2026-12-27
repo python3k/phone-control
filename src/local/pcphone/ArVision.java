@@ -991,9 +991,13 @@ final class ArVision implements Runnable {
     private void meshesShown() {
         Set<Long> drawn = renderer.meshesDrawn();
         NpcStage.shared.meshesDrawn(drawn);
-        if (!drawn.isEmpty()) {
+        if (renderer.meshTriangles() > 0) {
             ArMeter.mesh.add(renderer.meshNanos());
             ArMeter.meshTriangles = renderer.meshTriangles();
+        }
+        if (renderer.splatCount() > 0) {
+            ArMeter.splat.add(renderer.splatNanos());
+            ArMeter.splatCount = renderer.splatCount();
         }
     }
 
@@ -1163,6 +1167,10 @@ final class ArVision implements Runnable {
         String meshLine = ArMeter.meshLine();
         if (meshLine != null) {
             AppLog.debug(meshLine);
+        }
+        String splatLine = ArMeter.splatLine();
+        if (splatLine != null) {
+            AppLog.debug(splatLine);
         }
         String steadyLine = ArMeter.steadyLine();
         if (steadyLine != null) {

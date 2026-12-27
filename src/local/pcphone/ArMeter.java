@@ -22,6 +22,9 @@ final class ArMeter {
     static final ArTiming occl = new ArTiming();
     static final ArTiming mesh = new ArTiming();
     static volatile int meshTriangles;
+    static final ArTiming splat = new ArTiming();
+    static final ArTiming splatSort = new ArTiming();
+    static volatile int splatCount;
     static final ArShake shake = new ArShake();
     private static final AtomicInteger shown = new AtomicInteger();
     private static final AtomicInteger frames = new AtomicInteger();
@@ -60,6 +63,8 @@ final class ArMeter {
         gl.take();
         occl.take();
         mesh.take();
+        splat.take();
+        splatSort.take();
         shake.reset();
         shown.set(0);
         frames.set(0);
@@ -104,6 +109,18 @@ final class ArMeter {
         }
         return String.format(Locale.ROOT, "ar mesh frames=%d triangles=%d ms avg/max draw=%.2f/%.2f", draws.count, meshTriangles,
             draws.averageMs, draws.maxMs);
+    }
+
+    // The live splats' line for the same interval: frames with splats drawn, the splats of the latest such frame, the
+    // time of their draw calls per frame (AR thread) and of the sorts (sort worker); null when no splat was drawn.
+    static String splatLine() {
+        ArTiming.Reading draws = splat.take();
+        ArTiming.Reading sorts = splatSort.take();
+        if (draws.count == 0) {
+            return null;
+        }
+        return String.format(Locale.ROOT, "ar splat frames=%d splats=%d ms avg/max draw=%.2f/%.2f sort=%.2f/%.2f (n=%d)", draws.count, splatCount,
+            draws.averageMs, draws.maxMs, sorts.averageMs, sorts.maxMs, sorts.count);
     }
 
     // The steady picture's shake line for the same interval, or null with CPU drawing (no GL frame measured).

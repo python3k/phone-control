@@ -171,14 +171,16 @@ public final class MeshFileCheck {
     }
 
     private static void plySplat() throws IOException {
-        String splat = "ply\nformat binary_little_endian 1.0\nelement vertex 100000\nproperty float x\nproperty float y\nproperty float z\n"
-            + "property float nx\nproperty float ny\nproperty float nz\nproperty float f_dc_0\nproperty float f_dc_1\nproperty float f_dc_2\n"
-            + "property float opacity\nproperty float scale_0\nproperty float scale_1\nproperty float scale_2\nproperty float rot_0\n"
-            + "property float rot_1\nproperty float rot_2\nproperty float rot_3\nend_header\n";
-        refused("a Gaussian splat is refused before its body", () -> ply(splat.getBytes(StandardCharsets.US_ASCII)), PlyReader.SPLAT_MESSAGE);
+        String splat = "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\n"
+            + "property float f_dc_0\nproperty float f_dc_1\nproperty float f_dc_2\nproperty float opacity\nproperty float scale_0\n"
+            + "property float scale_1\nproperty float scale_2\nproperty float rot_0\nproperty float rot_1\nproperty float rot_2\n"
+            + "property float rot_3\nend_header\n0 0 0 0 0 0 3 -2 -2 -2 1 0 0 0\n";
+        MeshFiles.Result read = MeshFiles.read(stream(splat), "test.ply", -1, null);
+        expect("a Gaussian splat is read as splats, not refused", 1, read.splats == null ? -1 : read.splats.count);
+        expect("a splat has no mesh", null, read.mesh);
         String opacityOnly = "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\n"
             + "property float opacity\nproperty float scale_0\nend_header\n0 0 0 1 1\n";
-        refused("opacity and scale without faces is a splat too", () -> ply(opacityOnly.getBytes(StandardCharsets.US_ASCII)), PlyReader.SPLAT_MESSAGE);
+        refused("opacity and scale without faces is a splat, refused without the full layout", () -> ply(opacityOnly.getBytes(StandardCharsets.US_ASCII)), "has no f_dc_0");
         String meshWithOpacity = "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\n"
             + "property float opacity\nproperty float scale_0\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n"
             + "0 0 0 1 1\n1 0 0 1 1\n0 1 0 1 1\n3 0 1 2\n";
