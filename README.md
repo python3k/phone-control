@@ -559,7 +559,7 @@ AI: no picture of this flow goes to the AI, and it uses neither Scan frame nor o
 How to use it:
 
 1. Open a conversation and turn the camera on (the eye), so the camera pane shows.
-2. Tap the figure button (a person with a plus, last in the pane's column) and pick a photo in Android's photo picker.
+2. Tap the figure button (a person with a plus, last in the pane's column) and pick a picture in Android's document picker, which browses every folder (its side menu: Downloads, internal storage, other apps) and shows file names, like 3D+.
 3. The photo is cut out on the phone: the most salient subject (usually the person) on a transparent background,
    trimmed to its edges. The figure list down the pane's left edge shows one thumbnail per figure in the order they
    were attached (the order never changes when a figure is moved, picked or fixed); when it is taller than the pane it

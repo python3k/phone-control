@@ -1348,14 +1348,13 @@ public class ConversationActivity extends Activity {
         }
     }
 
-    // The system photo picker needs no storage permission; older systems get the document picker.
+    // The document picker, like 3D+: it browses every folder (its side menu: Downloads, internal storage, other apps)
+    // and shows file names, where the photo picker shows only the gallery. Neither needs a storage permission.
     private void pickNpcPicture() {
         if (!CameraService.modeOn()) {
             return;
         }
-        Intent pick = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-            ? new Intent(MediaStore.ACTION_PICK_IMAGES)
-            : new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
         pick.setType("image/*");
         try {
             startActivityForResult(pick, PICK_NPC_PICTURE);

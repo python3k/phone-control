@@ -20,7 +20,7 @@ public final class NpcCheck {
         billboardStandsUpAndShrinksWithDistance();
         longPressHitsTheFigure();
         nearestViewAroundTheCircle();
-        attachmentUsesThePhotoPicker();
+        attachmentUsesTheDocumentPicker();
         modelPackedAndPinned();
         runtimeSessionReusedAndClosed();
         tapPlacesThroughHitTest();
@@ -140,11 +140,11 @@ public final class NpcCheck {
         expect("angle is measured from where it was placed", true, stage.contains("NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth"));
     }
 
-    private static void attachmentUsesThePhotoPicker() {
+    private static void attachmentUsesTheDocumentPicker() {
         String page = read("src/local/pcphone/ConversationActivity.java");
         String pick = body(page, "private void pickNpcPicture()");
-        expect("photo picker", true, pick.contains("MediaStore.ACTION_PICK_IMAGES"));
-        expect("older systems: document picker", true, pick.contains("Intent.ACTION_OPEN_DOCUMENT"));
+        expect("document picker that browses every folder, as 3D+", true, pick.contains("Intent.ACTION_OPEN_DOCUMENT") && pick.contains("image/*"));
+        expect("no longer the photo picker (gallery only)", false, pick.contains("MediaStore.ACTION_PICK_IMAGES"));
         expect("last resort: get content", true, pick.contains("Intent.ACTION_GET_CONTENT"));
         expect("only while the camera is on", true, pick.contains("CameraService.modeOn()"));
         expect("result goes to the cut-out", true, body(page, "protected void onActivityResult(").contains("NpcStage.shared.upload(data.getData())"));
