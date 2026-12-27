@@ -129,7 +129,7 @@ public final class FigureYawCheck {
         expect("the end is logged", true, body(page, "private void pinchEnd()").contains("NpcStage.shared.turnDone(figureYaw.id(), \"twist\");"));
     }
 
-    // The turn button next to Fix here: a press and sideways drag turns the figure being placed.
+    // The turn arrows on a thumbnail: a press and sideways drag turns that figure, placed or fixed.
     private static void turnButton() {
         near("no drag, no turn", 30, FigureYaw.yawForDrag(30, 0, 1080));
         near("a full width to the right is one turn", 30, FigureYaw.yawForDrag(30, 1080, 1080));
@@ -142,20 +142,26 @@ public final class FigureYawCheck {
         double twisted = twist.yawFor(100);
         near("same direction as the twist: clockwise lowers the yaw", 300, twisted);
         String page = read("src/local/pcphone/ConversationActivity.java");
-        String row = body(page, "private View npcFixRow()");
-        expect("a round pane button with circular arrows", true, row.contains("icon.setGlyph(GlyphView.Glyph.TURN_FIGURE);") && row.contains("roundButton(icon,")
-            && row.contains("new LinearLayout.LayoutParams(dp(PANE_BUTTON_DP), dp(PANE_BUTTON_DP))"));
-        expect("next to Fix here", true, row.indexOf("npcFixRow.addView(turn") < row.indexOf("npcFixRow.addView(npcFixButton())"));
-        expect("shown only while placing", true, body(page, "private void showNpcFix(").contains("npcFixRow.setVisibility(NpcStage.shared.placing() ? View.VISIBLE : View.GONE);"));
+        String thumb = body(page, "private View npcThumb(");
+        expect("on shown placed figures' thumbnails only", true, thumb.contains("if (Boolean.FALSE.equals(hidden)) {\n            addTurnButton(holder, id);"));
+        String button = body(page, "private void addTurnButton(");
+        expect("circular arrows on a dark dot like the X and the eye", true, button.contains("arrows.setGlyph(GlyphView.Glyph.TURN_FIGURE);")
+            && button.contains("look.setColor(0xE0000000);") && button.contains("dp(NPC_THUMB_BUTTON_DP), dp(NPC_THUMB_BUTTON_DP), Gravity.TOP | Gravity.START"));
+        expect("in the free top left corner", true, button.contains("dp(NPC_CORNER_TOUCH_WIDTH_DP), dp(NPC_CORNER_TOUCH_HEIGHT_DP), Gravity.TOP | Gravity.START"));
+        expect("the two left corners do not overlap and leave room for the X", true, 2 * 32 <= 64 && 28 + 22 <= 52
+            && page.contains("NPC_CORNER_TOUCH_WIDTH_DP = 28;") && page.contains("NPC_CORNER_TOUCH_HEIGHT_DP = 32;"));
+        expect("turns that figure", true, button.contains("turnButtonTouch(view, motion, id)"));
+        expect("off the Fix here row", false, page.contains("npcFixRow"));
         String touch = body(page, "private boolean turnButtonTouch(");
-        expect("turns the figure being placed", true, touch.contains("buttonTurnId = stage.movableFigure();") && touch.contains("stage.setTurn(buttonTurnId, yaw);"));
+        expect("the list never scrolls instead", true, touch.contains("button.getParent().requestDisallowInterceptTouchEvent(true);"));
+        expect("turns that figure, placed or fixed", true, touch.contains("buttonTurnId = id;") && touch.contains("stage.setTurn(buttonTurnId, yaw);")
+            && !touch.contains("placing()"));
         expect("live from the press, by the screen width", true,
             touch.contains("FigureYaw.yawForDrag(buttonTurnStartYaw, drag, getResources().getDisplayMetrics().widthPixels)"));
         expect("never moves the figure", false, touch.contains("dragTo(") || touch.contains("moveTo(") || touch.contains("placeAt("));
-        expect("takes the whole touch, so the picture never sees it", false, touch.contains("return false;"));
+        expect("takes the whole touch, so neither the thumbnail nor the picture sees it", false, touch.contains("return false;"));
         expect("logged on release", true, touch.contains("stage.turnDone(buttonTurnId, \"button\");"));
-        String stage = read("src/local/pcphone/NpcStage.java");
-        expect("only the figure being placed", true, body(stage, "long movableFigure()").contains("return placing() ? movableId : NONE;"));
+        expect("a hidden figure does not turn", true, body(read("src/local/pcphone/NpcStage.java"), "void setTurn(long id, double degrees)").contains("visibility.hidden(id)"));
     }
 
     private static void near(String name, double wanted, double actual) {

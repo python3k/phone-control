@@ -33,7 +33,7 @@ import java.util.concurrent.Executors;
 // thumbnail makes it movable again (the one movable before is fixed where it stands), its X removes only that figure,
 // and the eraser wipes all. A long press does nothing. A figure waiting or placed asks the camera for AR by itself.
 // While no figure is movable, a two-finger twist on (or near) a placed figure turns it around its vertical axis
-// (FigureYaw); while one is movable, a press and sideways drag on the turn button next to Fix here turns it the same way.
+// (FigureYaw); a press and sideways drag on the arrows in a figure's thumbnail turns it the same way, placed or fixed.
 // The turn stays with the figure, also when it is moved later. The eye on a placed figure's thumbnail hides
 // it (FigureVisibility) without removing it: it keeps its place and shape and comes back as it was when shown again.
 // Nothing here reaches the AI or the disk: it goes when the conversation or session ends, the camera turns off or the
@@ -124,7 +124,7 @@ final class NpcStage {
     static final String UNAVAILABLE_TEXT = "AR not available: ";
     static final String PLACING_TEXT = "Placing\u2026";
     static final String NOT_MOVED_TEXT = "Could not move: ";
-    static final String MOVE_HINT = "Tap or drag to move the dot, pinch to resize, twist to lean, drag the turn button to turn, then Fix here";
+    static final String MOVE_HINT = "Tap or drag to move the dot, pinch to resize, twist to lean, then Fix here; drag the arrows on its thumbnail to turn it";
     static final String GUESSED_TEXT = "No surface under the dot: distance guessed";
     // ArVision.placeNpc's source when neither the hit test nor the depth image found a surface.
     static final String GUESSED_SOURCE = "approx";
@@ -920,11 +920,6 @@ final class NpcStage {
             }
         }
         return NONE;
-    }
-
-    // The figure being placed (the turn button turns it), or 0 when none is.
-    long movableFigure() {
-        return placing() ? movableId : NONE;
     }
 
     // A placed figure's own turn (FigureYaw), degrees 0..360; 0 when it is not placed.

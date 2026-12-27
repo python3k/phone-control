@@ -99,10 +99,11 @@ public class ConversationActivity extends Activity {
     private static final int NPC_LIST_MARGIN_DP = 6;
     private static final int NPC_SCROLLBAR_DP = 4;
     private static final int NPC_THUMB_EDGE = 0x59FFFFFF;
-    // The X and the eye on a thumbnail: a dark dot this wide; the eye's touch area reaches past it into the corner.
+    // The X, the eye and the turn arrows on a thumbnail: a dark dot this wide; the eye and the arrows have a touch area
+    // that reaches past the dot into their corner (the two corners on the left share the height).
     private static final int NPC_THUMB_BUTTON_DP = 22;
-    private static final int NPC_EYE_TOUCH_WIDTH_DP = 28;
-    private static final int NPC_EYE_TOUCH_HEIGHT_DP = 32;
+    private static final int NPC_CORNER_TOUCH_WIDTH_DP = 28;
+    private static final int NPC_CORNER_TOUCH_HEIGHT_DP = 32;
     private static final float NPC_HIDDEN_ALPHA = 0.35f;
     private static final long LONG_PRESS_MS = 500;
     private static final int PANE_BUTTON_DP = 44;
@@ -149,7 +150,6 @@ public class ConversationActivity extends Activity {
     private GlyphView fullscreenIcon;
     private final PaneFullscreen fullscreen = new PaneFullscreen();
     private TextView npcFix;
-    private LinearLayout npcFixRow;
     private long buttonTurnId;
     private float buttonTurnFromX;
     private double buttonTurnStartYaw;
@@ -806,7 +806,7 @@ public class ConversationActivity extends Activity {
         cameraPane.addView(buttons, right);
         cameraPane.addView(npcTray(), npcTrayPlace());
         cameraPane.addView(npcTrayText(), npcTextPlace(false));
-        cameraPane.addView(npcFixRow(), npcFixPlace());
+        cameraPane.addView(npcFixButton(), npcFixPlace());
         cameraPane.addView(zoomLabel(), zoomLabelPlace());
         cameraPane.addView(arBadge(), arBadgePlace());
         return cameraPane;
@@ -864,38 +864,23 @@ public class ConversationActivity extends Activity {
     }
 
     // While a placed figure follows drags: a red "Fix here" pill; once fixed nothing shows.
-    // While a figure is being placed: the turn button (circular arrows, a round pane button) left of "Fix here".
-    private View npcFixRow() {
-        npcFixRow = new LinearLayout(this);
-        npcFixRow.setOrientation(LinearLayout.HORIZONTAL);
-        npcFixRow.setGravity(Gravity.CENTER_VERTICAL);
-        npcFixRow.setVisibility(View.GONE);
-        GlyphView icon = new GlyphView(this);
-        icon.setGlyph(GlyphView.Glyph.TURN_FIGURE);
-        View turn = roundButton(icon, "Turn the figure: press and drag sideways");
-        turn.setOnTouchListener((view, motion) -> turnButtonTouch(motion));
-        LinearLayout.LayoutParams turnPlace = new LinearLayout.LayoutParams(dp(PANE_BUTTON_DP), dp(PANE_BUTTON_DP));
-        turnPlace.setMarginEnd(dp(10));
-        npcFixRow.addView(turn, turnPlace);
-        npcFixRow.addView(npcFixButton());
-        return npcFixRow;
-    }
-
-    // The turn button: a press keeps the figure being placed and its turn; a sideways drag past the touch slop turns it
-    // live (FigureYaw.yawForDrag: the screen's width is one full turn, right is clockwise seen from above). The button
-    // takes the whole touch, so the figure never moves and no placement drag starts. The release logs the turn.
-    private boolean turnButtonTouch(MotionEvent motion) {
+    // The turn button on a thumbnail: a sideways drag past the touch slop turns that figure live (FigureYaw.yawForDrag:
+    // the screen's width is one full turn, right is clockwise seen from above), placed or fixed. The button takes the
+    // whole touch and keeps the list from scrolling, so the figure never moves and the thumbnail is not tapped. The
+    // release logs the turn.
+    private boolean turnButtonTouch(View button, MotionEvent motion, long id) {
         NpcStage stage = NpcStage.shared;
         switch (motion.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                buttonTurnId = stage.movableFigure();
+                button.getParent().requestDisallowInterceptTouchEvent(true);
+                buttonTurnId = id;
                 buttonTurnFromX = motion.getRawX();
                 buttonTurnStartYaw = stage.turnDegrees(buttonTurnId);
                 buttonTurning = false;
                 return true;
             case MotionEvent.ACTION_MOVE:
                 float drag = motion.getRawX() - buttonTurnFromX;
-                if (buttonTurnId == 0 || stage.movableFigure() != buttonTurnId) {
+                if (buttonTurnId == 0 || stage.hidden(buttonTurnId)) {
                     return true;
                 }
                 if (!buttonTurning && Math.abs(drag) < android.view.ViewConfiguration.get(this).getScaledTouchSlop()) {
@@ -926,6 +911,7 @@ public class ConversationActivity extends Activity {
         npcFix.setMinHeight(dp(TOUCH_TARGET_DP));
         npcFix.setMinWidth(dp(TOUCH_TARGET_DP));
         npcFix.setPadding(dp(20), 0, dp(20), 0);
+        npcFix.setVisibility(View.GONE);
         npcFix.setContentDescription("Fix the figure here");
         GradientDrawable look = new GradientDrawable();
         look.setColor(BUTTON_RED);
@@ -935,7 +921,7 @@ public class ConversationActivity extends Activity {
         return npcFix;
     }
 
-    // At the pane's top centre, under the zoom and turn label (zoomLabelPlace), kept clear of the button column on the
+    // "Fix here" at the pane's top centre, under the zoom and turn label (zoomLabelPlace), kept clear of the button column on the
     // right and, by the same margin, of the figure list on the left, so it stays centred.
     private FrameLayout.LayoutParams npcFixPlace() {
         FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -947,7 +933,7 @@ public class ConversationActivity extends Activity {
     }
 
     private void showNpcFix() {
-        npcFixRow.setVisibility(NpcStage.shared.placing() ? View.VISIBLE : View.GONE);
+        npcFix.setVisibility(NpcStage.shared.placing() ? View.VISIBLE : View.GONE);
     }
 
     // A small transient label at the pane's top centre while pinching: the zoom, or the figure's height and lean.
@@ -1315,6 +1301,9 @@ public class ConversationActivity extends Activity {
         if (hidden != null) {
             addEyeButton(holder, id, hidden);
         }
+        if (Boolean.FALSE.equals(hidden)) {
+            addTurnButton(holder, id);
+        }
         return holder;
     }
 
@@ -1335,7 +1324,27 @@ public class ConversationActivity extends Activity {
         eye.setBackdrop(Color.BLACK);
         dot.addView(eye, new FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER));
         touch.addView(dot, new FrameLayout.LayoutParams(dp(NPC_THUMB_BUTTON_DP), dp(NPC_THUMB_BUTTON_DP), Gravity.BOTTOM | Gravity.START));
-        holder.addView(touch, new FrameLayout.LayoutParams(dp(NPC_EYE_TOUCH_WIDTH_DP), dp(NPC_EYE_TOUCH_HEIGHT_DP), Gravity.BOTTOM | Gravity.START));
+        holder.addView(touch, new FrameLayout.LayoutParams(dp(NPC_CORNER_TOUCH_WIDTH_DP), dp(NPC_CORNER_TOUCH_HEIGHT_DP), Gravity.BOTTOM | Gravity.START));
+    }
+
+    // The turn button in a shown placed figure's thumbnail's top left corner: a dark dot like the X and the eye with
+    // circular arrows; press and drag sideways to turn that figure (turnButtonTouch). Its touch area is the corner
+    // around the dot. A hidden figure has none.
+    private void addTurnButton(FrameLayout holder, long id) {
+        FrameLayout touch = new FrameLayout(this);
+        touch.setContentDescription("Turn this figure: press and drag sideways");
+        touch.setOnTouchListener((view, motion) -> turnButtonTouch(view, motion, id));
+        FrameLayout dot = new FrameLayout(this);
+        GradientDrawable look = new GradientDrawable();
+        look.setShape(GradientDrawable.OVAL);
+        look.setColor(0xE0000000);
+        dot.setBackground(look);
+        GlyphView arrows = new GlyphView(this);
+        arrows.setGlyph(GlyphView.Glyph.TURN_FIGURE);
+        arrows.setColour(Color.WHITE);
+        dot.addView(arrows, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
+        touch.addView(dot, new FrameLayout.LayoutParams(dp(NPC_THUMB_BUTTON_DP), dp(NPC_THUMB_BUTTON_DP), Gravity.TOP | Gravity.START));
+        holder.addView(touch, new FrameLayout.LayoutParams(dp(NPC_CORNER_TOUCH_WIDTH_DP), dp(NPC_CORNER_TOUCH_HEIGHT_DP), Gravity.TOP | Gravity.START));
     }
 
     // A 3D figure's thumbnail (layout C1): "3D\u00b7N" in its bottom right corner, N its views, clear of the eye in the

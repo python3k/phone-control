@@ -92,7 +92,7 @@ public final class NpcPlaceCheck {
         expect("a kept tap only places a waiting figure", true, body(stage, "void arChanged()").contains("boolean waiting = pending != null && state == State.READY;"));
         String page = read("src/local/pcphone/ConversationActivity.java");
         expect("the pane sends taps while a figure takes them", true, body(page, "private void tapOnPicture(").contains("NpcStage.shared.takesTaps()"));
-        expect("hint while placing", true, stage.contains("MOVE_HINT = \"Tap or drag to move the dot, pinch to resize, twist to lean, drag the turn button to turn, then Fix here\"")
+        expect("hint while placing", true, stage.contains("MOVE_HINT = \"Tap or drag to move the dot, pinch to resize, twist to lean, then Fix here; drag the arrows on its thumbnail to turn it\"")
             && body(stage, "String message()").contains("if (message.isEmpty() && placing()) {"));
     }
 
@@ -202,8 +202,8 @@ public final class NpcPlaceCheck {
         expect("touch target at least 48dp high", true, button.contains("setMinHeight(dp(TOUCH_TARGET_DP))") && page.contains("TOUCH_TARGET_DP = 48;"));
         expect("top centre", true, body(page, "private FrameLayout.LayoutParams npcFixPlace(").contains("Gravity.CENTER_HORIZONTAL | Gravity.TOP"));
         String show = body(page, "private void showNpcFix(");
-        expect("shown only while placing, nothing once fixed", true, show.contains("npcFixRow.setVisibility(NpcStage.shared.placing() ? View.VISIBLE : View.GONE);"));
-        expect("in the pane", true, body(page, "private View cameraPane()").contains("cameraPane.addView(npcFixRow(), npcFixPlace());"));
+        expect("shown only while placing, nothing once fixed", true, show.contains("npcFix.setVisibility(NpcStage.shared.placing() ? View.VISIBLE : View.GONE);"));
+        expect("in the pane", true, body(page, "private View cameraPane()").contains("cameraPane.addView(npcFixButton(), npcFixPlace());"));
         expect("follows the stage", true, body(page, "private void showNpcTray()").contains("showNpcFix("));
     }
 

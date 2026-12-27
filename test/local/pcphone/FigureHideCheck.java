@@ -107,7 +107,7 @@ public final class FigureHideCheck {
         expect("a tap toggles it", true, eye.contains("NpcStage.shared.toggleHidden(id)"));
         expect("bottom left corner, the X's size", true, eye.contains("dp(NPC_THUMB_BUTTON_DP), dp(NPC_THUMB_BUTTON_DP), Gravity.BOTTOM | Gravity.START"));
         expect("the X has the same size", true, thumb.contains("dp(NPC_THUMB_BUTTON_DP), dp(NPC_THUMB_BUTTON_DP), Gravity.TOP | Gravity.END"));
-        expect("the touch area is larger than the dot", true, eye.contains("dp(NPC_EYE_TOUCH_WIDTH_DP), dp(NPC_EYE_TOUCH_HEIGHT_DP)"));
+        expect("the touch area is larger than the dot", true, eye.contains("dp(NPC_CORNER_TOUCH_WIDTH_DP), dp(NPC_CORNER_TOUCH_HEIGHT_DP)"));
         String badge = body(page, "private void addViewsBadge(");
         expect("the 3D badge moves to the bottom right, clear of the eye", true, badge.contains("Gravity.BOTTOM | Gravity.END"));
         expect("the 3D badge is short", true, page.contains("VIEWS_BADGE = \"3D\\u00b7\""));

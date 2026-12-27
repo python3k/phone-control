@@ -7,7 +7,7 @@ package local.pcphone;
 // follows the fingers from there, without a jump. The angle is followed step by step, so a twist may go past +-180 and
 // keep turning. The yaw is the figure's own turn (0..360) on top of the direction it faced when placed (toward the
 // camera), so views mode picks its view at the camera's angle minus that turn, and a live mesh or splat turns with it.
-// While a figure is being placed, the turn button does the same by a press and a sideways drag (yawForDrag).
+// The turn button on a figure's thumbnail does the same by a press and a sideways drag (yawForDrag), placed or fixed.
 final class FigureYaw {
 
     static final double DEAD_ZONE_DEGREES = 5;
