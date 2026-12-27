@@ -32,6 +32,8 @@ import java.util.concurrent.Executors;
 // height and a twist leans it, until Fix here. Editing is per figure (mockup L1_TAP_TO_ADJUST): tapping a figure's
 // thumbnail makes it movable again (the one movable before is fixed where it stands), its X removes only that figure,
 // and the eraser wipes all. A long press does nothing. A figure waiting or placed asks the camera for AR by itself.
+// While no figure is movable, a two-finger twist on (or near) a placed figure turns it around its vertical axis
+// (FigureYaw); the turn stays with the figure, also when it is moved later.
 // Nothing here reaches the AI or the disk: it goes when the conversation or session ends, the camera turns off or the
 // pane closes, and (for placed ones) when AR ends. Main thread only, except the status getters,
 // sprites(), blendFor(), heightFor(), leanFor() and outlined().
@@ -90,6 +92,9 @@ final class NpcStage {
         final boolean guessed;
         volatile double heightM;
         volatile double leanDegrees;
+        // The figure's own turn around its vertical axis (FigureYaw, two-finger twist), on top of frontAzimuth.
+        volatile double turnDegrees;
+        volatile boolean turned;
 
         Placed(NpcFigure figure, float[] feet, double frontAzimuth, boolean guessed, double heightM, double leanDegrees) {
             this.figure = figure;
@@ -818,7 +823,7 @@ final class NpcStage {
     }
 
     private static NpcFigure.Blend blendOf(Placed one, float[] feet, float[] camera) {
-        return one.figure.blend(NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth, ViewBlend.cameraElevationDegrees(feet, one.heightM, camera));
+        return one.figure.blend(FigureYaw.viewAzimuth(NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth, one.turnDegrees), ViewBlend.cameraElevationDegrees(feet, one.heightM, camera));
     }
 
     // For the GL drawing on the AR thread: a placed NPC's mesh for the live 3D drawing, or null when it has none, is not
@@ -828,10 +833,53 @@ final class NpcStage {
         return one == null || !NpcMeshSettings.live ? null : one.figure.mesh;
     }
 
-    // For the GL drawing on the AR thread: the turn of a placed NPC around its vertical axis (MeshLive.yawDegrees).
+    // For the GL drawing on the AR thread: the turn of a placed NPC around its vertical axis (MeshLive.yawDegrees): the
+    // direction it faced when placed plus its own turn (FigureYaw).
     double frontAzimuthFor(long id) {
         Placed one = placedNow.get(id);
-        return one == null ? 0 : one.frontAzimuth;
+        return one == null ? 0 : FigureYaw.facing(one.frontAzimuth, one.turnDegrees);
+    }
+
+    // The placed figure that is drawn at or near this point of the view (nearest first), or 0 when none; fit: the
+    // pane's picture rectangle, margin: view pixels around each figure. Main thread, for a two-finger twist.
+    long figureAt(PictureFit fit, float x, float y, float margin) {
+        ArView view = CameraService.arView();
+        if (fit == null || view == null) {
+            return NONE;
+        }
+        List<Sprite> shown = sprites(view);
+        for (int i = shown.size() - 1; i >= 0; i--) {
+            Sprite sprite = shown.get(i);
+            float[] corners = ArGlRenderer.spriteOnSurface(sprite.billboard, sprite.widthPerHeight(), sprite.leanDegrees, sprite.footShift, fit);
+            if (corners != null && NpcMath.coversNear(corners, x, y, margin) && placed.containsKey(sprite.id)) {
+                return sprite.id;
+            }
+        }
+        return NONE;
+    }
+
+    // A placed figure's own turn (FigureYaw), degrees 0..360; 0 when it is not placed.
+    double turnDegrees(long id) {
+        Placed one = placed.get(id);
+        return one == null ? 0 : one.turnDegrees;
+    }
+
+    // A two-finger twist on a placed figure: it turns around its vertical axis; no views are rendered again.
+    void setTurn(long id, double degrees) {
+        Placed one = placed.get(id);
+        if (one == null) {
+            return;
+        }
+        one.turnDegrees = FigureYaw.wrap360(degrees);
+        one.turned = true;
+    }
+
+    void turnDone(long id) {
+        Placed one = placed.get(id);
+        if (one != null) {
+            AppLog.info(String.format(java.util.Locale.ROOT, "npc rotated id=%d yaw=%.0f (twist)", id, one.turnDegrees));
+        }
+        changed();
     }
 
     // Status: how each figure is shown, in attach order, the waiting one last: 2d (one picture), views (pictures around
@@ -979,7 +1027,13 @@ final class NpcStage {
         double height = moved ? placed.get(figure.id).heightM : Double.isNaN(pendingHeightM) ? heightM : pendingHeightM;
         double lean = moved ? placed.get(figure.id).leanDegrees : pendingLeanDegrees;
         boolean guessed = GUESSED_SOURCE.equals(source);
-        placed.put(figure.id, new Placed(figure, feet, NpcMath.azimuthDegrees(feet, camera), guessed, height, lean));
+        Placed before = moved ? placed.get(figure.id) : null;
+        Placed now = new Placed(figure, feet, NpcMath.azimuthDegrees(feet, camera), guessed, height, lean);
+        if (before != null && before.turned) {
+            now.turnDegrees = FigureYaw.yawAfterMove(before.frontAzimuth, before.turnDegrees, now.frontAzimuth);
+            now.turned = true;
+        }
+        placed.put(figure.id, now);
         publishPlaced();
         if (!moved) {
             pending = null;

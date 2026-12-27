@@ -107,6 +107,8 @@ public class ConversationActivity extends Activity {
     private static final int TOUCH_TARGET_DP = 48;
     private static final String FIX_TEXT = "\u2713 Fix here";
     private static final long ZOOM_LABEL_MS = 900;
+    // How near a figure the midpoint of a two-finger twist may be to turn it (FigureYaw), dp.
+    private static final int YAW_MARGIN_DP = 48;
     private static final int PANE_RING_DP = 3;
     private static final int PANE_RING = 0xFFFFD400;
     private static final float DISABLED_ALPHA = 0.35f;
@@ -145,6 +147,7 @@ public class ConversationActivity extends Activity {
     private final FigurePinch figurePinch = new FigurePinch();
     private final FigureTwist figureTwist = new FigureTwist();
     private final FigureDrag figureDrag = new FigureDrag();
+    private final FigureYaw figureYaw = new FigureYaw();
     private final android.graphics.Matrix pictureMatrix = new android.graphics.Matrix();
     private android.widget.ScrollView npcTray;
     private LinearLayout npcThumbs;
@@ -899,7 +902,9 @@ public class ConversationActivity extends Activity {
 
     // Two fingers zoom, or while a figure is being placed pinch its height and twist its lean together; a touch that had
     // two fingers is never a tap, or a drag. While placing, one finger anywhere on the picture drags the placing dot and
-    // the figure's feet with it; a drag is never a tap. A long press does nothing.
+    // the figure's feet with it; a drag is never a tap. With no figure being placed, two fingers zoom, and a twist with
+    // the fingers' midpoint on or near a placed figure also turns that figure around its vertical axis (FigureYaw).
+    // A long press does nothing.
     private void touchOnPicture(MotionEvent motion) {
         switch (motion.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
@@ -912,6 +917,7 @@ public class ConversationActivity extends Activity {
                 }
                 if (motion.getPointerCount() == 2) {
                     pinchStart(span(motion), fingerAngle(motion));
+                    yawStart(motion);
                 }
                 break;
             case MotionEvent.ACTION_MOVE:
@@ -920,8 +926,13 @@ public class ConversationActivity extends Activity {
                     dragFigureTo(motion.getX(), motion.getY());
                 } else if (motion.getPointerCount() >= 2 && figurePinch.active()) {
                     figureShapeChanged(figurePinch.heightFor(span(motion)), figureTwist.leanFor(fingerAngle(motion)));
-                } else if (motion.getPointerCount() >= 2 && paneZoom.pinchMove(span(motion))) {
-                    zoomChanged();
+                } else if (motion.getPointerCount() >= 2) {
+                    if (paneZoom.pinchMove(span(motion))) {
+                        zoomChanged();
+                    }
+                    if (figureYaw.active()) {
+                        figureTurned(figureYaw.yawFor(fingerAngle(motion)));
+                    }
                 }
                 break;
             case MotionEvent.ACTION_POINTER_UP:
@@ -985,6 +996,32 @@ public class ConversationActivity extends Activity {
         if (figureTwist.end()) {
             NpcStage.shared.movableLeanDone();
         }
+        if (figureYaw.end()) {
+            NpcStage.shared.turnDone(figureYaw.id());
+        }
+    }
+
+    // Two fingers down with no figure being placed: the placed figure at or near their midpoint (FigureYaw) may turn.
+    private void yawStart(MotionEvent motion) {
+        if (NpcStage.shared.placing() || figurePinch.active()) {
+            return;
+        }
+        float midX = (motion.getX(0) + motion.getX(1)) / 2;
+        float midY = (motion.getY(0) + motion.getY(1)) / 2;
+        long id = NpcStage.shared.figureAt(shownFit(cameraView.getWidth(), cameraView.getHeight()), midX, midY, dp(YAW_MARGIN_DP));
+        if (id != 0) {
+            figureYaw.start(id, NpcStage.shared.turnDegrees(id), fingerAngle(motion));
+        }
+    }
+
+    // A twist past the dead zone turns the figure; the label shows its turn.
+    private void figureTurned(double yawDegrees) {
+        if (!figureYaw.committed()) {
+            return;
+        }
+        NpcStage.shared.setTurn(figureYaw.id(), yawDegrees);
+        cameraDrawing.invalidate();
+        flashZoomLabel(FigureYaw.label(yawDegrees));
     }
 
     private void figureShapeChanged(double metres, double leanDegrees) {

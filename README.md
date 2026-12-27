@@ -595,6 +595,16 @@ How to use it:
    A second finger ends a drag, and a pinch never turns into a drag.
 7. Tap "✓ Fix here" to fix it: it can no longer be moved, sized or leaned, a pinch zooms the camera again, the
    outline and the dot go, the yellow border leaves its thumbnail and a tap focuses the camera again (with the ring).
+   Turning a fixed figure (choose which way it faces): put two fingers on or near it (their midpoint on the figure,
+   or within 48 dp of it) and twist them; the figure turns around its vertical axis by as much as the line between
+   the fingers turns, clockwise on the screen turns it clockwise seen from above, and the label reads e.g.
+   "turn 45°". A dead zone of 5 degrees comes first, so a plain pinch zooms without turning; the pinch keeps zooming
+   the camera in the same gesture. It works for every placed figure: views mode (the view is picked at the camera's
+   angle less the turn, no views are rendered again), live meshes (G, OBJ/PLY) and splats (their model turns). The
+   turn belongs to the figure and stays through tracking updates, and a turned figure keeps facing the same way when
+   it is moved later. While a figure is being placed or adjusted, a two-finger twist leans it as before instead, and a
+   one-finger drag still moves it: tap "✓ Fix here" first, then twist to turn it. The log has
+   `npc rotated id=N yaw=DEG (twist)` once at the end of each turn.
 8. Several figures: tap the figure button again and pick another photo to add a figure; the earlier ones stay. If a
    figure is still being placed, it is fixed where it stands first; the new one then waits, the first tap places it
    and the placing dot, drag, pinch and twist apply to the new one only. A figure still waiting (not yet placed)
@@ -662,7 +672,8 @@ How it works:
   drawn by the Canvas overlay at the feet each AR frame shows, also over the GL picture, hollow when the source was
   the 2 m guess): one placement is in flight at a time and the newest finger point waits for it, so moves follow the AR frames; each new
   anchor replaces the old one, which is detached. The app log has `npc placed`, `npc dragged id=N moves=M` and one
-  `npc moved` for the final spot, `npc height id=N m=H (pinch)`, `npc lean id=N deg=D (twist)`, `npc fixed`,
+  `npc moved` for the final spot, `npc height id=N m=H (pinch)`, `npc lean id=N deg=D (twist)`,
+  `npc rotated id=N yaw=DEG (twist)` (a fixed figure turned around its vertical axis, `FigureYaw`), `npc fixed`,
   `npc fixed id=N (new picture)`, `npc fixed id=N (another figure picked)`, `npc adjust id=N (thumbnail)`,
   `npc removed id=N (thumbnail X)` and `npc removed all: N (eraser)`.
 - Several figures: `NpcStage` keeps the placed figures (each with the world point its anchor was made at), at most
