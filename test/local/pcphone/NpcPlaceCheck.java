@@ -200,7 +200,7 @@ public final class NpcPlaceCheck {
         expect("tap on the pill fixes", true, button.contains("setOnClickListener(view -> NpcStage.shared.fix())"));
         expect("red pill", true, button.contains("look.setColor(BUTTON_RED)"));
         expect("touch target at least 48dp high", true, button.contains("setMinHeight(dp(TOUCH_TARGET_DP))") && page.contains("TOUCH_TARGET_DP = 48;"));
-        expect("bottom centre", true, body(page, "private FrameLayout.LayoutParams npcFixPlace(").contains("Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM"));
+        expect("top centre", true, body(page, "private FrameLayout.LayoutParams npcFixPlace(").contains("Gravity.CENTER_HORIZONTAL | Gravity.TOP"));
         String show = body(page, "private void showNpcFix(");
         expect("shown only while placing, nothing once fixed", true, show.contains("npcFixRow.setVisibility(NpcStage.shared.placing() ? View.VISIBLE : View.GONE);"));
         expect("in the pane", true, body(page, "private View cameraPane()").contains("cameraPane.addView(npcFixRow(), npcFixPlace());"));

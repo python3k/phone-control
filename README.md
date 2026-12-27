@@ -576,8 +576,8 @@ How to use it:
    tracks.
 6. Placing: the new figure has a thin dashed yellow outline and a small yellow dot (a ring in the focus ring's yellow,
    about 14 dp, with a dark halo) right at its feet, the tray reads "Tap or drag to move the dot, pinch to resize, twist
-   to lean, drag the turn button to turn, then Fix here" and a red "✓ Fix here" button shows at the bottom centre of
-   the pane, with the turn button (circular arrows, a round button like the pane's others) on its left. The dot is exactly where
+   to lean, drag the turn button to turn, then Fix here" and a red "✓ Fix here" button shows at the top centre of
+   the pane (just below the small zoom and turn label, clear of the figure list and the button column), with the turn button (circular arrows, a round button like the pane's others) on its left. The dot is exactly where
    the figure stands: tap anywhere on the picture and the dot and the feet go to the surface ARCore finds under the
    finger (its hit test, else the depth image), so tapping farther up the floor puts the figure farther away; there is
    no separate depth control and no "Place here" button. A tap also focuses the camera there, without the focus ring.

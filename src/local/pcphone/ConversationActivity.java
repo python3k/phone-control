@@ -110,6 +110,8 @@ public class ConversationActivity extends Activity {
     private static final int PANE_BUTTON_GAP_DP = 12;
     private static final int PANE_BUTTON_MIN_GAP_DP = 4;
     private static final int TOUCH_TARGET_DP = 48;
+    // "Fix here" and the turn button: this far from the pane's top, below the zoom label (8 dp down, about 20 dp high).
+    private static final int FIX_TOP_DP = 36;
     private static final String FIX_TEXT = "\u2713 Fix here";
     private static final long ZOOM_LABEL_MS = 900;
     // How near a figure the midpoint of a two-finger twist may be to turn it (FigureYaw), dp.
@@ -803,7 +805,7 @@ public class ConversationActivity extends Activity {
         right.setMarginEnd(dp(12));
         cameraPane.addView(buttons, right);
         cameraPane.addView(npcTray(), npcTrayPlace());
-        cameraPane.addView(npcTrayText(), npcTextPlace(false, false));
+        cameraPane.addView(npcTrayText(), npcTextPlace(false));
         cameraPane.addView(npcFixRow(), npcFixPlace());
         cameraPane.addView(zoomLabel(), zoomLabelPlace());
         cameraPane.addView(arBadge(), arBadgePlace());
@@ -933,10 +935,14 @@ public class ConversationActivity extends Activity {
         return npcFix;
     }
 
+    // At the pane's top centre, under the zoom and turn label (zoomLabelPlace), kept clear of the button column on the
+    // right and, by the same margin, of the figure list on the left, so it stays centred.
     private FrameLayout.LayoutParams npcFixPlace() {
         FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        place.gravity = Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM;
-        place.bottomMargin = dp(12);
+        place.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
+        place.topMargin = dp(FIX_TOP_DP);
+        place.setMarginStart(dp(12 + PANE_BUTTON_DP + 12));
+        place.setMarginEnd(dp(12 + PANE_BUTTON_DP + 12));
         return place;
     }
 
@@ -1246,8 +1252,8 @@ public class ConversationActivity extends Activity {
         return npcTray;
     }
 
-    // The tray's state ("Tap a spot to place", AR's state, the move hint, notes) at the bottom, right of the list and
-    // above "Fix here" while it shows (the mockup's hint).
+    // The tray's state ("Tap a spot to place", AR's state, the move hint, notes) at the bottom, right of the list ("Fix
+    // here" is at the top).
     private View npcTrayText() {
         npcText = text("", 12, Color.WHITE);
         GradientDrawable chip = new GradientDrawable();
@@ -1259,12 +1265,12 @@ public class ConversationActivity extends Activity {
         return npcText;
     }
 
-    private FrameLayout.LayoutParams npcTextPlace(boolean besideList, boolean aboveFix) {
+    private FrameLayout.LayoutParams npcTextPlace(boolean besideList) {
         FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         place.gravity = Gravity.START | Gravity.BOTTOM;
         place.setMarginStart(besideList ? npcListRight() + dp(6) : dp(12));
         place.setMarginEnd(dp(12 + PANE_BUTTON_DP + 12));
-        place.bottomMargin = dp(aboveFix ? 12 + TOUCH_TARGET_DP + 8 : 12);
+        place.bottomMargin = dp(12);
         return place;
     }
 
@@ -1447,7 +1453,7 @@ public class ConversationActivity extends Activity {
         npcText.setText(message);
         npcText.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
         FrameLayout.LayoutParams textPlace = (FrameLayout.LayoutParams) npcText.getLayoutParams();
-        FrameLayout.LayoutParams wanted = npcTextPlace(listed, stage.placing());
+        FrameLayout.LayoutParams wanted = npcTextPlace(listed);
         if (textPlace.getMarginStart() != wanted.getMarginStart() || textPlace.bottomMargin != wanted.bottomMargin) {
             npcText.setLayoutParams(wanted);
         }

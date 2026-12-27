@@ -112,7 +112,13 @@ public final class NpcMultiCheck {
         expect("the tray text sits right of the list", true, body(page, "private FrameLayout.LayoutParams npcTextPlace(").contains("besideList ? npcListRight() + dp(6) : dp(12)"));
         expect("the vision chip keeps clear of the list", true, show.contains("cameraDrawing.keepLeftClear(listed ? npcListRight() : 0);")
             && body(read("src/local/pcphone/DrawingLayer.java"), "private void drawChip(").contains("float left = Math.max(fit.left + inset, leftClear);"));
-        expect("Fix here at the bottom centre", true, body(page, "private FrameLayout.LayoutParams npcFixPlace()").contains("place.gravity = Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM;"));
+        String fix = body(page, "private FrameLayout.LayoutParams npcFixPlace()");
+        expect("Fix here at the top centre", true, fix.contains("place.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;"));
+        expect("below the zoom label", true, fix.contains("place.topMargin = dp(FIX_TOP_DP);") && page.contains("FIX_TOP_DP = 36;")
+            && body(page, "private FrameLayout.LayoutParams zoomLabelPlace()").contains("place.topMargin = dp(8);"));
+        expect("clear of the list and the button column", true, fix.contains("place.setMarginStart(dp(12 + PANE_BUTTON_DP + 12));")
+            && fix.contains("place.setMarginEnd(dp(12 + PANE_BUTTON_DP + 12));") && 12 + 44 + 12 > 6 + 52 + 4 + 2);
+        expect("the tray chip no longer steps over Fix here", false, page.contains("aboveFix"));
     }
 
     // The user saw a thumbnail jump when a figure was adjusted: the list follows the attach order (ids are handed out
