@@ -97,7 +97,7 @@ public final class FigureYawCheck {
         String stage = read("src/local/pcphone/NpcStage.java");
         expect("each placed figure keeps its own turn", true, stage.contains("volatile double turnDegrees;") && stage.contains("volatile boolean turned;"));
         expect("views mode picks the view less the turn", true,
-            body(stage, "private static NpcFigure.Blend blendOf(").contains("FigureYaw.viewAzimuth(NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth, one.turnDegrees)"));
+            body(stage, "private NpcFigure.Blend blendOf(").contains("FigureYaw.viewAzimuth(NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth, one.turnDegrees)"));
         expect("live meshes and splats turn with it", true,
             body(stage, "double frontAzimuthFor(long id)").contains("FigureYaw.facing(one.frontAzimuth, one.turnDegrees)"));
         String placed = body(stage, "private void placedAt(");
@@ -144,7 +144,7 @@ public final class FigureYawCheck {
         String page = read("src/local/pcphone/ConversationActivity.java");
         expect("no turn arrows on the thumbnails any more", false, page.contains("addTurnButton") || page.contains("NPC_CORNER_TOUCH"));
         String stage = read("src/local/pcphone/NpcStage.java");
-        expect("only placed, shown 3D figures turn", true, body(stage, "boolean turnable(long id)").contains("one != null && !visibility.hidden(id) && one.figure.threeD()"));
+        expect("only placed, shown 3D figures turn", true, body(stage, "boolean turnable(long id)").contains("one != null && !visibility.has(id) && one.figure.threeD()"));
         expect("3D: a mesh or splat, or more than one view", true, body(read("src/local/pcphone/NpcFigure.java"), "boolean threeD()").contains("return mesh != null || viewCount() > 1;"));
         expect("a 2D figure never turns, by any path", true, body(stage, "void setTurn(long id, double degrees)").contains("if (one == null || !turnable(id)) {"));
         expect("the twist finds only 3D figures", true, body(stage, "long figureAt(").contains("&& turnable(sprite.id)"));

@@ -76,6 +76,7 @@ final class NpcCommand {
                 .put("npc_pending", stage.pendingNow()).put("npc_placed", stage.placedCount())
                 .put("npc_figures", stage.figureCount())
                 .put("npc_ids", stage.figureIdsText()).put("npc_hidden", stage.hiddenIdsText())
+                .put("npc_mirrored", stage.mirroredIdsText())
                 .put("npc_views", stage.viewCountsText()).put("npc_build_pct", stage.buildPercent())
                 .put("npc_3d_source", stage.buildSource()).put("npc_3d_builder", stage.buildBuilder()).put("npc_3d_triangles", stage.buildTriangles())
                 .put("npc_3d_views", stage.buildViews())

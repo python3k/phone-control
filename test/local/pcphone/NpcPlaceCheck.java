@@ -92,7 +92,7 @@ public final class NpcPlaceCheck {
         expect("a kept tap only places a waiting figure", true, body(stage, "void arChanged()").contains("boolean waiting = pending != null && state == State.READY;"));
         String page = read("src/local/pcphone/ConversationActivity.java");
         expect("the pane sends taps while a figure takes them", true, body(page, "private void tapOnPicture(").contains("NpcStage.shared.takesTaps()"));
-        expect("hint while placing", true, stage.contains("MOVE_HINT = \"Tap or drag to move the dot, pinch to resize, twist to lean, then Fix here (a 3D figure: slide the arrows by the dot to turn it)\"")
+        expect("hint while placing", true, stage.contains("MOVE_HINT = \"Tap or drag to move the dot, pinch to resize, twist to lean, then Fix here (by the dot: slide the arrows to turn a 3D figure, tap the mirror to flip a 2D one)\"")
             && body(stage, "String message()").contains("if (message.isEmpty() && placing()) {"));
     }
 

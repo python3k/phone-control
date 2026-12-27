@@ -51,7 +51,7 @@ public final class NpcMultiCheck {
         String stage = read("src/local/pcphone/NpcStage.java");
         String select = body(stage, "boolean select(long id)");
         expect("only a placed figure", true, select.contains("if (!placed.containsKey(id)) {\n            return false;"));
-        expect("not while one waits or is cut out", true, select.contains("if (pending != null || state == State.CUTTING || visibility.hidden(id)) {\n            return false;"));
+        expect("not while one waits or is cut out", true, select.contains("if (pending != null || state == State.CUTTING || visibility.has(id)) {\n            return false;"));
         expect("the one adjusted before is fixed first", true, select.contains("AppLog.info(\"npc fixed id=\" + movableId + \" (another figure picked)\");")
             && select.indexOf("(another figure picked)") < select.indexOf("movableId = id;"));
         expect("a move in flight is dropped", true, select.contains("generation++;") && select.contains("endGestures();")

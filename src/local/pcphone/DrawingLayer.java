@@ -57,8 +57,10 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     private float[] shownLight;
     private android.graphics.ColorFilter lightFilter;
     private final PlacingDot placingDot;
-    // The turn handle as last drawn (view pixels), for the pane's touch; id 0 when none shows.
+    // The handle beside the placing dot as last drawn (view pixels), for the pane's touch: turn (3D) or mirror (2D);
+    // id 0 when none shows.
     private long turnHandleId;
+    private boolean mirrorHandle;
     private float turnHandleX;
     private float turnHandleY;
 
@@ -138,13 +140,16 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
             dotShown = true;
             float dotX = fit.x((float) movable.billboard.feetX);
             float dotY = fit.y((float) movable.billboard.feetY);
+            float handleX = PlacingDot.turnHandleX(dotX, density, visible.left, visible.left + visible.width);
             if (movable.turnable) {
-                float handleX = PlacingDot.turnHandleX(dotX, density, visible.left, visible.left + visible.width);
                 placingDot.drawTurnHandle(canvas, handleX, dotY);
-                turnHandleId = movable.id;
-                turnHandleX = handleX;
-                turnHandleY = dotY;
+            } else {
+                placingDot.drawMirrorHandle(canvas, handleX, dotY);
             }
+            mirrorHandle = !movable.turnable;
+            turnHandleId = movable.id;
+            turnHandleX = handleX;
+            turnHandleY = dotY;
         }
         for (VisionMark mark : marks) {
             drawVision(canvas, mark, fit, visible);
@@ -392,7 +397,12 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         canvas.drawText(text, x, baseline, visionWords);
     }
 
-    // The figure whose turn handle a press at (x, y) takes (view pixels), or 0: only while one is drawn.
+    // True when the handle drawn is the mirror handle (a 2D figure), false for the turn handle.
+    boolean handleMirrors() {
+        return mirrorHandle;
+    }
+
+    // The figure whose handle a press at (x, y) takes (view pixels), or 0: only while one is drawn.
     long turnHandleAt(float x, float y) {
         return turnHandleId != 0 && PlacingDot.onTurnHandle(x, y, turnHandleX, turnHandleY, density) ? turnHandleId : 0;
     }

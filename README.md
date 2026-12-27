@@ -576,7 +576,7 @@ How to use it:
    tracks.
 6. Placing: the new figure has a thin dashed yellow outline and a small yellow dot (a ring in the focus ring's yellow,
    about 14 dp, with a dark halo) right at its feet, the tray reads "Tap or drag to move the dot, pinch to resize, twist
-   to lean, then Fix here (a 3D figure: slide the arrows by the dot to turn it)" and a red "✓ Fix here" button shows at the top
+   to lean, then Fix here (by the dot: slide the arrows to turn a 3D figure, tap the mirror to flip a 2D one)" and a red "✓ Fix here" button shows at the top
    centre of the pane (just below the small zoom and turn label, clear of the figure list and the button column). The dot is exactly where
    the figure stands: tap anywhere on the picture and the dot and the feet go to the surface ARCore finds under the
    finger (its hit test, else the depth image), so tapping farther up the floor puts the figure farther away; there is
@@ -603,7 +603,14 @@ How to use it:
    after the same touch slop as a drag of the dot. The handle takes the whole touch: the figure does not move, no
    drag of the dot, pinch or tap happens and no other figure is picked; a plain tap on it does nothing. The turn is
    the same one the twist on a fixed figure sets, so it stays after Fix here and through later moves. A 2D figure
-   (one cut-out picture) has no handle. The log has `npc rotated id=N yaw=DEG (handle)` on release.
+   (one cut-out picture) has no turn handle. The log has `npc rotated id=N yaw=DEG (handle)` on release.
+   Mirror handle (2D figures only): in the same spot a 2D figure gets the same yellow dot with a vertical line through
+   it and two small triangles facing apart. A tap on it flips the figure left to right (a horizontal mirror; there is
+   no upside-down flip), a second tap flips it back. The flipped picture is used everywhere the figure is drawn (the
+   processor and graphics chip paths, its shadow, feet trim and outline). The mirror belongs to the figure: it stays
+   after Fix here, through moves and while hidden. The tap does not move the figure or pick another one; a slide
+   that starts on it does nothing. Hidden figures have no handle. The log has `npc mirrored id=N on` or `off`, and
+   `pcphone npc status` lists the mirrored ids in `npc_mirrored`. 3D figures have no mirror.
    A second finger ends a drag, and a pinch never turns into a drag.
 7. Tap "✓ Fix here" to fix it: it can no longer be moved, sized or leaned, a pinch zooms the camera again, the
    outline and the dot go, the yellow border leaves its thumbnail and a tap focuses the camera again (with the ring).
@@ -698,7 +705,7 @@ How it works:
   `npc rotated id=N yaw=DEG (twist)` (a fixed figure turned around its vertical axis, `FigureYaw`),
   `npc rotated id=N yaw=DEG (button)` (the turn handle beside the placing dot, 3D figures), `npc fixed`,
   `npc fixed id=N (new picture)`, `npc fixed id=N (another figure picked)`, `npc adjust id=N (thumbnail)`,
-  `npc removed id=N (thumbnail X)`, `npc removed all: N (eraser)`, `npc hidden id=N` and `npc shown id=N` (the eye on
+  `npc removed id=N (thumbnail X)`, `npc removed all: N (eraser)`, `npc mirrored id=N on|off` (the mirror handle), `npc hidden id=N` and `npc shown id=N` (the eye on
   a thumbnail, with `npc fixed id=N (hidden)` when the figure being adjusted is hidden).
 - Several figures: `NpcStage` keeps the placed figures (each with the world point its anchor was made at), at most
   one waiting and at most one movable. Ids are handed out one up at each attach, and the list sorts by id

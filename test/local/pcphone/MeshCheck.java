@@ -140,8 +140,8 @@ public final class MeshCheck {
         expect("past a full turn", 90.0, figure.facing(450).angleDegrees);
         expect("358 is the front", 0.0, figure.facing(358).angleDegrees);
         String stage = read("src/local/pcphone/NpcStage.java");
-        expect("both paths blend the figure's own views", true, body(stage, "private static NpcFigure.Blend blendOf(").contains("one.figure.blend(")
-            && body(stage, "List<Sprite> sprites(ArView view)").contains("blendOf(one, feet, camera)"));
+        expect("both paths blend the figure's own views", true, body(stage, "private NpcFigure.Blend blendOf(").contains("one.figure.blend(")
+            && body(stage, "List<Sprite> sprites(ArView view)").contains("blendOf(id, one, feet, camera)"));
         expect("GL path asks the stage", true, read("src/local/pcphone/ArVision.java").contains("NpcStage.shared.blendFor(id, feet, cameraAt)"));
     }
 

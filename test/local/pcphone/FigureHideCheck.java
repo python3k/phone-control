@@ -6,7 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Arrays;
 
-// Hiding a placed figure with the eye on its thumbnail (FigureVisibility): the hidden set and its published copy, gone
+// Hiding a placed figure with the eye on its thumbnail (FigureFlags): the hidden set and its published copy, gone
 // figures losing their state, a hidden figure left out of every drawing and touch path (canvas sprites, GL figures,
 // occlusion, figureAt, twist, selection) while it keeps its place, and the eye in the thumbnail's bottom left corner
 // clear of the 3D badge.
@@ -28,41 +28,41 @@ public final class FigureHideCheck {
     }
 
     private static void hiddenSet() {
-        FigureVisibility visibility = new FigureVisibility();
-        expect("starts shown", false, visibility.hidden(3));
+        FigureFlags visibility = new FigureFlags();
+        expect("starts shown", false, visibility.has(3));
         expect("hiding changes it", true, visibility.set(3, true));
-        expect("hidden on the main thread", true, visibility.hidden(3));
-        expect("published for the drawing threads", true, visibility.hiddenNow(3));
+        expect("hidden on the main thread", true, visibility.has(3));
+        expect("published for the drawing threads", true, visibility.hasNow(3));
         expect("hiding again changes nothing", false, visibility.set(3, true));
-        expect("others stay shown", false, visibility.hiddenNow(4));
+        expect("others stay shown", false, visibility.hasNow(4));
         visibility.set(5, true);
         expect("listed in the order given", "3,5", visibility.text(Arrays.asList(1L, 3L, 5L)));
         expect("showing changes it", true, visibility.set(3, false));
-        expect("shown again", false, visibility.hiddenNow(3));
+        expect("shown again", false, visibility.hasNow(3));
         expect("showing again changes nothing", false, visibility.set(3, false));
     }
 
     private static void goneFiguresForgotten() {
-        FigureVisibility visibility = new FigureVisibility();
+        FigureFlags visibility = new FigureFlags();
         visibility.set(2, true);
         visibility.set(7, true);
         visibility.keepOnly(Arrays.asList(1L, 7L));
-        expect("a removed figure loses its state", false, visibility.hiddenNow(2));
-        expect("one still placed keeps it", true, visibility.hiddenNow(7));
+        expect("a removed figure loses its state", false, visibility.hasNow(2));
+        expect("one still placed keeps it", true, visibility.hasNow(7));
         visibility.keepOnly(Arrays.<Long>asList());
         expect("all gone, none hidden", "", visibility.text(Arrays.asList(7L)));
         String stage = read("src/local/pcphone/NpcStage.java");
         expect("every change trims the hidden set to the placed figures", true,
             body(stage, "private void changed()").contains("visibility.keepOnly(placed.keySet());"));
-        expect("not on disk", false, read("src/local/pcphone/FigureVisibility.java").contains("SharedPreferences"));
+        expect("not on disk", false, read("src/local/pcphone/FigureFlags.java").contains("SharedPreferences"));
     }
 
     private static void leftOutOfDrawing() {
         String stage = read("src/local/pcphone/NpcStage.java");
         expect("canvas sprites, shadows, outline and dot skip it", true,
-            body(stage, "List<Sprite> sprites(ArView view)").contains("if (one == null || visibility.hiddenNow(id)) {\n                continue;"));
+            body(stage, "List<Sprite> sprites(ArView view)").contains("if (one == null || visibility.hasNow(id)) {\n                continue;"));
         expect("no views blended for it", true,
-            body(stage, "NpcFigure.Blend blendFor(").contains("one == null || visibility.hiddenNow(id) ? null"));
+            body(stage, "NpcFigure.Blend blendFor(").contains("one == null || visibility.hasNow(id) ? null"));
         String vision = read("src/local/pcphone/ArVision.java");
         String figures = body(vision, "private List<ArGlRenderer.Figure> figures(");
         int keep = figures.indexOf("kept.add(mesh);");
@@ -79,9 +79,9 @@ public final class FigureHideCheck {
         String figureAt = body(stage, "long figureAt(");
         expect("figureAt walks the shown sprites", true, figureAt.contains("List<Sprite> shown = sprites(view);"));
         expect("figureAt never returns a hidden one", true, figureAt.contains("&& turnable(sprite.id)")
-            && body(stage, "boolean turnable(long id)").contains("!visibility.hidden(id)"));
+            && body(stage, "boolean turnable(long id)").contains("!visibility.has(id)"));
         expect("no turn for a hidden one", true, body(stage, "void setTurn(long id, double degrees)").contains("if (one == null || !turnable(id)) {"));
-        expect("a hidden one cannot be made adjustable", true, body(stage, "boolean select(long id)").contains("visibility.hidden(id)) {\n            return false;"));
+        expect("a hidden one cannot be made adjustable", true, body(stage, "boolean select(long id)").contains("visibility.has(id)) {\n            return false;"));
         String hide = body(stage, "boolean setHidden(long id, boolean hide)");
         expect("hiding the adjustable one fixes it first", true, hide.contains("if (hide && placing() && movableId == id) {")
             && hide.contains("forgetMovable();") && hide.contains("generation++;") && hide.contains("endGestures();"));

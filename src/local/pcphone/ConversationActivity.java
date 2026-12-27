@@ -154,6 +154,8 @@ public class ConversationActivity extends Activity {
     private float handleTurnFromX;
     private double handleTurnStartYaw;
     private boolean handleTurning;
+    private boolean handleMirrors;
+    private float handleFromY;
     private TextView zoomLabel;
     private final PaneZoom paneZoom = new PaneZoom();
     private final FigurePinch figurePinch = new FigurePinch();
@@ -930,6 +932,7 @@ public class ConversationActivity extends Activity {
     private void touchOnPicture(MotionEvent motion) {
         if (motion.getActionMasked() == MotionEvent.ACTION_DOWN) {
             handleTurnId = cameraDrawing.turnHandleAt(motion.getX(), motion.getY());
+            handleMirrors = cameraDrawing.handleMirrors();
         }
         if (handleTurnId != 0) {
             turnByHandle(motion);
@@ -992,12 +995,17 @@ public class ConversationActivity extends Activity {
         }
     }
 
-    // A press on the yellow turn handle beside the placing dot (a 3D figure being placed): the whole touch belongs to it,
-    // so the figure does not move, no drag, pinch or tap happens and no other figure is picked. A slide past the touch
-    // slop (as a drag of the dot) turns the figure live (FigureYaw.yawForDrag: the screen's width is one full turn,
-    // right is clockwise seen from above); the release logs the turn.
+    // A press on the yellow handle beside the placing dot: the whole touch belongs to it, so the figure does not move,
+    // no drag, pinch or tap on the picture happens and no other figure is picked. The turn handle (3D figure): a slide
+    // past the touch slop (as a drag of the dot) turns the figure live (FigureYaw.yawForDrag: the screen's width is one
+    // full turn, right is clockwise seen from above); the release logs the turn. The mirror handle (2D figure): a tap
+    // (released within the touch slop) flips it left to right, or back.
     private void turnByHandle(MotionEvent motion) {
         NpcStage stage = NpcStage.shared;
+        if (handleMirrors) {
+            mirrorByHandle(motion);
+            return;
+        }
         switch (motion.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 handleTurnFromX = motion.getX();
@@ -1023,6 +1031,33 @@ public class ConversationActivity extends Activity {
                 if (handleTurning) {
                     stage.turnDone(handleTurnId, "handle");
                 }
+                handleTurning = false;
+                handleTurnId = 0;
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void mirrorByHandle(MotionEvent motion) {
+        switch (motion.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                handleTurnFromX = motion.getX();
+                handleFromY = motion.getY();
+                handleTurning = false;
+                break;
+            case MotionEvent.ACTION_MOVE:
+                handleTurning |= Math.hypot(motion.getX() - handleTurnFromX, motion.getY() - handleFromY)
+                    >= android.view.ViewConfiguration.get(this).getScaledTouchSlop() || motion.getPointerCount() > 1;
+                break;
+            case MotionEvent.ACTION_UP:
+                if (!handleTurning && NpcStage.shared.toggleMirror(handleTurnId)) {
+                    cameraDrawing.invalidate();
+                }
+                handleTurning = false;
+                handleTurnId = 0;
+                break;
+            case MotionEvent.ACTION_CANCEL:
                 handleTurning = false;
                 handleTurnId = 0;
                 break;

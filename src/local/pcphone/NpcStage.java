@@ -36,7 +36,7 @@ import java.util.concurrent.Executors;
 // (FigureYaw); while a 3D figure is movable, a press and sideways slide on the yellow turn handle beside its placing dot
 // turns it the same way. Only 3D figures turn.
 // The turn stays with the figure, also when it is moved later. The eye on a placed figure's thumbnail hides
-// it (FigureVisibility) without removing it: it keeps its place and shape and comes back as it was when shown again.
+// it (FigureFlags) without removing it: it keeps its place and shape and comes back as it was when shown again.
 // Nothing here reaches the AI or the disk: it goes when the conversation or session ends, the camera turns off or the
 // pane closes, and (for placed ones) when AR ends. Main thread only, except the status getters,
 // sprites(), blendFor(), heightFor(), leanFor(), hiddenNow() and outlined().
@@ -60,7 +60,7 @@ final class NpcStage {
         // The feet trim of the first view (NpcFeet.shift), across counted in the width of the rectangle drawn
         // (widthPerHeight), so every view moves the same distance and stays on the same feet.
         final double[] footShift;
-        // A 3D figure (NpcFigure.threeD): the placing dot gets the turn handle beside it.
+        // A 3D figure (NpcFigure.threeD): the placing dot gets the turn handle beside it; a 2D one the mirror handle.
         final boolean turnable;
 
         Sprite(long id, NpcMath.Billboard billboard, NpcFigure.Blend blend, boolean tracking, boolean movable, double leanDegrees, boolean guessed,
@@ -128,7 +128,7 @@ final class NpcStage {
     static final String UNAVAILABLE_TEXT = "AR not available: ";
     static final String PLACING_TEXT = "Placing\u2026";
     static final String NOT_MOVED_TEXT = "Could not move: ";
-    static final String MOVE_HINT = "Tap or drag to move the dot, pinch to resize, twist to lean, then Fix here (a 3D figure: slide the arrows by the dot to turn it)";
+    static final String MOVE_HINT = "Tap or drag to move the dot, pinch to resize, twist to lean, then Fix here (by the dot: slide the arrows to turn a 3D figure, tap the mirror to flip a 2D one)";
     static final String GUESSED_TEXT = "No surface under the dot: distance guessed";
     // ArVision.placeNpc's source when neither the hit test nor the depth image found a surface.
     static final String GUESSED_SOURCE = "approx";
@@ -142,7 +142,11 @@ final class NpcStage {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Map<Long, Placed> placed = new LinkedHashMap<>();
-    private final FigureVisibility visibility = new FigureVisibility();
+    private final FigureFlags visibility = new FigureFlags();
+    private final FigureFlags mirrors = new FigureFlags();
+    // Each mirrored picture, made once from its picture (weakly kept, as the drawing caches are).
+    private static final Map<Bitmap, Bitmap> MIRRORED = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Bitmap, Bitmap>());
+    private volatile String mirroredIdsNow = "";
     private volatile String hiddenIdsNow = "";
     private volatile String figureIdsNow = "";
     private volatile Map<Long, Placed> placedNow = new LinkedHashMap<>();
@@ -276,7 +280,7 @@ final class NpcStage {
     List<Boolean> trayHidden() {
         List<Boolean> hiddenOnes = new ArrayList<>();
         for (Long id : NpcMath.attachOrder(placed.keySet())) {
-            hiddenOnes.add(visibility.hidden(id));
+            hiddenOnes.add(visibility.has(id));
         }
         if (pending != null || state == State.CUTTING) {
             hiddenOnes.add(null);
@@ -285,12 +289,12 @@ final class NpcStage {
     }
 
     boolean hidden(long id) {
-        return visibility.hidden(id);
+        return visibility.has(id);
     }
 
     // For the GL drawing on the AR thread: true while a placed figure is hidden.
     boolean hiddenNow(long id) {
-        return visibility.hiddenNow(id);
+        return visibility.hasNow(id);
     }
 
     // The eye on a placed figure's thumbnail (and npc hide|show N): hidden, the figure is not drawn nor grabbed, but
@@ -317,12 +321,55 @@ final class NpcStage {
     }
 
     boolean toggleHidden(long id) {
-        return setHidden(id, !visibility.hidden(id));
+        return setHidden(id, !visibility.has(id));
     }
 
     // Status: the ids of the placed figures in attach order ("1,2,4") and of the hidden ones among them ("2").
     String figureIdsText() {
         return figureIdsNow;
+    }
+
+    // Status: the mirrored figures among the placed ones ("3").
+    String mirroredIdsText() {
+        return mirroredIdsNow;
+    }
+
+    // True for a placed 2D figure that shows: only those mirror (the mirror handle beside the placing dot).
+    boolean mirrorable(long id) {
+        Placed one = placed.get(id);
+        return one != null && !visibility.has(id) && !one.figure.threeD();
+    }
+
+    boolean mirrored(long id) {
+        return mirrors.has(id);
+    }
+
+    // The mirror handle's tap: a 2D figure flips left to right, or back. The flag stays with the figure through Fix
+    // here, moves and hide/show, like its turn. False when the id is not a placed, shown 2D figure.
+    boolean toggleMirror(long id) {
+        if (!mirrorable(id)) {
+            return false;
+        }
+        boolean on = !mirrors.has(id);
+        if (on) {
+            mirrorOf(placed.get(id).figure.front().picture);
+        }
+        mirrors.set(id, on);
+        AppLog.info("npc mirrored id=" + id + " " + (on ? "on" : "off"));
+        changed();
+        return true;
+    }
+
+    // The picture flipped left to right: drawn through a matrix with scale x -1 (any thread).
+    static Bitmap mirrorOf(Bitmap picture) {
+        Bitmap known = MIRRORED.get(picture);
+        if (known == null) {
+            android.graphics.Matrix flip = new android.graphics.Matrix();
+            flip.setScale(-1, 1);
+            known = Bitmap.createBitmap(picture, 0, 0, picture.getWidth(), picture.getHeight(), flip, true);
+            MIRRORED.put(picture, known);
+        }
+        return known;
     }
 
     String hiddenIdsText() {
@@ -408,7 +455,7 @@ final class NpcStage {
         if (!placed.containsKey(id)) {
             return false;
         }
-        if (pending != null || state == State.CUTTING || visibility.hidden(id)) {
+        if (pending != null || state == State.CUTTING || visibility.has(id)) {
             return false;
         }
         if (placing() && movableId == id) {
@@ -887,10 +934,15 @@ final class NpcStage {
     // the camera's direction around it, cross-faded), or null when it is not placed.
     NpcFigure.Blend blendFor(long id, float[] feet, float[] camera) {
         Placed one = placedNow.get(id);
-        return one == null || visibility.hiddenNow(id) ? null : blendOf(one, feet, camera);
+        return one == null || visibility.hasNow(id) ? null : blendOf(id, one, feet, camera);
     }
 
-    private static NpcFigure.Blend blendOf(Placed one, float[] feet, float[] camera) {
+    // A mirrored 2D figure shows its picture flipped left to right (mirrorOf), so every path that draws from the blend
+    // (canvas, GL, shadow, feet trim, outline) shows it mirrored.
+    private NpcFigure.Blend blendOf(long id, Placed one, float[] feet, float[] camera) {
+        if (mirrors.hasNow(id) && !one.figure.threeD()) {
+            return NpcFigure.still(mirrorOf(one.figure.front().picture));
+        }
         return one.figure.blend(FigureYaw.viewAzimuth(NpcMath.azimuthDegrees(feet, camera) - one.frontAzimuth, one.turnDegrees), ViewBlend.cameraElevationDegrees(feet, one.heightM, camera));
     }
 
@@ -930,7 +982,7 @@ final class NpcStage {
     // True for a placed 3D figure that shows: only those turn (twist on a fixed one, the turn handle while placing).
     boolean turnable(long id) {
         Placed one = placed.get(id);
-        return one != null && !visibility.hidden(id) && one.figure.threeD();
+        return one != null && !visibility.has(id) && one.figure.threeD();
     }
 
     // A placed figure's own turn (FigureYaw), degrees 0..360; 0 when it is not placed.
@@ -1000,7 +1052,7 @@ final class NpcStage {
         float[] camera = ArMath.translation(view.pose);
         for (Long id : NpcMath.farthestFirst(view.npcs, camera)) {
             Placed one = now.get(id);
-            if (one == null || visibility.hiddenNow(id)) {
+            if (one == null || visibility.hasNow(id)) {
                 continue;
             }
             float[] feet = view.npcs.get(id);
@@ -1009,7 +1061,7 @@ final class NpcStage {
                 continue;
             }
             // The shadow and the feet trim follow the view shown most (the nearest one), so they match its cut-out.
-            NpcFigure.Blend blend = blendOf(one, feet, camera);
+            NpcFigure.Blend blend = blendOf(id, one, feet, camera);
             Bitmap picture = blend.first.picture;
             sprites.add(new Sprite(id, billboard, blend, view.tracking, id == outlinedNow, one.leanDegrees, one.guessed,
                 NpcShadow.under(id, picture, feet, one.heightM, view.pose, view.model, view.turn), NpcFeet.shift(id, picture), one.figure.threeD()));
@@ -1169,6 +1221,7 @@ final class NpcStage {
         currentLeanNow = placed.containsKey(current) ? placed.get(current).leanDegrees : 0;
         figuresNow = placed.size() + (pending != null ? 1 : 0);
         visibility.keepOnly(placed.keySet());
+        mirrors.keepOnly(placed.keySet());
         List<Long> placedIds = NpcMath.attachOrder(placed.keySet());
         StringBuilder ids = new StringBuilder();
         for (Long id : placedIds) {
@@ -1176,6 +1229,7 @@ final class NpcStage {
         }
         figureIdsNow = ids.toString();
         hiddenIdsNow = visibility.text(placedIds);
+        mirroredIdsNow = mirrors.text(placedIds);
         if (state != State.CUTTING) {
             buildingId = NONE;
             buildPercentNow = -1;

@@ -6,8 +6,9 @@ import android.graphics.Paint;
 // The yellow dot at the feet of the figure being placed: a small ring in the focus ring's yellow with a dark halo and a
 // filled centre when it stands on a surface ARCore found; thin, dimmed and hollow when no surface was found and the
 // distance is a guess. The overlay draws it in both drawing paths (CPU and GPU), on the feet as each AR frame shows them.
-// Beside it, for a 3D figure, the turn handle: the same dot (same ring, halo and centre, drawn by the same code) with two
-// curved arrows around it, at the same height, to the right unless that would leave the picture.
+// Beside it, the handle: for a 3D figure the turn handle, the same dot (same ring, halo and centre, drawn by the same
+// code) with two curved arrows around it; for a 2D figure the mirror handle, the same dot with a vertical line through
+// it and two small triangles facing apart. At the same height, to the right unless that would leave the picture.
 final class PlacingDot {
 
     static final float SIZE_DP = 14;
@@ -26,6 +27,8 @@ final class PlacingDot {
     static final float TURN_HEAD_DP = 2.4f;
     // A press this close to the handle's centre takes it (a 48 dp target; the dot itself has none: a drag anywhere moves).
     static final float TURN_TOUCH_DP = 24;
+    // The mirror handle's triangles, from the ring outwards.
+    static final float MIRROR_HEAD_DP = 3;
 
     private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -91,7 +94,39 @@ final class PlacingDot {
         centre.setColor(FocusRing.COLOUR);
     }
 
-    // Where the turn handle's centre goes across: TURN_HANDLE_DISTANCE_DP right of the dot, or left of it when its
+    // The mirror handle (2D figures): the dot as it stands on a surface, a vertical line through it (the mirror) and two
+    // small triangles beside the ring, facing apart, in the same yellow over the same dark halo.
+    void drawMirrorHandle(Canvas canvas, float x, float y) {
+        draw(canvas, x, y, false);
+        float line = TURN_ARC_RADIUS_DP * density;
+        float inner = (SIZE_DP / 2 + 0.8f) * density;
+        float outer = inner + MIRROR_HEAD_DP * density;
+        float half = MIRROR_HEAD_DP * 0.8f * density;
+        for (int pass = 0; pass < 2; pass++) {
+            boolean shade = pass == 0;
+            ring.setAlpha(255);
+            Paint stroke = shade ? halo : ring;
+            stroke.setColor(shade ? HALO : FocusRing.COLOUR);
+            stroke.setStrokeWidth(TURN_ARC_DP * density + (shade ? 2 * HALO_DP * density : 0));
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+            canvas.drawLine(x, y - line, x, y - SIZE_DP / 2 * density, stroke);
+            canvas.drawLine(x, y + SIZE_DP / 2 * density, x, y + line, stroke);
+            stroke.setStrokeCap(Paint.Cap.BUTT);
+            float grow = shade ? HALO_DP * density : 0;
+            centre.setColor(shade ? HALO : FocusRing.COLOUR);
+            for (int side = -1; side <= 1; side += 2) {
+                android.graphics.Path tip = new android.graphics.Path();
+                tip.moveTo(x + side * (outer + grow), y);
+                tip.lineTo(x + side * (inner - grow), y - half - grow);
+                tip.lineTo(x + side * (inner - grow), y + half + grow);
+                tip.close();
+                canvas.drawPath(tip, centre);
+            }
+        }
+        centre.setColor(FocusRing.COLOUR);
+    }
+
+    // Where the handle's centre goes across: TURN_HANDLE_DISTANCE_DP right of the dot, or left of it when its
     // arrows would pass right (view pixels; left and right: the visible picture's edges).
     static float turnHandleX(float dotX, float density, float left, float right) {
         float distance = TURN_HANDLE_DISTANCE_DP * density;
