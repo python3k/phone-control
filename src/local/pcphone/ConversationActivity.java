@@ -147,6 +147,11 @@ public class ConversationActivity extends Activity {
     private GlyphView fullscreenIcon;
     private final PaneFullscreen fullscreen = new PaneFullscreen();
     private TextView npcFix;
+    private LinearLayout npcFixRow;
+    private long buttonTurnId;
+    private float buttonTurnFromX;
+    private double buttonTurnStartYaw;
+    private boolean buttonTurning;
     private TextView zoomLabel;
     private final PaneZoom paneZoom = new PaneZoom();
     private final FigurePinch figurePinch = new FigurePinch();
@@ -799,7 +804,7 @@ public class ConversationActivity extends Activity {
         cameraPane.addView(buttons, right);
         cameraPane.addView(npcTray(), npcTrayPlace());
         cameraPane.addView(npcTrayText(), npcTextPlace(false, false));
-        cameraPane.addView(npcFixButton(), npcFixPlace());
+        cameraPane.addView(npcFixRow(), npcFixPlace());
         cameraPane.addView(zoomLabel(), zoomLabelPlace());
         cameraPane.addView(arBadge(), arBadgePlace());
         return cameraPane;
@@ -857,13 +862,68 @@ public class ConversationActivity extends Activity {
     }
 
     // While a placed figure follows drags: a red "Fix here" pill; once fixed nothing shows.
+    // While a figure is being placed: the turn button (circular arrows, a round pane button) left of "Fix here".
+    private View npcFixRow() {
+        npcFixRow = new LinearLayout(this);
+        npcFixRow.setOrientation(LinearLayout.HORIZONTAL);
+        npcFixRow.setGravity(Gravity.CENTER_VERTICAL);
+        npcFixRow.setVisibility(View.GONE);
+        GlyphView icon = new GlyphView(this);
+        icon.setGlyph(GlyphView.Glyph.TURN_FIGURE);
+        View turn = roundButton(icon, "Turn the figure: press and drag sideways");
+        turn.setOnTouchListener((view, motion) -> turnButtonTouch(motion));
+        LinearLayout.LayoutParams turnPlace = new LinearLayout.LayoutParams(dp(PANE_BUTTON_DP), dp(PANE_BUTTON_DP));
+        turnPlace.setMarginEnd(dp(10));
+        npcFixRow.addView(turn, turnPlace);
+        npcFixRow.addView(npcFixButton());
+        return npcFixRow;
+    }
+
+    // The turn button: a press keeps the figure being placed and its turn; a sideways drag past the touch slop turns it
+    // live (FigureYaw.yawForDrag: the screen's width is one full turn, right is clockwise seen from above). The button
+    // takes the whole touch, so the figure never moves and no placement drag starts. The release logs the turn.
+    private boolean turnButtonTouch(MotionEvent motion) {
+        NpcStage stage = NpcStage.shared;
+        switch (motion.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                buttonTurnId = stage.movableFigure();
+                buttonTurnFromX = motion.getRawX();
+                buttonTurnStartYaw = stage.turnDegrees(buttonTurnId);
+                buttonTurning = false;
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                float drag = motion.getRawX() - buttonTurnFromX;
+                if (buttonTurnId == 0 || stage.movableFigure() != buttonTurnId) {
+                    return true;
+                }
+                if (!buttonTurning && Math.abs(drag) < android.view.ViewConfiguration.get(this).getScaledTouchSlop()) {
+                    return true;
+                }
+                buttonTurning = true;
+                double yaw = FigureYaw.yawForDrag(buttonTurnStartYaw, drag, getResources().getDisplayMetrics().widthPixels);
+                stage.setTurn(buttonTurnId, yaw);
+                cameraDrawing.invalidate();
+                flashZoomLabel(FigureYaw.label(yaw));
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (buttonTurning) {
+                    stage.turnDone(buttonTurnId, "button");
+                }
+                buttonTurning = false;
+                buttonTurnId = 0;
+                return true;
+            default:
+                return true;
+        }
+    }
+
     private View npcFixButton() {
         npcFix = text(FIX_TEXT, 15, Color.WHITE);
         npcFix.setGravity(Gravity.CENTER);
         npcFix.setMinHeight(dp(TOUCH_TARGET_DP));
         npcFix.setMinWidth(dp(TOUCH_TARGET_DP));
         npcFix.setPadding(dp(20), 0, dp(20), 0);
-        npcFix.setVisibility(View.GONE);
         npcFix.setContentDescription("Fix the figure here");
         GradientDrawable look = new GradientDrawable();
         look.setColor(BUTTON_RED);
@@ -881,7 +941,7 @@ public class ConversationActivity extends Activity {
     }
 
     private void showNpcFix() {
-        npcFix.setVisibility(NpcStage.shared.placing() ? View.VISIBLE : View.GONE);
+        npcFixRow.setVisibility(NpcStage.shared.placing() ? View.VISIBLE : View.GONE);
     }
 
     // A small transient label at the pane's top centre while pinching: the zoom, or the figure's height and lean.
@@ -1008,7 +1068,7 @@ public class ConversationActivity extends Activity {
             NpcStage.shared.movableLeanDone();
         }
         if (figureYaw.end()) {
-            NpcStage.shared.turnDone(figureYaw.id());
+            NpcStage.shared.turnDone(figureYaw.id(), "twist");
         }
     }
 

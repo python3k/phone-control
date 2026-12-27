@@ -20,6 +20,7 @@ public final class FigureYawCheck {
         wrapAcrossHalfTurn();
         turnIsKeptPerFigure();
         paneWiring();
+        turnButton();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -104,7 +105,7 @@ public final class FigureYawCheck {
             placed.contains("if (before != null && before.turned)") && placed.contains("FigureYaw.yawAfterMove(before.frontAzimuth, before.turnDegrees, now.frontAzimuth)"));
         expect("the turn is clamped to 0..360", true, body(stage, "void setTurn(long id, double degrees)").contains("FigureYaw.wrap360(degrees)"));
         expect("the end of a turn is logged once", true,
-            body(stage, "void turnDone(long id)").contains("\"npc rotated id=%d yaw=%.0f (twist)\""));
+            body(stage, "void turnDone(long id, String how)").contains("\"npc rotated id=%d yaw=%.0f (%s)\", id, one.turnDegrees, how"));
         expect("no views are rendered again on a turn", false, body(stage, "void setTurn(long id, double degrees)").contains("build"));
         expect("the twist finds the figure as it is drawn and grabbed", true,
             body(stage, "long figureAt(").contains("NpcMath.coversNear(corners, x, y, margin)"));
@@ -125,7 +126,36 @@ public final class FigureYawCheck {
         expect("the figure under the fingers' midpoint", true, start.contains("NpcStage.shared.figureAt(") && start.contains("(motion.getX(0) + motion.getX(1)) / 2"));
         expect("from the figure's own turn", true, start.contains("figureYaw.start(id, NpcStage.shared.turnDegrees(id), fingerAngle(motion));"));
         expect("only past the dead zone", true, body(page, "private void figureTurned(").contains("if (!figureYaw.committed())"));
-        expect("the end is logged", true, body(page, "private void pinchEnd()").contains("NpcStage.shared.turnDone(figureYaw.id());"));
+        expect("the end is logged", true, body(page, "private void pinchEnd()").contains("NpcStage.shared.turnDone(figureYaw.id(), \"twist\");"));
+    }
+
+    // The turn button next to Fix here: a press and sideways drag turns the figure being placed.
+    private static void turnButton() {
+        near("no drag, no turn", 30, FigureYaw.yawForDrag(30, 0, 1080));
+        near("a full width to the right is one turn", 30, FigureYaw.yawForDrag(30, 1080, 1080));
+        near("a quarter width to the right turns clockwise from above (yaw down, as a clockwise twist)", 300, FigureYaw.yawForDrag(30, 270, 1080));
+        near("a quarter width to the left turns the other way", 120, FigureYaw.yawForDrag(30, -270, 1080));
+        near("no width keeps the yaw", 30, FigureYaw.yawForDrag(30, 500, 0));
+        FigureYaw twist = new FigureYaw();
+        twist.start(7, 30, 0);
+        twist.yawFor(10);
+        double twisted = twist.yawFor(100);
+        near("same direction as the twist: clockwise lowers the yaw", 300, twisted);
+        String page = read("src/local/pcphone/ConversationActivity.java");
+        String row = body(page, "private View npcFixRow()");
+        expect("a round pane button with circular arrows", true, row.contains("icon.setGlyph(GlyphView.Glyph.TURN_FIGURE);") && row.contains("roundButton(icon,")
+            && row.contains("new LinearLayout.LayoutParams(dp(PANE_BUTTON_DP), dp(PANE_BUTTON_DP))"));
+        expect("next to Fix here", true, row.indexOf("npcFixRow.addView(turn") < row.indexOf("npcFixRow.addView(npcFixButton())"));
+        expect("shown only while placing", true, body(page, "private void showNpcFix(").contains("npcFixRow.setVisibility(NpcStage.shared.placing() ? View.VISIBLE : View.GONE);"));
+        String touch = body(page, "private boolean turnButtonTouch(");
+        expect("turns the figure being placed", true, touch.contains("buttonTurnId = stage.movableFigure();") && touch.contains("stage.setTurn(buttonTurnId, yaw);"));
+        expect("live from the press, by the screen width", true,
+            touch.contains("FigureYaw.yawForDrag(buttonTurnStartYaw, drag, getResources().getDisplayMetrics().widthPixels)"));
+        expect("never moves the figure", false, touch.contains("dragTo(") || touch.contains("moveTo(") || touch.contains("placeAt("));
+        expect("takes the whole touch, so the picture never sees it", false, touch.contains("return false;"));
+        expect("logged on release", true, touch.contains("stage.turnDone(buttonTurnId, \"button\");"));
+        String stage = read("src/local/pcphone/NpcStage.java");
+        expect("only the figure being placed", true, body(stage, "long movableFigure()").contains("return placing() ? movableId : NONE;"));
     }
 
     private static void near(String name, double wanted, double actual) {

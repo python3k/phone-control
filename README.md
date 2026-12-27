@@ -576,7 +576,8 @@ How to use it:
    tracks.
 6. Placing: the new figure has a thin dashed yellow outline and a small yellow dot (a ring in the focus ring's yellow,
    about 14 dp, with a dark halo) right at its feet, the tray reads "Tap or drag to move the dot, pinch to resize, twist
-   to lean, then Fix here" and a red "✓ Fix here" button shows at the bottom centre of the pane. The dot is exactly where
+   to lean, drag the turn button to turn, then Fix here" and a red "✓ Fix here" button shows at the bottom centre of
+   the pane, with the turn button (circular arrows, a round button like the pane's others) on its left. The dot is exactly where
    the figure stands: tap anywhere on the picture and the dot and the feet go to the surface ARCore finds under the
    finger (its hit test, else the depth image), so tapping farther up the floor puts the figure farther away; there is
    no separate depth control and no "Place here" button. A tap also focuses the camera there, without the focus ring.
@@ -592,6 +593,12 @@ How to use it:
    upright and on lying sideways (0 and plus or minus 90 degrees) within 5 degrees. Pinch and twist work in the same
    gesture, and the label then reads both, e.g. "1.7 m · 35°". The lean belongs to that figure: a drag keeps it.
    The outline turns with it.
+   Turn button: press it and drag sideways to turn the figure around its vertical axis (which way it faces), live
+   while dragging; a drag across the whole screen width is one full turn, to the right turns it clockwise seen from
+   above (as a clockwise twist on a fixed figure does), and the label reads e.g. "turn 45°". The button takes the
+   whole touch, so the figure does not move and no drag of the dot starts; a plain tap on it does nothing. The turn
+   is the same one the twist on a fixed figure sets, so it stays after Fix here and through later moves. The log has
+   `npc rotated id=N yaw=DEG (button)` on release.
    A second finger ends a drag, and a pinch never turns into a drag.
 7. Tap "✓ Fix here" to fix it: it can no longer be moved, sized or leaned, a pinch zooms the camera again, the
    outline and the dot go, the yellow border leaves its thumbnail and a tap focuses the camera again (with the ring).
@@ -603,7 +610,7 @@ How to use it:
    angle less the turn, no views are rendered again), live meshes (G, OBJ/PLY) and splats (their model turns). The
    turn belongs to the figure and stays through tracking updates, and a turned figure keeps facing the same way when
    it is moved later. While a figure is being placed or adjusted, a two-finger twist leans it as before instead, and a
-   one-finger drag still moves it: tap "✓ Fix here" first, then twist to turn it. The log has
+   one-finger drag still moves it: use the turn button next to "✓ Fix here" then, or fix it and twist. The log has
    `npc rotated id=N yaw=DEG (twist)` once at the end of each turn.
 8. Several figures: tap the figure button again and pick another photo to add a figure; the earlier ones stay. If a
    figure is still being placed, it is fixed where it stands first; the new one then waits, the first tap places it
@@ -683,7 +690,8 @@ How it works:
   the 2 m guess): one placement is in flight at a time and the newest finger point waits for it, so moves follow the AR frames; each new
   anchor replaces the old one, which is detached. The app log has `npc placed`, `npc dragged id=N moves=M` and one
   `npc moved` for the final spot, `npc height id=N m=H (pinch)`, `npc lean id=N deg=D (twist)`,
-  `npc rotated id=N yaw=DEG (twist)` (a fixed figure turned around its vertical axis, `FigureYaw`), `npc fixed`,
+  `npc rotated id=N yaw=DEG (twist)` (a fixed figure turned around its vertical axis, `FigureYaw`),
+  `npc rotated id=N yaw=DEG (button)` (the turn button while placing), `npc fixed`,
   `npc fixed id=N (new picture)`, `npc fixed id=N (another figure picked)`, `npc adjust id=N (thumbnail)`,
   `npc removed id=N (thumbnail X)`, `npc removed all: N (eraser)`, `npc hidden id=N` and `npc shown id=N` (the eye on
   a thumbnail, with `npc fixed id=N (hidden)` when the figure being adjusted is hidden).

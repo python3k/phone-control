@@ -9,7 +9,7 @@ import android.view.View;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ADD_3D, FULLSCREEN, FULLSCREEN_EXIT, ERASER }
+    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ADD_3D, FULLSCREEN, FULLSCREEN_EXIT, ERASER, TURN_FIGURE }
 
     private static final float GRID = 24f;
     private static final float LIT_BULB_RADIUS = 2.1f;
@@ -162,8 +162,35 @@ final class GlyphView extends View {
             drawTranslate(canvas, true);
         } else if (glyph == Glyph.TRANSLATE_OFF) {
             drawTranslate(canvas, false);
+        } else if (glyph == Glyph.TURN_FIGURE) {
+            drawTurnFigure(canvas);
         }
         canvas.restore();
+    }
+
+    // Circular arrows (the figure turn button): two arcs of one circle, each ending in a filled arrowhead, both
+    // pointing clockwise.
+    private void drawTurnFigure(Canvas canvas) {
+        float radius = 7f;
+        stroke.setStrokeWidth(2.2f);
+        rect.set(12f - radius, 12f - radius, 12f + radius, 12f + radius);
+        for (float start : new float[] {200f, 20f}) {
+            float sweep = 120f;
+            canvas.drawArc(rect, start, sweep, false, stroke);
+            double end = Math.toRadians(start + sweep);
+            float x = 12f + radius * (float) Math.cos(end);
+            float y = 12f + radius * (float) Math.sin(end);
+            float tangentX = -(float) Math.sin(end);
+            float tangentY = (float) Math.cos(end);
+            float outX = (float) Math.cos(end);
+            float outY = (float) Math.sin(end);
+            Path head = new Path();
+            head.moveTo(x + tangentX * 3.2f, y + tangentY * 3.2f);
+            head.lineTo(x + outX * 3f, y + outY * 3f);
+            head.lineTo(x - outX * 3f, y - outY * 3f);
+            head.close();
+            canvas.drawPath(head, fill);
+        }
     }
 
     private void drawBack(Canvas canvas) {
