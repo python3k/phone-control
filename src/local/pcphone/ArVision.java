@@ -951,6 +951,10 @@ final class ArVision implements Runnable {
             if (mesh != null) {
                 kept.add(mesh);
             }
+            // A hidden figure is not drawn nor counted for occlusion; its mesh stays loaded for when it shows again.
+            if (NpcStage.shared.hiddenNow(id)) {
+                continue;
+            }
             boolean asMesh = mesh != null && renderer.drawsMesh(mesh);
             NpcFigure.Blend blend = asMesh ? NpcFigure.still(mesh.ground) : NpcStage.shared.blendFor(id, feet, cameraAt);
             double heightM = NpcStage.shared.heightFor(id);

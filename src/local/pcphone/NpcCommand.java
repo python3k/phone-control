@@ -8,10 +8,10 @@ import org.json.JSONObject;
 import java.util.function.Consumer;
 
 // The npc lines of the protocol. Runs on the main thread.
-//   npc status|clear|height M
+//   npc status|clear|height M|hide N|show N
 final class NpcCommand {
 
-    static final String USAGE = "say npc status, clear or height M";
+    static final String USAGE = "say npc status, clear, height M, hide N or show N";
 
     private final Context context;
     private final Consumer<JSONObject> reply;
@@ -41,9 +41,24 @@ final class NpcCommand {
             case "height":
                 answer(words.length > 2 ? stage.setHeight(metres(words[2])) : "say npc height M (metres)");
                 return;
+            case "hide":
+            case "show":
+                answer(words.length > 2 ? visibility(stage, choice.equals("hide"), words[2]) : "say npc " + choice + " N (a figure id from npc_ids)");
+                return;
             default:
                 answer(USAGE);
         }
+    }
+
+    // null when done, else why not.
+    private static String visibility(NpcStage stage, boolean hide, String text) {
+        long id;
+        try {
+            id = Long.parseLong(text);
+        } catch (NumberFormatException e) {
+            return "say npc " + (hide ? "hide" : "show") + " N (a figure id from npc_ids)";
+        }
+        return stage.setHidden(id, hide) ? null : "no placed figure with id " + id;
     }
 
     private static double metres(String text) {
@@ -60,6 +75,7 @@ final class NpcCommand {
             JSONObject status = new JSONObject().put("event", "npc").put("ok", error == null)
                 .put("npc_pending", stage.pendingNow()).put("npc_placed", stage.placedCount())
                 .put("npc_figures", stage.figureCount())
+                .put("npc_ids", stage.figureIdsText()).put("npc_hidden", stage.hiddenIdsText())
                 .put("npc_views", stage.viewCountsText()).put("npc_build_pct", stage.buildPercent())
                 .put("npc_3d_source", stage.buildSource()).put("npc_3d_builder", stage.buildBuilder()).put("npc_3d_triangles", stage.buildTriangles())
                 .put("npc_3d_views", stage.buildViews())

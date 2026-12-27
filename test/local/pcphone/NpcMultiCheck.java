@@ -51,7 +51,7 @@ public final class NpcMultiCheck {
         String stage = read("src/local/pcphone/NpcStage.java");
         String select = body(stage, "boolean select(long id)");
         expect("only a placed figure", true, select.contains("if (!placed.containsKey(id)) {\n            return false;"));
-        expect("not while one waits or is cut out", true, select.contains("if (pending != null || state == State.CUTTING) {\n            return false;"));
+        expect("not while one waits or is cut out", true, select.contains("if (pending != null || state == State.CUTTING || visibility.hidden(id)) {\n            return false;"));
         expect("the one adjusted before is fixed first", true, select.contains("AppLog.info(\"npc fixed id=\" + movableId + \" (another figure picked)\");")
             && select.indexOf("(another figure picked)") < select.indexOf("movableId = id;"));
         expect("a move in flight is dropped", true, select.contains("generation++;") && select.contains("endGestures();")
@@ -107,7 +107,7 @@ public final class NpcMultiCheck {
         expect("at the pane's left, top to bottom", true, place.contains("place.gravity = Gravity.START | Gravity.TOP;")
             && place.contains("place.topMargin = dp(8);") && place.contains("place.bottomMargin = dp(8);"));
         String show = body(page, "private void showNpcTray()");
-        expect("one thumbnail per figure, in attach order", true, show.contains("showNpcThumbs(pictures, stage.trayIds(), stage.trayViewCounts(), stage.trayCurrent());"));
+        expect("one thumbnail per figure, in attach order", true, show.contains("showNpcThumbs(pictures, stage.trayIds(), stage.trayViewCounts(), stage.trayHidden(), stage.trayCurrent());"));
         expect("a new one scrolls into view", true, body(page, "private void showNpcThumbs(").contains("npcTray.post(() -> npcTray.fullScroll(View.FOCUS_DOWN));"));
         expect("the tray text sits right of the list", true, body(page, "private FrameLayout.LayoutParams npcTextPlace(").contains("besideList ? npcListRight() + dp(6) : dp(12)"));
         expect("the vision chip keeps clear of the list", true, show.contains("cameraDrawing.keepLeftClear(listed ? npcListRight() : 0);")

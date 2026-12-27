@@ -281,7 +281,7 @@ public final class FigureViewsCheck {
         expect("Cancel and Build 3D", true, angles.contains("\"Cancel\"") && angles.contains("\"Build 3D\""));
         expect("the steppers use the shared steps", true, angles.contains("ViewAngles.stepAzimuth(angle[0], direction)") && angles.contains("ViewAngles.stepElevation(angle[1], direction)"));
         String thumb = body(page, "private View npcThumb(");
-        expect("a 3D figure's thumbnail says 3D and its views", true, thumb.contains("picture != null && viewCount > 1") && page.contains("VIEWS_BADGE = \"3D \\u00b7 \""));
+        expect("a 3D figure's thumbnail says 3D and its views", true, thumb.contains("picture != null && viewCount > 1") && page.contains("VIEWS_BADGE = \"3D\\u00b7\""));
         expect("the figure being built shows its progress", true, thumb.contains("NpcStage.shared.buildPercent() >= 0") && body(page, "private void showNpcTray()").contains("showBuildProgress();"));
     }
 

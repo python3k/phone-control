@@ -99,6 +99,11 @@ public class ConversationActivity extends Activity {
     private static final int NPC_LIST_MARGIN_DP = 6;
     private static final int NPC_SCROLLBAR_DP = 4;
     private static final int NPC_THUMB_EDGE = 0x59FFFFFF;
+    // The X and the eye on a thumbnail: a dark dot this wide; the eye's touch area reaches past it into the corner.
+    private static final int NPC_THUMB_BUTTON_DP = 22;
+    private static final int NPC_EYE_TOUCH_WIDTH_DP = 28;
+    private static final int NPC_EYE_TOUCH_HEIGHT_DP = 32;
+    private static final float NPC_HIDDEN_ALPHA = 0.35f;
     private static final long LONG_PRESS_MS = 500;
     private static final int PANE_BUTTON_DP = 44;
     private static final int PANE_BUTTON_SMALLEST_DP = 36;
@@ -156,6 +161,7 @@ public class ConversationActivity extends Activity {
     private List<Long> shownIds = new ArrayList<>();
     private List<Integer> shownViewCounts = new ArrayList<>();
     private int shownCurrent = -1;
+    private List<Boolean> shownHidden = new ArrayList<>();
     private String trayNote = "";
     private final Runnable endTrayNote = () -> {
         trayNote = "";
@@ -164,7 +170,7 @@ public class ConversationActivity extends Activity {
     private TextView arBadge;
     private ArBadge shownBadge;
     private final Runnable npcChanged = this::showNpcTray;
-    static final String VIEWS_BADGE = "3D \u00b7 ";
+    static final String VIEWS_BADGE = "3D\u00b7";
     private GlyphView translationIcon;
     private PreviewFrame shownFrame;
     private final Consumer<PreviewFrame> cameraSink = this::showCameraFrame;
@@ -821,11 +827,16 @@ public class ConversationActivity extends Activity {
         }
     }
 
-    // A tap on a thumbnail: that placed figure becomes the adjustable one again.
+    // A tap on a thumbnail: that placed figure becomes the adjustable one again; a hidden one must be shown first.
     private void adjustFigure(long id) {
         NpcStage stage = NpcStage.shared;
-        if (!stage.select(id) && (stage.hasPending() || stage.state() == NpcStage.State.CUTTING)) {
+        if (stage.select(id)) {
+            return;
+        }
+        if (stage.hasPending() || stage.state() == NpcStage.State.CUTTING) {
             flashTrayNote(NpcStage.WAITING_FIRST_TEXT);
+        } else if (stage.hidden(id)) {
+            flashTrayNote(NpcStage.HIDDEN_TEXT);
         }
     }
 
@@ -1202,8 +1213,10 @@ public class ConversationActivity extends Activity {
         return dp(NPC_LIST_MARGIN_DP + NPC_THUMB_WIDTH_DP + NPC_SCROLLBAR_DP + 2);
     }
 
-    // Every thumbnail: a tap makes that figure adjustable again (yellow border while it is), its X removes only it.
-    private View npcThumb(android.graphics.Bitmap picture, long id, int viewCount, boolean current) {
+    // Every thumbnail: a tap makes that figure adjustable again (yellow border while it is), its X removes only it, and
+    // on a placed figure the eye in the bottom left corner hides or shows it (hidden: crossed-out eye, picture dimmed).
+    // hidden: null for a figure not placed yet, which has no eye.
+    private View npcThumb(android.graphics.Bitmap picture, long id, int viewCount, Boolean hidden, boolean current) {
         FrameLayout holder = new FrameLayout(this);
         GradientDrawable backing = new GradientDrawable();
         backing.setColor(CameraSwitchButton.SEE_THROUGH);
@@ -1214,7 +1227,9 @@ public class ConversationActivity extends Activity {
         thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
         thumb.setPadding(dp(5), dp(5), dp(5), dp(5));
         thumb.setImageBitmap(picture);
-        thumb.setContentDescription(current ? "Figure being adjusted" : "Figure, tap to adjust it");
+        boolean dimmed = Boolean.TRUE.equals(hidden);
+        thumb.setContentDescription(dimmed ? "Hidden figure" : current ? "Figure being adjusted" : "Figure, tap to adjust it");
+        thumb.setAlpha(dimmed ? NPC_HIDDEN_ALPHA : 1f);
         thumb.setOnClickListener(view -> adjustFigure(id));
         holder.addView(thumb, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         TextView discard = text("\u2715", 12, Color.WHITE);
@@ -1225,29 +1240,56 @@ public class ConversationActivity extends Activity {
         discard.setBackground(dot);
         discard.setContentDescription("Remove this figure");
         discard.setOnClickListener(view -> removeOneFigure(id));
-        holder.addView(discard, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP | Gravity.END));
+        holder.addView(discard, new FrameLayout.LayoutParams(dp(NPC_THUMB_BUTTON_DP), dp(NPC_THUMB_BUTTON_DP), Gravity.TOP | Gravity.END));
         if (picture != null && viewCount > 1) {
-            addViewsBadge(holder, viewCount);
+            addViewsBadge(holder, viewCount, dimmed);
         } else if (picture == null && NpcStage.shared.buildPercent() >= 0) {
             addBuildProgress(holder);
+        }
+        if (hidden != null) {
+            addEyeButton(holder, id, hidden);
         }
         return holder;
     }
 
-    // A 3D figure's thumbnail (layout C1): "3D \u00b7 N" at its bottom, N its views; 2D figures keep their look.
-    private void addViewsBadge(FrameLayout holder, int viewCount) {
-        TextView badge = text(VIEWS_BADGE + viewCount, 9, Color.BLACK);
+    // The eye in a placed figure's thumbnail's bottom left corner: a dark dot like the X with an eye (shown) or a
+    // crossed-out eye (hidden); a tap hides or shows the figure. Its touch area is the corner around the dot.
+    private void addEyeButton(FrameLayout holder, long id, boolean hidden) {
+        FrameLayout touch = new FrameLayout(this);
+        touch.setContentDescription(hidden ? "Show this figure" : "Hide this figure");
+        touch.setOnClickListener(view -> NpcStage.shared.toggleHidden(id));
+        FrameLayout dot = new FrameLayout(this);
+        GradientDrawable look = new GradientDrawable();
+        look.setShape(GradientDrawable.OVAL);
+        look.setColor(0xE0000000);
+        dot.setBackground(look);
+        GlyphView eye = new GlyphView(this);
+        eye.setGlyph(hidden ? GlyphView.Glyph.EYE_OFF : GlyphView.Glyph.EYE);
+        eye.setColour(Color.WHITE);
+        eye.setBackdrop(Color.BLACK);
+        dot.addView(eye, new FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER));
+        touch.addView(dot, new FrameLayout.LayoutParams(dp(NPC_THUMB_BUTTON_DP), dp(NPC_THUMB_BUTTON_DP), Gravity.BOTTOM | Gravity.START));
+        holder.addView(touch, new FrameLayout.LayoutParams(dp(NPC_EYE_TOUCH_WIDTH_DP), dp(NPC_EYE_TOUCH_HEIGHT_DP), Gravity.BOTTOM | Gravity.START));
+    }
+
+    // A 3D figure's thumbnail (layout C1): "3D\u00b7N" in its bottom right corner, N its views, clear of the eye in the
+    // bottom left; 2D figures keep their look.
+    private void addViewsBadge(FrameLayout holder, int viewCount, boolean dimmed) {
+        TextView badge = text(VIEWS_BADGE + viewCount, 8, Color.BLACK);
         badge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         badge.setGravity(Gravity.CENTER);
-        badge.setPadding(dp(4), 0, dp(4), 0);
+        badge.setSingleLine(true);
+        badge.setPadding(dp(2), 0, dp(2), 0);
+        badge.setAlpha(dimmed ? 0.6f : 1f);
         GradientDrawable chip = new GradientDrawable();
         chip.setColor(PANE_RING);
         chip.setCornerRadius(dp(6));
         badge.setBackground(chip);
         badge.setContentDescription("3D figure, " + viewCount + " views");
         FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        place.bottomMargin = dp(3);
+            Gravity.BOTTOM | Gravity.END);
+        place.bottomMargin = dp(5);
+        place.setMarginEnd(dp(3));
         holder.addView(badge, place);
     }
 
@@ -1341,7 +1383,7 @@ public class ConversationActivity extends Activity {
         List<android.graphics.Bitmap> pictures = stage.trayPictures();
         boolean listed = !pictures.isEmpty();
         npcTray.setVisibility(listed ? View.VISIBLE : View.GONE);
-        showNpcThumbs(pictures, stage.trayIds(), stage.trayViewCounts(), stage.trayCurrent());
+        showNpcThumbs(pictures, stage.trayIds(), stage.trayViewCounts(), stage.trayHidden(), stage.trayCurrent());
         npcText.setText(message);
         npcText.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
         FrameLayout.LayoutParams textPlace = (FrameLayout.LayoutParams) npcText.getLayoutParams();
@@ -1361,14 +1403,16 @@ public class ConversationActivity extends Activity {
     }
 
     // The thumbnails are built again only when the figures or the current one change; a new one scrolls into view.
-    private void showNpcThumbs(List<android.graphics.Bitmap> pictures, List<Long> ids, List<Integer> viewCounts, int current) {
-        if (pictures.equals(shownThumbs) && ids.equals(shownIds) && viewCounts.equals(shownViewCounts) && current == shownCurrent) {
+    private void showNpcThumbs(List<android.graphics.Bitmap> pictures, List<Long> ids, List<Integer> viewCounts, List<Boolean> hidden, int current) {
+        if (pictures.equals(shownThumbs) && ids.equals(shownIds) && viewCounts.equals(shownViewCounts) && hidden.equals(shownHidden)
+            && current == shownCurrent) {
             return;
         }
         boolean added = pictures.size() > shownThumbs.size();
         shownThumbs = pictures;
         shownIds = ids;
         shownViewCounts = viewCounts;
+        shownHidden = hidden;
         shownCurrent = current;
         npcThumbs.removeAllViews();
         buildBarFill = null;
@@ -1378,7 +1422,7 @@ public class ConversationActivity extends Activity {
             if (i > 0) {
                 place.topMargin = dp(6);
             }
-            npcThumbs.addView(npcThumb(pictures.get(i), ids.get(i), viewCounts.get(i), i == current), place);
+            npcThumbs.addView(npcThumb(pictures.get(i), ids.get(i), viewCounts.get(i), hidden.get(i), i == current), place);
         }
         if (added) {
             npcTray.post(() -> npcTray.fullScroll(View.FOCUS_DOWN));

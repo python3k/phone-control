@@ -564,7 +564,7 @@ How to use it:
    trimmed to its edges. The figure list down the pane's left edge shows one thumbnail per figure in the order they
    were attached (the order never changes when a figure is moved, picked or fixed); when it is taller than the pane it
    scrolls up and down with a thin yellow bar, and it never covers the button column on the right. Every thumbnail has
-   a small X; the figure being cut out, waiting or being placed has a yellow border. The tray's chip, at the bottom
+   a small X (top right), and once the figure is placed an eye (bottom left, see 9); the figure being cut out, waiting or being placed has a yellow border. The tray's chip, at the bottom
    right of the list, reads "Cutting out...". At the same moment AR starts by itself: the small "AR" at the pane's top right turns green
    (it reads "AR · GPU", with GPU in blue, while the graphics chip draws the picture, and "AR · CPU", with CPU in grey,
    on the processor path; it follows a fallback from GPU to CPU) and the chip at the top left (right of the list) reads "AR starting — move the phone slowly".
@@ -615,6 +615,16 @@ How to use it:
    While a figure waits to be placed or is being cut out, the tap does nothing and the tray chip reads "Place or remove
    the waiting figure first" for 2 s. A thumbnail's X removes only that figure (its anchor too); on the one being cut
    out or waiting, it discards it. There is no undo or redo: editing is per figure.
+   Hiding a figure: a placed figure's thumbnail has a small eye in its bottom left corner, a dark dot the size of the
+   X. A tap hides the figure: it is no longer drawn (views, live mesh or splat, its shadow and outline), a twist or a
+   tap no longer finds it, and occlusion does not count it, but it is not removed: its anchor, height, lean and turn
+   stay, and its mesh and views carry on in the background. The eye then shows crossed out and the thumbnail is
+   dimmed; a tap on the eye shows the figure again in the same place and shape. Hiding the figure being adjusted fixes
+   it first; a tap on a hidden figure's thumbnail does not make it adjustable but reads "Hidden: tap its eye to show
+   it" for 2 s. The touch area of the eye reaches a little past the dot into the corner (28 x 32 dp, so the rest of the
+   thumbnail still selects the figure). Hidden figures stay hidden until shown again or removed; like the figures, this
+   is never saved. `pcphone npc hide N` and `pcphone npc show N` do the same for the figure with id N (`npc_ids` and
+   `npc_hidden` in `pcphone npc status`).
 10. The eraser (an eraser block over a short line, on a red tinted circle, "Remove all figures") is the last button of
    the pane's column, after full screen, and shows only while a figure exists (waiting, being placed or fixed). A tap
    removes all figures at once (their anchors too, and a running cut-out); the tray chip reads "All figures removed"
@@ -641,7 +651,7 @@ How to use it:
     camera turns off, the conversation changes or the keyboard shows. It is only a layout change: the camera, AR and
     the figures carry on.
 
-Ways to remove figures: the eraser (all), a thumbnail's X (that figure), `pcphone npc clear` (all), and closing the
+Ways to remove figures: the eraser (all, hidden ones too), a thumbnail's X (that figure), `pcphone npc clear` (all), and closing the
 camera: the camera turning off, the conversation pane's camera closing (also while the floating camera stays), the
 conversation or session changing and the app quitting wipe all figures. Everything lives in memory only: no figure or
 cut-out is written to a file or to the preferences (only `pcphone npc height` keeps the starting height).
@@ -675,7 +685,8 @@ How it works:
   `npc moved` for the final spot, `npc height id=N m=H (pinch)`, `npc lean id=N deg=D (twist)`,
   `npc rotated id=N yaw=DEG (twist)` (a fixed figure turned around its vertical axis, `FigureYaw`), `npc fixed`,
   `npc fixed id=N (new picture)`, `npc fixed id=N (another figure picked)`, `npc adjust id=N (thumbnail)`,
-  `npc removed id=N (thumbnail X)` and `npc removed all: N (eraser)`.
+  `npc removed id=N (thumbnail X)`, `npc removed all: N (eraser)`, `npc hidden id=N` and `npc shown id=N` (the eye on
+  a thumbnail, with `npc fixed id=N (hidden)` when the figure being adjusted is hidden).
 - Several figures: `NpcStage` keeps the placed figures (each with the world point its anchor was made at), at most
   one waiting and at most one movable. Ids are handed out one up at each attach, and the list sorts by id
   (`NpcMath.attachOrder`), so its order is the attach order whatever happens to the map. `select(id)` makes a placed
@@ -899,7 +910,7 @@ How it works:
 - Transient: the waiting figure and the placed ones go when the conversation changes, the app quits, the camera
   turns off or the conversation pane's camera closes; placed ones also go whenever AR ends.
 
-Commands: `pcphone npc status|clear|height M` (`height` sets the height new figures start with, 0.1 to 10 m).
+Commands: `pcphone npc status|clear|height M|hide N|show N` (`height` sets the height new figures start with, 0.1 to 10 m; `hide N` and `show N` hide or show the placed figure with id N, as its eye does).
 Status fields: `npc_pending`, `npc_placed`, `npc_cutout_ms` (also in `pcphone status`), plus `npc_figures` (all
 figures: placed and waiting), `npc_height_m` (the
 height of the figure being placed, else of the latest placed one, else the starting height), `npc_default_height_m`
@@ -930,7 +941,8 @@ turned into a 3D one inside the app.
   taller than 1024 px and cut out with the same U2-Net cut-out as the attach button (a picture that already has real
   transparency keeps its own cut-out), then all views share one frame: the same figure height, the feet (lowest
   opaque row) on the bottom row and the centre of the opaque area in the middle. The sources are freed as they are
-  cut. A finished 3D figure's thumbnail reads "3D · N", N its views; 2D figures look as before.
+  cut. A finished 3D figure's thumbnail reads "3D·N" in its bottom right corner (clear of the eye in the bottom left),
+  N its views; 2D figures look as before.
 - Seen in AR: from the camera's direction around the figure (angle around and height over its eye line), the two
   nearest views on the sphere around it are cross-faded, weighted by distance, in both the graphics-chip and the
   processor drawing, so walking around or looking from above never jumps. Where no picture is near the camera's

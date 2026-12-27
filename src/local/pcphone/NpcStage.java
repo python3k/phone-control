@@ -33,10 +33,11 @@ import java.util.concurrent.Executors;
 // thumbnail makes it movable again (the one movable before is fixed where it stands), its X removes only that figure,
 // and the eraser wipes all. A long press does nothing. A figure waiting or placed asks the camera for AR by itself.
 // While no figure is movable, a two-finger twist on (or near) a placed figure turns it around its vertical axis
-// (FigureYaw); the turn stays with the figure, also when it is moved later.
+// (FigureYaw); the turn stays with the figure, also when it is moved later. The eye on a placed figure's thumbnail hides
+// it (FigureVisibility) without removing it: it keeps its place and shape and comes back as it was when shown again.
 // Nothing here reaches the AI or the disk: it goes when the conversation or session ends, the camera turns off or the
 // pane closes, and (for placed ones) when AR ends. Main thread only, except the status getters,
-// sprites(), blendFor(), heightFor(), leanFor() and outlined().
+// sprites(), blendFor(), heightFor(), leanFor(), hiddenNow() and outlined().
 final class NpcStage {
 
     enum State { IDLE, CUTTING, READY, PLACING, FAILED }
@@ -128,6 +129,7 @@ final class NpcStage {
     static final String GUESSED_SOURCE = "approx";
     static final String REMOVED_TEXT = "All figures removed";
     static final String WAITING_FIRST_TEXT = "Place or remove the waiting figure first";
+    static final String HIDDEN_TEXT = "Hidden: tap its eye to show it";
     private static final long NONE = 0;
     // Older builds kept each cut-out here; nothing reads it, so it is only removed.
     private static final String OLD_CACHE_FOLDER = "npc";
@@ -135,6 +137,9 @@ final class NpcStage {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Map<Long, Placed> placed = new LinkedHashMap<>();
+    private final FigureVisibility visibility = new FigureVisibility();
+    private volatile String hiddenIdsNow = "";
+    private volatile String figureIdsNow = "";
     private volatile Map<Long, Placed> placedNow = new LinkedHashMap<>();
     private final List<Runnable> listeners = new ArrayList<>();
     private Context context;
@@ -261,6 +266,64 @@ final class NpcStage {
         return counts;
     }
 
+    // Behind each of trayIds(): true when that placed figure is hidden, false when it shows, null for a figure not placed
+    // yet (cut out, built or waiting), which has no eye.
+    List<Boolean> trayHidden() {
+        List<Boolean> hiddenOnes = new ArrayList<>();
+        for (Long id : NpcMath.attachOrder(placed.keySet())) {
+            hiddenOnes.add(visibility.hidden(id));
+        }
+        if (pending != null || state == State.CUTTING) {
+            hiddenOnes.add(null);
+        }
+        return hiddenOnes;
+    }
+
+    boolean hidden(long id) {
+        return visibility.hidden(id);
+    }
+
+    // For the GL drawing on the AR thread: true while a placed figure is hidden.
+    boolean hiddenNow(long id) {
+        return visibility.hiddenNow(id);
+    }
+
+    // The eye on a placed figure's thumbnail (and npc hide|show N): hidden, the figure is not drawn nor grabbed, but
+    // keeps its anchor, height, lean and turn, and its views and mesh go on in the background; shown, it is back as it
+    // was. Hiding the adjustable figure fixes it first. False when the id is not a placed figure.
+    boolean setHidden(long id, boolean hide) {
+        if (!placed.containsKey(id)) {
+            return false;
+        }
+        if (!visibility.set(id, hide)) {
+            return true;
+        }
+        AppLog.info("npc " + (hide ? "hidden" : "shown") + " id=" + id);
+        if (hide && placing() && movableId == id) {
+            AppLog.info("npc fixed id=" + id + " (hidden)");
+            endGestures();
+            generation++;
+            forgetMovable();
+            show(State.IDLE, "");
+        } else {
+            changed();
+        }
+        return true;
+    }
+
+    boolean toggleHidden(long id) {
+        return setHidden(id, !visibility.hidden(id));
+    }
+
+    // Status: the ids of the placed figures in attach order ("1,2,4") and of the hidden ones among them ("2").
+    String figureIdsText() {
+        return figureIdsNow;
+    }
+
+    String hiddenIdsText() {
+        return hiddenIdsNow;
+    }
+
     // The 3D build's progress (0 to 100) while one runs, else -1.
     int buildPercent() {
         return buildPercentNow;
@@ -340,7 +403,7 @@ final class NpcStage {
         if (!placed.containsKey(id)) {
             return false;
         }
-        if (pending != null || state == State.CUTTING) {
+        if (pending != null || state == State.CUTTING || visibility.hidden(id)) {
             return false;
         }
         if (placing() && movableId == id) {
@@ -819,7 +882,7 @@ final class NpcStage {
     // the camera's direction around it, cross-faded), or null when it is not placed.
     NpcFigure.Blend blendFor(long id, float[] feet, float[] camera) {
         Placed one = placedNow.get(id);
-        return one == null ? null : blendOf(one, feet, camera);
+        return one == null || visibility.hiddenNow(id) ? null : blendOf(one, feet, camera);
     }
 
     private static NpcFigure.Blend blendOf(Placed one, float[] feet, float[] camera) {
@@ -851,7 +914,7 @@ final class NpcStage {
         for (int i = shown.size() - 1; i >= 0; i--) {
             Sprite sprite = shown.get(i);
             float[] corners = ArGlRenderer.spriteOnSurface(sprite.billboard, sprite.widthPerHeight(), sprite.leanDegrees, sprite.footShift, fit);
-            if (corners != null && NpcMath.coversNear(corners, x, y, margin) && placed.containsKey(sprite.id)) {
+            if (corners != null && NpcMath.coversNear(corners, x, y, margin) && placed.containsKey(sprite.id) && !visibility.hidden(sprite.id)) {
                 return sprite.id;
             }
         }
@@ -867,7 +930,7 @@ final class NpcStage {
     // A two-finger twist on a placed figure: it turns around its vertical axis; no views are rendered again.
     void setTurn(long id, double degrees) {
         Placed one = placed.get(id);
-        if (one == null) {
+        if (one == null || visibility.hidden(id)) {
             return;
         }
         one.turnDegrees = FigureYaw.wrap360(degrees);
@@ -913,7 +976,8 @@ final class NpcStage {
         return id == outlinedNow;
     }
 
-    // The placed NPCs as this AR frame shows them, farthest first, each with the views nearest the camera's direction.
+    // The placed NPCs as this AR frame shows them, farthest first, each with the views nearest the camera's direction;
+    // hidden ones are left out, so neither the drawing, its shadows and outline nor figureAt sees them.
     List<Sprite> sprites(ArView view) {
         List<Sprite> sprites = new ArrayList<>();
         Map<Long, Placed> now = placedNow;
@@ -923,7 +987,7 @@ final class NpcStage {
         float[] camera = ArMath.translation(view.pose);
         for (Long id : NpcMath.farthestFirst(view.npcs, camera)) {
             Placed one = now.get(id);
-            if (one == null) {
+            if (one == null || visibility.hiddenNow(id)) {
                 continue;
             }
             float[] feet = view.npcs.get(id);
@@ -1091,6 +1155,14 @@ final class NpcStage {
         currentHeightNow = placed.containsKey(current) ? placed.get(current).heightM : heightM;
         currentLeanNow = placed.containsKey(current) ? placed.get(current).leanDegrees : 0;
         figuresNow = placed.size() + (pending != null ? 1 : 0);
+        visibility.keepOnly(placed.keySet());
+        List<Long> placedIds = NpcMath.attachOrder(placed.keySet());
+        StringBuilder ids = new StringBuilder();
+        for (Long id : placedIds) {
+            ids.append(ids.length() == 0 ? "" : ",").append(id);
+        }
+        figureIdsNow = ids.toString();
+        hiddenIdsNow = visibility.text(placedIds);
         if (state != State.CUTTING) {
             buildingId = NONE;
             buildPercentNow = -1;
