@@ -122,6 +122,12 @@ final class NpcFigure {
         return viewCount() > 1 ? "views" : "2d";
     }
 
+    // A 3D figure: a mesh or splat, or more than one view (as the thumbnail's 3D badge counts them). Only a 3D figure
+    // turns (turn handle, two-finger twist); a 2D figure is one flat cut-out.
+    boolean threeD() {
+        return mesh != null || viewCount() > 1;
+    }
+
     // True while the views of the other sides are not drawn yet.
     boolean viewsPending() {
         return !complete;

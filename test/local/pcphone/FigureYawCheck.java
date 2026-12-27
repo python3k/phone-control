@@ -129,7 +129,7 @@ public final class FigureYawCheck {
         expect("the end is logged", true, body(page, "private void pinchEnd()").contains("NpcStage.shared.turnDone(figureYaw.id(), \"twist\");"));
     }
 
-    // The turn arrows on a thumbnail: a press and sideways drag turns that figure, placed or fixed.
+    // The yellow turn handle beside the placing dot: a press and sideways slide turns a 3D figure being placed.
     private static void turnButton() {
         near("no drag, no turn", 30, FigureYaw.yawForDrag(30, 0, 1080));
         near("a full width to the right is one turn", 30, FigureYaw.yawForDrag(30, 1080, 1080));
@@ -142,26 +142,43 @@ public final class FigureYawCheck {
         double twisted = twist.yawFor(100);
         near("same direction as the twist: clockwise lowers the yaw", 300, twisted);
         String page = read("src/local/pcphone/ConversationActivity.java");
-        String thumb = body(page, "private View npcThumb(");
-        expect("on shown placed figures' thumbnails only", true, thumb.contains("if (Boolean.FALSE.equals(hidden)) {\n            addTurnButton(holder, id);"));
-        String button = body(page, "private void addTurnButton(");
-        expect("circular arrows on a dark dot like the X and the eye", true, button.contains("arrows.setGlyph(GlyphView.Glyph.TURN_FIGURE);")
-            && button.contains("look.setColor(0xE0000000);") && button.contains("dp(NPC_THUMB_BUTTON_DP), dp(NPC_THUMB_BUTTON_DP), Gravity.TOP | Gravity.START"));
-        expect("in the free top left corner", true, button.contains("dp(NPC_CORNER_TOUCH_WIDTH_DP), dp(NPC_CORNER_TOUCH_HEIGHT_DP), Gravity.TOP | Gravity.START"));
-        expect("the two left corners do not overlap and leave room for the X", true, 2 * 32 <= 64 && 28 + 22 <= 52
-            && page.contains("NPC_CORNER_TOUCH_WIDTH_DP = 28;") && page.contains("NPC_CORNER_TOUCH_HEIGHT_DP = 32;"));
-        expect("turns that figure", true, button.contains("turnButtonTouch(view, motion, id)"));
-        expect("off the Fix here row", false, page.contains("npcFixRow"));
-        String touch = body(page, "private boolean turnButtonTouch(");
-        expect("the list never scrolls instead", true, touch.contains("button.getParent().requestDisallowInterceptTouchEvent(true);"));
-        expect("turns that figure, placed or fixed", true, touch.contains("buttonTurnId = id;") && touch.contains("stage.setTurn(buttonTurnId, yaw);")
-            && !touch.contains("placing()"));
-        expect("live from the press, by the screen width", true,
-            touch.contains("FigureYaw.yawForDrag(buttonTurnStartYaw, drag, getResources().getDisplayMetrics().widthPixels)"));
-        expect("never moves the figure", false, touch.contains("dragTo(") || touch.contains("moveTo(") || touch.contains("placeAt("));
-        expect("takes the whole touch, so neither the thumbnail nor the picture sees it", false, touch.contains("return false;"));
-        expect("logged on release", true, touch.contains("stage.turnDone(buttonTurnId, \"button\");"));
-        expect("a hidden figure does not turn", true, body(read("src/local/pcphone/NpcStage.java"), "void setTurn(long id, double degrees)").contains("visibility.hidden(id)"));
+        expect("no turn arrows on the thumbnails any more", false, page.contains("addTurnButton") || page.contains("NPC_CORNER_TOUCH"));
+        String stage = read("src/local/pcphone/NpcStage.java");
+        expect("only placed, shown 3D figures turn", true, body(stage, "boolean turnable(long id)").contains("one != null && !visibility.hidden(id) && one.figure.threeD()"));
+        expect("3D: a mesh or splat, or more than one view", true, body(read("src/local/pcphone/NpcFigure.java"), "boolean threeD()").contains("return mesh != null || viewCount() > 1;"));
+        expect("a 2D figure never turns, by any path", true, body(stage, "void setTurn(long id, double degrees)").contains("if (one == null || !turnable(id)) {"));
+        expect("the twist finds only 3D figures", true, body(stage, "long figureAt(").contains("&& turnable(sprite.id)"));
+        expect("the sprite says whether it turns", true, body(stage, "List<Sprite> sprites(ArView view)").contains("one.figure.threeD()"));
+        // The handle beside the dot: right of it by default, left only when it would leave the picture.
+        float density = 3;
+        float distance = PlacingDot.TURN_HANDLE_DISTANCE_DP * density;
+        near("right of the dot", 500 + distance, PlacingDot.turnHandleX(500, density, 0, 1080));
+        near("left of the dot near the right edge", 1070 - distance, PlacingDot.turnHandleX(1070, density, 0, 1080));
+        near("right again when neither side fits", 30 + distance, PlacingDot.turnHandleX(30, density, 0, 80));
+        double dotRadius = PlacingDot.SIZE_DP / 2;
+        expect("a gap of about one dot radius: 2.5 to 3 radii centre to centre", true,
+            PlacingDot.TURN_HANDLE_DISTANCE_DP >= 2.5 * dotRadius && PlacingDot.TURN_HANDLE_DISTANCE_DP <= 3 * dotRadius);
+        expect("a 48 dp target", true, PlacingDot.TURN_TOUCH_DP * 2 >= 48);
+        expect("a press on the handle takes it", true, PlacingDot.onTurnHandle(560, 400, 560 + 20, 400 + 20, density));
+        expect("a press far from it does not", false, PlacingDot.onTurnHandle(560, 400, 560 + 100, 400, density));
+        String dot = read("src/local/pcphone/PlacingDot.java");
+        expect("the same dot, by the same code, with arrows", true, body(dot, "void drawTurnHandle(").contains("draw(canvas, x, y, false);")
+            && body(dot, "void drawTurnHandle(").contains("FocusRing.COLOUR") && body(dot, "void drawTurnHandle(").contains("HALO"));
+        String layer = read("src/local/pcphone/DrawingLayer.java");
+        String draw = body(layer, "private void drawContent(");
+        expect("drawn with the dot, at its height, only for a 3D figure", true, draw.contains("if (movable.turnable) {")
+            && draw.contains("placingDot.drawTurnHandle(canvas, handleX, dotY);") && draw.indexOf("placingDot.draw(canvas") < draw.indexOf("drawTurnHandle("));
+        expect("forgotten when it does not show", true, draw.indexOf("turnHandleId = 0;") < draw.indexOf("if (fit == null"));
+        expect("hit test only while drawn", true, body(layer, "long turnHandleAt(").contains("turnHandleId != 0 && PlacingDot.onTurnHandle("));
+        String touch = body(page, "private void touchOnPicture(");
+        expect("a press on the handle takes the whole touch", true, touch.indexOf("handleTurnId = cameraDrawing.turnHandleAt(motion.getX(), motion.getY());") >= 0
+            && touch.indexOf("turnByHandle(motion);\n            return;") < touch.indexOf("switch (motion.getActionMasked())"));
+        String turn = body(page, "private void turnByHandle(");
+        expect("never moves, drags or picks a figure", false, turn.contains("dragTo(") || turn.contains("moveTo(") || turn.contains("placeAt(") || turn.contains("select(") || turn.contains("tapOnPicture("));
+        expect("the drag's touch slop", true, turn.contains("getScaledTouchSlop()"));
+        expect("live from the press, by the screen width", true, turn.contains("FigureYaw.yawForDrag(handleTurnStartYaw, slide, getResources().getDisplayMetrics().widthPixels)")
+            && turn.contains("stage.setTurn(handleTurnId, yaw);"));
+        expect("logged on release", true, turn.contains("stage.turnDone(handleTurnId, \"handle\");"));
     }
 
     private static void near(String name, double wanted, double actual) {

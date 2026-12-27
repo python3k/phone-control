@@ -6,6 +6,8 @@ import android.graphics.Paint;
 // The yellow dot at the feet of the figure being placed: a small ring in the focus ring's yellow with a dark halo and a
 // filled centre when it stands on a surface ARCore found; thin, dimmed and hollow when no surface was found and the
 // distance is a guess. The overlay draws it in both drawing paths (CPU and GPU), on the feet as each AR frame shows them.
+// Beside it, for a 3D figure, the turn handle: the same dot (same ring, halo and centre, drawn by the same code) with two
+// curved arrows around it, at the same height, to the right unless that would leave the picture.
 final class PlacingDot {
 
     static final float SIZE_DP = 14;
@@ -15,6 +17,15 @@ final class PlacingDot {
     static final float CENTRE_DP = 2.5f;
     static final int HALO = 0x66000000;
     static final int GUESSED_ALPHA = 140;
+    // The turn handle: its centre this far from the dot's centre (about 3 dot radii, so a gap of about one radius
+    // between them); tune here after trying it on the phone.
+    static final float TURN_HANDLE_DISTANCE_DP = 20;
+    // Its curved arrows: their radius from the handle's centre, their stroke, their arrowheads.
+    static final float TURN_ARC_RADIUS_DP = 9.5f;
+    static final float TURN_ARC_DP = 1.6f;
+    static final float TURN_HEAD_DP = 2.4f;
+    // A press this close to the handle's centre takes it (a 48 dp target; the dot itself has none: a drag anywhere moves).
+    static final float TURN_TOUCH_DP = 24;
 
     private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -42,5 +53,57 @@ final class PlacingDot {
         if (!guessed) {
             canvas.drawCircle(x, y, CENTRE_DP * density, centre);
         }
+    }
+
+    // The turn handle: the dot as it stands on a surface, and two curved arrows around it, above and below (so they
+    // stay clear of the dot beside it), pointing clockwise, in the same yellow over the same dark halo.
+    void drawTurnHandle(Canvas canvas, float x, float y) {
+        draw(canvas, x, y, false);
+        float radius = TURN_ARC_RADIUS_DP * density;
+        android.graphics.RectF around = new android.graphics.RectF(x - radius, y - radius, x + radius, y + radius);
+        for (int pass = 0; pass < 2; pass++) {
+            boolean shade = pass == 0;
+            ring.setAlpha(255);
+            Paint arc = shade ? halo : ring;
+            float width = TURN_ARC_DP * density + (shade ? 2 * HALO_DP * density : 0);
+            arc.setStrokeWidth(width);
+            arc.setColor(shade ? HALO : FocusRing.COLOUR);
+            arc.setStrokeCap(Paint.Cap.ROUND);
+            for (float start : new float[] {215f, 35f}) {
+                float sweep = 95f;
+                canvas.drawArc(around, start, sweep, false, arc);
+                double end = Math.toRadians(start + sweep);
+                float cos = (float) Math.cos(end);
+                float sin = (float) Math.sin(end);
+                float px = x + radius * cos;
+                float py = y + radius * sin;
+                float head = TURN_HEAD_DP * density + (shade ? HALO_DP * density : 0);
+                android.graphics.Path tip = new android.graphics.Path();
+                tip.moveTo(px - sin * head * 1.3f, py + cos * head * 1.3f);
+                tip.lineTo(px + cos * head, py + sin * head);
+                tip.lineTo(px - cos * head, py - sin * head);
+                tip.close();
+                centre.setColor(shade ? HALO : FocusRing.COLOUR);
+                canvas.drawPath(tip, centre);
+            }
+            arc.setStrokeCap(Paint.Cap.BUTT);
+        }
+        centre.setColor(FocusRing.COLOUR);
+    }
+
+    // Where the turn handle's centre goes across: TURN_HANDLE_DISTANCE_DP right of the dot, or left of it when its
+    // arrows would pass right (view pixels; left and right: the visible picture's edges).
+    static float turnHandleX(float dotX, float density, float left, float right) {
+        float distance = TURN_HANDLE_DISTANCE_DP * density;
+        float reach = (TURN_ARC_RADIUS_DP + TURN_HEAD_DP) * density;
+        if (dotX + distance + reach <= right || dotX - distance - reach < left) {
+            return dotX + distance;
+        }
+        return dotX - distance;
+    }
+
+    // True when a press at (x, y) takes the handle at (handleX, handleY).
+    static boolean onTurnHandle(float x, float y, float handleX, float handleY, float density) {
+        return Math.hypot(x - handleX, y - handleY) <= TURN_TOUCH_DP * density;
     }
 }

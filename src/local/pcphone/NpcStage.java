@@ -33,7 +33,8 @@ import java.util.concurrent.Executors;
 // thumbnail makes it movable again (the one movable before is fixed where it stands), its X removes only that figure,
 // and the eraser wipes all. A long press does nothing. A figure waiting or placed asks the camera for AR by itself.
 // While no figure is movable, a two-finger twist on (or near) a placed figure turns it around its vertical axis
-// (FigureYaw); a press and sideways drag on the arrows in a figure's thumbnail turns it the same way, placed or fixed.
+// (FigureYaw); while a 3D figure is movable, a press and sideways slide on the yellow turn handle beside its placing dot
+// turns it the same way. Only 3D figures turn.
 // The turn stays with the figure, also when it is moved later. The eye on a placed figure's thumbnail hides
 // it (FigureVisibility) without removing it: it keeps its place and shape and comes back as it was when shown again.
 // Nothing here reaches the AI or the disk: it goes when the conversation or session ends, the camera turns off or the
@@ -59,10 +60,13 @@ final class NpcStage {
         // The feet trim of the first view (NpcFeet.shift), across counted in the width of the rectangle drawn
         // (widthPerHeight), so every view moves the same distance and stays on the same feet.
         final double[] footShift;
+        // A 3D figure (NpcFigure.threeD): the placing dot gets the turn handle beside it.
+        final boolean turnable;
 
         Sprite(long id, NpcMath.Billboard billboard, NpcFigure.Blend blend, boolean tracking, boolean movable, double leanDegrees, boolean guessed,
-               NpcGround.ProjectedShadow shadow, double[] footShift) {
+               NpcGround.ProjectedShadow shadow, double[] footShift, boolean turnable) {
             this.id = id;
+            this.turnable = turnable;
             this.billboard = billboard;
             this.picture = blend.first.picture;
             this.second = blend.second.picture;
@@ -124,7 +128,7 @@ final class NpcStage {
     static final String UNAVAILABLE_TEXT = "AR not available: ";
     static final String PLACING_TEXT = "Placing\u2026";
     static final String NOT_MOVED_TEXT = "Could not move: ";
-    static final String MOVE_HINT = "Tap or drag to move the dot, pinch to resize, twist to lean, then Fix here; drag the arrows on its thumbnail to turn it";
+    static final String MOVE_HINT = "Tap or drag to move the dot, pinch to resize, twist to lean, then Fix here (a 3D figure: slide the arrows by the dot to turn it)";
     static final String GUESSED_TEXT = "No surface under the dot: distance guessed";
     // ArVision.placeNpc's source when neither the hit test nor the depth image found a surface.
     static final String GUESSED_SOURCE = "approx";
@@ -904,8 +908,9 @@ final class NpcStage {
         return one == null ? 0 : FigureYaw.facing(one.frontAzimuth, one.turnDegrees);
     }
 
-    // The placed figure that is drawn at or near this point of the view (nearest first), or 0 when none; fit: the
-    // pane's picture rectangle, margin: view pixels around each figure. Main thread, for a two-finger twist.
+    // The placed 3D figure that is drawn at or near this point of the view (nearest first), or 0 when none; fit: the
+    // pane's picture rectangle, margin: view pixels around each figure. Main thread, for a two-finger twist, which turns
+    // only 3D figures (a flat 2D cut-out has no sides to show).
     long figureAt(PictureFit fit, float x, float y, float margin) {
         ArView view = CameraService.arView();
         if (fit == null || view == null) {
@@ -915,11 +920,17 @@ final class NpcStage {
         for (int i = shown.size() - 1; i >= 0; i--) {
             Sprite sprite = shown.get(i);
             float[] corners = ArGlRenderer.spriteOnSurface(sprite.billboard, sprite.widthPerHeight(), sprite.leanDegrees, sprite.footShift, fit);
-            if (corners != null && NpcMath.coversNear(corners, x, y, margin) && placed.containsKey(sprite.id) && !visibility.hidden(sprite.id)) {
+            if (corners != null && NpcMath.coversNear(corners, x, y, margin) && turnable(sprite.id)) {
                 return sprite.id;
             }
         }
         return NONE;
+    }
+
+    // True for a placed 3D figure that shows: only those turn (twist on a fixed one, the turn handle while placing).
+    boolean turnable(long id) {
+        Placed one = placed.get(id);
+        return one != null && !visibility.hidden(id) && one.figure.threeD();
     }
 
     // A placed figure's own turn (FigureYaw), degrees 0..360; 0 when it is not placed.
@@ -931,7 +942,7 @@ final class NpcStage {
     // A two-finger twist on a placed figure: it turns around its vertical axis; no views are rendered again.
     void setTurn(long id, double degrees) {
         Placed one = placed.get(id);
-        if (one == null || visibility.hidden(id)) {
+        if (one == null || !turnable(id)) {
             return;
         }
         one.turnDegrees = FigureYaw.wrap360(degrees);
@@ -1001,7 +1012,7 @@ final class NpcStage {
             NpcFigure.Blend blend = blendOf(one, feet, camera);
             Bitmap picture = blend.first.picture;
             sprites.add(new Sprite(id, billboard, blend, view.tracking, id == outlinedNow, one.leanDegrees, one.guessed,
-                NpcShadow.under(id, picture, feet, one.heightM, view.pose, view.model, view.turn), NpcFeet.shift(id, picture)));
+                NpcShadow.under(id, picture, feet, one.heightM, view.pose, view.model, view.turn), NpcFeet.shift(id, picture), one.figure.threeD()));
         }
         return sprites;
     }

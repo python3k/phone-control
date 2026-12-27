@@ -564,8 +564,7 @@ How to use it:
    trimmed to its edges. The figure list down the pane's left edge shows one thumbnail per figure in the order they
    were attached (the order never changes when a figure is moved, picked or fixed); when it is taller than the pane it
    scrolls up and down with a thin yellow bar, and it never covers the button column on the right. Every thumbnail has
-   a small X (top right), and once the figure is placed an eye (bottom left, see 9) and turn arrows (top left, see
-   6); the figure being cut out, waiting or being placed has a yellow border. The tray's chip, at the bottom
+   a small X (top right), and once the figure is placed an eye (bottom left, see 9); the figure being cut out, waiting or being placed has a yellow border. The tray's chip, at the bottom
    right of the list, reads "Cutting out...". At the same moment AR starts by itself: the small "AR" at the pane's top right turns green
    (it reads "AR · GPU", with GPU in blue, while the graphics chip draws the picture, and "AR · CPU", with CPU in grey,
    on the processor path; it follows a fallback from GPU to CPU) and the chip at the top left (right of the list) reads "AR starting — move the phone slowly".
@@ -577,7 +576,7 @@ How to use it:
    tracks.
 6. Placing: the new figure has a thin dashed yellow outline and a small yellow dot (a ring in the focus ring's yellow,
    about 14 dp, with a dark halo) right at its feet, the tray reads "Tap or drag to move the dot, pinch to resize, twist
-   to lean, then Fix here; drag the arrows on its thumbnail to turn it" and a red "✓ Fix here" button shows at the top
+   to lean, then Fix here (a 3D figure: slide the arrows by the dot to turn it)" and a red "✓ Fix here" button shows at the top
    centre of the pane (just below the small zoom and turn label, clear of the figure list and the button column). The dot is exactly where
    the figure stands: tap anywhere on the picture and the dot and the feet go to the surface ARCore finds under the
    finger (its hit test, else the depth image), so tapping farther up the floor puts the figure farther away; there is
@@ -594,14 +593,17 @@ How to use it:
    upright and on lying sideways (0 and plus or minus 90 degrees) within 5 degrees. Pinch and twist work in the same
    gesture, and the label then reads both, e.g. "1.7 m · 35°". The lean belongs to that figure: a drag keeps it.
    The outline turns with it.
-   Turn button: every placed figure's thumbnail has circular arrows in its top left corner (a dark dot like the X and
-   the eye). Press them and drag sideways to turn that figure around its vertical axis (which way it faces), live
-   while dragging, whether it is being placed or already fixed; a drag across the whole screen width is one full
-   turn, to the right turns it clockwise seen from above (as a clockwise twist on a fixed figure does), and the label
-   reads e.g. "turn 45°". The arrows take the whole touch: the figure does not move, no drag of the dot starts, the
-   list does not scroll and the thumbnail is not tapped (the figure is not picked); a plain tap on them does nothing.
-   The turn is the same one the twist on a fixed figure sets, so it stays after Fix here and through later moves. A
-   hidden figure's thumbnail has no arrows. The log has `npc rotated id=N yaw=DEG (button)` on release.
+   Turn handle (3D figures only): beside the yellow dot, at the same height and to its right (to its left only when
+   the right side would leave the picture), a second yellow dot with two curved arrows around it shows whenever the
+   dot shows, with a small gap between them (centre to centre about three dot radii, `PlacingDot.TURN_HANDLE_DISTANCE_DP`).
+   It is drawn by the same code as the dot, over the picture in both drawing paths. Press it and slide left or right
+   to turn the figure around its vertical axis (which way it faces), live while sliding; a slide across the whole
+   screen width is one full turn, to the right turns it clockwise seen from above (as a clockwise twist on a fixed
+   figure does), and the label reads e.g. "turn 45°". A press within 24 dp of its centre takes it, and it starts
+   after the same touch slop as a drag of the dot. The handle takes the whole touch: the figure does not move, no
+   drag of the dot, pinch or tap happens and no other figure is picked; a plain tap on it does nothing. The turn is
+   the same one the twist on a fixed figure sets, so it stays after Fix here and through later moves. A 2D figure
+   (one cut-out picture) has no handle. The log has `npc rotated id=N yaw=DEG (handle)` on release.
    A second finger ends a drag, and a pinch never turns into a drag.
 7. Tap "✓ Fix here" to fix it: it can no longer be moved, sized or leaned, a pinch zooms the camera again, the
    outline and the dot go, the yellow border leaves its thumbnail and a tap focuses the camera again (with the ring).
@@ -609,11 +611,11 @@ How to use it:
    or within 48 dp of it) and twist them; the figure turns around its vertical axis by as much as the line between
    the fingers turns, clockwise on the screen turns it clockwise seen from above, and the label reads e.g.
    "turn 45°". A dead zone of 5 degrees comes first, so a plain pinch zooms without turning; the pinch keeps zooming
-   the camera in the same gesture. It works for every placed figure: views mode (the view is picked at the camera's
+   the camera in the same gesture. It works for every placed 3D figure (a 2D cut-out does not turn): views mode (the view is picked at the camera's
    angle less the turn, no views are rendered again), live meshes (G, OBJ/PLY) and splats (their model turns). The
    turn belongs to the figure and stays through tracking updates, and a turned figure keeps facing the same way when
    it is moved later. While a figure is being placed or adjusted, a two-finger twist leans it as before instead, and a
-   one-finger drag still moves it: use the arrows on its thumbnail then, or fix it and twist. The log has
+   one-finger drag still moves it: use the turn handle beside the dot then, or fix it and twist. The log has
    `npc rotated id=N yaw=DEG (twist)` once at the end of each turn.
 8. Several figures: tap the figure button again and pick another photo to add a figure; the earlier ones stay. If a
    figure is still being placed, it is fixed where it stands first; the new one then waits, the first tap places it
@@ -694,7 +696,7 @@ How it works:
   anchor replaces the old one, which is detached. The app log has `npc placed`, `npc dragged id=N moves=M` and one
   `npc moved` for the final spot, `npc height id=N m=H (pinch)`, `npc lean id=N deg=D (twist)`,
   `npc rotated id=N yaw=DEG (twist)` (a fixed figure turned around its vertical axis, `FigureYaw`),
-  `npc rotated id=N yaw=DEG (button)` (the arrows on a thumbnail), `npc fixed`,
+  `npc rotated id=N yaw=DEG (button)` (the turn handle beside the placing dot, 3D figures), `npc fixed`,
   `npc fixed id=N (new picture)`, `npc fixed id=N (another figure picked)`, `npc adjust id=N (thumbnail)`,
   `npc removed id=N (thumbnail X)`, `npc removed all: N (eraser)`, `npc hidden id=N` and `npc shown id=N` (the eye on
   a thumbnail, with `npc fixed id=N (hidden)` when the figure being adjusted is hidden).

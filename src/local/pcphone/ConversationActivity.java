@@ -99,11 +99,10 @@ public class ConversationActivity extends Activity {
     private static final int NPC_LIST_MARGIN_DP = 6;
     private static final int NPC_SCROLLBAR_DP = 4;
     private static final int NPC_THUMB_EDGE = 0x59FFFFFF;
-    // The X, the eye and the turn arrows on a thumbnail: a dark dot this wide; the eye and the arrows have a touch area
-    // that reaches past the dot into their corner (the two corners on the left share the height).
+    // The X and the eye on a thumbnail: a dark dot this wide; the eye's touch area reaches past it into its corner.
     private static final int NPC_THUMB_BUTTON_DP = 22;
-    private static final int NPC_CORNER_TOUCH_WIDTH_DP = 28;
-    private static final int NPC_CORNER_TOUCH_HEIGHT_DP = 32;
+    private static final int NPC_EYE_TOUCH_WIDTH_DP = 28;
+    private static final int NPC_EYE_TOUCH_HEIGHT_DP = 32;
     private static final float NPC_HIDDEN_ALPHA = 0.35f;
     private static final long LONG_PRESS_MS = 500;
     private static final int PANE_BUTTON_DP = 44;
@@ -150,10 +149,11 @@ public class ConversationActivity extends Activity {
     private GlyphView fullscreenIcon;
     private final PaneFullscreen fullscreen = new PaneFullscreen();
     private TextView npcFix;
-    private long buttonTurnId;
-    private float buttonTurnFromX;
-    private double buttonTurnStartYaw;
-    private boolean buttonTurning;
+    // A press on the yellow turn handle (DrawingLayer.turnHandleAt): that figure, the press's x and its turn then.
+    private long handleTurnId;
+    private float handleTurnFromX;
+    private double handleTurnStartYaw;
+    private boolean handleTurning;
     private TextView zoomLabel;
     private final PaneZoom paneZoom = new PaneZoom();
     private final FigurePinch figurePinch = new FigurePinch();
@@ -864,47 +864,6 @@ public class ConversationActivity extends Activity {
     }
 
     // While a placed figure follows drags: a red "Fix here" pill; once fixed nothing shows.
-    // The turn button on a thumbnail: a sideways drag past the touch slop turns that figure live (FigureYaw.yawForDrag:
-    // the screen's width is one full turn, right is clockwise seen from above), placed or fixed. The button takes the
-    // whole touch and keeps the list from scrolling, so the figure never moves and the thumbnail is not tapped. The
-    // release logs the turn.
-    private boolean turnButtonTouch(View button, MotionEvent motion, long id) {
-        NpcStage stage = NpcStage.shared;
-        switch (motion.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                button.getParent().requestDisallowInterceptTouchEvent(true);
-                buttonTurnId = id;
-                buttonTurnFromX = motion.getRawX();
-                buttonTurnStartYaw = stage.turnDegrees(buttonTurnId);
-                buttonTurning = false;
-                return true;
-            case MotionEvent.ACTION_MOVE:
-                float drag = motion.getRawX() - buttonTurnFromX;
-                if (buttonTurnId == 0 || stage.hidden(buttonTurnId)) {
-                    return true;
-                }
-                if (!buttonTurning && Math.abs(drag) < android.view.ViewConfiguration.get(this).getScaledTouchSlop()) {
-                    return true;
-                }
-                buttonTurning = true;
-                double yaw = FigureYaw.yawForDrag(buttonTurnStartYaw, drag, getResources().getDisplayMetrics().widthPixels);
-                stage.setTurn(buttonTurnId, yaw);
-                cameraDrawing.invalidate();
-                flashZoomLabel(FigureYaw.label(yaw));
-                return true;
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:
-                if (buttonTurning) {
-                    stage.turnDone(buttonTurnId, "button");
-                }
-                buttonTurning = false;
-                buttonTurnId = 0;
-                return true;
-            default:
-                return true;
-        }
-    }
-
     private View npcFixButton() {
         npcFix = text(FIX_TEXT, 15, Color.WHITE);
         npcFix.setGravity(Gravity.CENTER);
@@ -969,6 +928,13 @@ public class ConversationActivity extends Activity {
     // the fingers' midpoint on or near a placed figure also turns that figure around its vertical axis (FigureYaw).
     // A long press does nothing.
     private void touchOnPicture(MotionEvent motion) {
+        if (motion.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            handleTurnId = cameraDrawing.turnHandleAt(motion.getX(), motion.getY());
+        }
+        if (handleTurnId != 0) {
+            turnByHandle(motion);
+            return;
+        }
         switch (motion.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 paneZoom.fingerDown();
@@ -1020,6 +986,45 @@ public class ConversationActivity extends Activity {
                     NpcStage.shared.dragEnd();
                 }
                 pinchEnd();
+                break;
+            default:
+                break;
+        }
+    }
+
+    // A press on the yellow turn handle beside the placing dot (a 3D figure being placed): the whole touch belongs to it,
+    // so the figure does not move, no drag, pinch or tap happens and no other figure is picked. A slide past the touch
+    // slop (as a drag of the dot) turns the figure live (FigureYaw.yawForDrag: the screen's width is one full turn,
+    // right is clockwise seen from above); the release logs the turn.
+    private void turnByHandle(MotionEvent motion) {
+        NpcStage stage = NpcStage.shared;
+        switch (motion.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                handleTurnFromX = motion.getX();
+                handleTurnStartYaw = stage.turnDegrees(handleTurnId);
+                handleTurning = false;
+                break;
+            case MotionEvent.ACTION_MOVE:
+                float slide = motion.getX() - handleTurnFromX;
+                if (!stage.turnable(handleTurnId)) {
+                    break;
+                }
+                if (!handleTurning && Math.abs(slide) < android.view.ViewConfiguration.get(this).getScaledTouchSlop()) {
+                    break;
+                }
+                handleTurning = true;
+                double yaw = FigureYaw.yawForDrag(handleTurnStartYaw, slide, getResources().getDisplayMetrics().widthPixels);
+                stage.setTurn(handleTurnId, yaw);
+                cameraDrawing.invalidate();
+                flashZoomLabel(FigureYaw.label(yaw));
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (handleTurning) {
+                    stage.turnDone(handleTurnId, "handle");
+                }
+                handleTurning = false;
+                handleTurnId = 0;
                 break;
             default:
                 break;
@@ -1301,9 +1306,6 @@ public class ConversationActivity extends Activity {
         if (hidden != null) {
             addEyeButton(holder, id, hidden);
         }
-        if (Boolean.FALSE.equals(hidden)) {
-            addTurnButton(holder, id);
-        }
         return holder;
     }
 
@@ -1324,27 +1326,7 @@ public class ConversationActivity extends Activity {
         eye.setBackdrop(Color.BLACK);
         dot.addView(eye, new FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER));
         touch.addView(dot, new FrameLayout.LayoutParams(dp(NPC_THUMB_BUTTON_DP), dp(NPC_THUMB_BUTTON_DP), Gravity.BOTTOM | Gravity.START));
-        holder.addView(touch, new FrameLayout.LayoutParams(dp(NPC_CORNER_TOUCH_WIDTH_DP), dp(NPC_CORNER_TOUCH_HEIGHT_DP), Gravity.BOTTOM | Gravity.START));
-    }
-
-    // The turn button in a shown placed figure's thumbnail's top left corner: a dark dot like the X and the eye with
-    // circular arrows; press and drag sideways to turn that figure (turnButtonTouch). Its touch area is the corner
-    // around the dot. A hidden figure has none.
-    private void addTurnButton(FrameLayout holder, long id) {
-        FrameLayout touch = new FrameLayout(this);
-        touch.setContentDescription("Turn this figure: press and drag sideways");
-        touch.setOnTouchListener((view, motion) -> turnButtonTouch(view, motion, id));
-        FrameLayout dot = new FrameLayout(this);
-        GradientDrawable look = new GradientDrawable();
-        look.setShape(GradientDrawable.OVAL);
-        look.setColor(0xE0000000);
-        dot.setBackground(look);
-        GlyphView arrows = new GlyphView(this);
-        arrows.setGlyph(GlyphView.Glyph.TURN_FIGURE);
-        arrows.setColour(Color.WHITE);
-        dot.addView(arrows, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
-        touch.addView(dot, new FrameLayout.LayoutParams(dp(NPC_THUMB_BUTTON_DP), dp(NPC_THUMB_BUTTON_DP), Gravity.TOP | Gravity.START));
-        holder.addView(touch, new FrameLayout.LayoutParams(dp(NPC_CORNER_TOUCH_WIDTH_DP), dp(NPC_CORNER_TOUCH_HEIGHT_DP), Gravity.TOP | Gravity.START));
+        holder.addView(touch, new FrameLayout.LayoutParams(dp(NPC_EYE_TOUCH_WIDTH_DP), dp(NPC_EYE_TOUCH_HEIGHT_DP), Gravity.BOTTOM | Gravity.START));
     }
 
     // A 3D figure's thumbnail (layout C1): "3D\u00b7N" in its bottom right corner, N its views, clear of the eye in the

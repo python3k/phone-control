@@ -57,6 +57,10 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     private float[] shownLight;
     private android.graphics.ColorFilter lightFilter;
     private final PlacingDot placingDot;
+    // The turn handle as last drawn (view pixels), for the pane's touch; id 0 when none shows.
+    private long turnHandleId;
+    private float turnHandleX;
+    private float turnHandleY;
 
     DrawingLayer(Context context, Area area) {
         super(context);
@@ -103,6 +107,7 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
     }
 
     private void drawContent(Canvas canvas) {
+        turnHandleId = 0;
         PictureFit fit = area.of(getWidth(), getHeight());
         ArView view = CameraService.arView();
         boolean figuresOnCanvas = fit != null && view != null && !view.gpu;
@@ -131,6 +136,15 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         if (movable != null) {
             placingDot.draw(canvas, fit.x((float) movable.billboard.feetX), fit.y((float) movable.billboard.feetY), movable.guessed);
             dotShown = true;
+            float dotX = fit.x((float) movable.billboard.feetX);
+            float dotY = fit.y((float) movable.billboard.feetY);
+            if (movable.turnable) {
+                float handleX = PlacingDot.turnHandleX(dotX, density, visible.left, visible.left + visible.width);
+                placingDot.drawTurnHandle(canvas, handleX, dotY);
+                turnHandleId = movable.id;
+                turnHandleX = handleX;
+                turnHandleY = dotY;
+            }
         }
         for (VisionMark mark : marks) {
             drawVision(canvas, mark, fit, visible);
@@ -376,6 +390,11 @@ class DrawingLayer extends View implements DrawingBoard.Surface, DrawingBoard.Vi
         visionOutline.setColor(VISION_OUTLINE);
         canvas.drawText(text, x, baseline, visionOutline);
         canvas.drawText(text, x, baseline, visionWords);
+    }
+
+    // The figure whose turn handle a press at (x, y) takes (view pixels), or 0: only while one is drawn.
+    long turnHandleAt(float x, float y) {
+        return turnHandleId != 0 && PlacingDot.onTurnHandle(x, y, turnHandleX, turnHandleY, density) ? turnHandleId : 0;
     }
 
     // The pane's figure list covers the left edge: the vision chip starts right of it (view pixels, 0 when no list).

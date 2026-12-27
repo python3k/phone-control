@@ -78,8 +78,9 @@ public final class FigureHideCheck {
         String stage = read("src/local/pcphone/NpcStage.java");
         String figureAt = body(stage, "long figureAt(");
         expect("figureAt walks the shown sprites", true, figureAt.contains("List<Sprite> shown = sprites(view);"));
-        expect("figureAt never returns a hidden one", true, figureAt.contains("&& !visibility.hidden(sprite.id)"));
-        expect("no turn for a hidden one", true, body(stage, "void setTurn(long id, double degrees)").contains("if (one == null || visibility.hidden(id)) {"));
+        expect("figureAt never returns a hidden one", true, figureAt.contains("&& turnable(sprite.id)")
+            && body(stage, "boolean turnable(long id)").contains("!visibility.hidden(id)"));
+        expect("no turn for a hidden one", true, body(stage, "void setTurn(long id, double degrees)").contains("if (one == null || !turnable(id)) {"));
         expect("a hidden one cannot be made adjustable", true, body(stage, "boolean select(long id)").contains("visibility.hidden(id)) {\n            return false;"));
         String hide = body(stage, "boolean setHidden(long id, boolean hide)");
         expect("hiding the adjustable one fixes it first", true, hide.contains("if (hide && placing() && movableId == id) {")
@@ -107,7 +108,7 @@ public final class FigureHideCheck {
         expect("a tap toggles it", true, eye.contains("NpcStage.shared.toggleHidden(id)"));
         expect("bottom left corner, the X's size", true, eye.contains("dp(NPC_THUMB_BUTTON_DP), dp(NPC_THUMB_BUTTON_DP), Gravity.BOTTOM | Gravity.START"));
         expect("the X has the same size", true, thumb.contains("dp(NPC_THUMB_BUTTON_DP), dp(NPC_THUMB_BUTTON_DP), Gravity.TOP | Gravity.END"));
-        expect("the touch area is larger than the dot", true, eye.contains("dp(NPC_CORNER_TOUCH_WIDTH_DP), dp(NPC_CORNER_TOUCH_HEIGHT_DP)"));
+        expect("the touch area is larger than the dot", true, eye.contains("dp(NPC_EYE_TOUCH_WIDTH_DP), dp(NPC_EYE_TOUCH_HEIGHT_DP)"));
         String badge = body(page, "private void addViewsBadge(");
         expect("the 3D badge moves to the bottom right, clear of the eye", true, badge.contains("Gravity.BOTTOM | Gravity.END"));
         expect("the 3D badge is short", true, page.contains("VIEWS_BADGE = \"3D\\u00b7\""));
