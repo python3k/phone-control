@@ -451,6 +451,39 @@ final class SessionDirectory {
         return id != null && sessions.containsKey(id);
     }
 
+    String nameOf(String id) {
+        Session session = id == null ? null : sessions.get(id);
+        return session == null ? null : session.name;
+    }
+
+    // pcphone notify --session NAME: the newest connected tab with that name, else the newest offline one.
+    String idNamed(String name, long now) {
+        String green = greenIdNamed(name, now);
+        if (green != null) {
+            return green;
+        }
+        Session newest = null;
+        for (Session session : sessions.values()) {
+            boolean named = session.name.equalsIgnoreCase(name) || session.automaticName.equalsIgnoreCase(name);
+            if (named && (newest == null || session.lastSeenMs > newest.lastSeenMs)) {
+                newest = session;
+            }
+        }
+        return newest == null ? null : newest.id;
+    }
+
+    // An alert the AI sent (pcphone notify), kept in its chat; unlike a reply it leaves the typing dots running.
+    long addAlert(String id, String text, long now) {
+        Session session = id == null ? null : sessions.get(id);
+        if (session == null) {
+            return 0;
+        }
+        long busySince = session.busySinceMs;
+        long messageId = addMessage(id, FROM_CLAUDE, text, false, -1, false, true, MAIN_CHAT, now);
+        session.busySinceMs = busySince;
+        return messageId;
+    }
+
     // Only sessions that listen exist; a message for any other id has no conversation to go to.
     long addMessage(String id, String from, String text, boolean typed, long phraseId, boolean spoken, long now) {
         return addMessage(id, from, text, typed, phraseId, spoken, false, now);

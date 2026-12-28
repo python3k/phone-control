@@ -92,6 +92,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".AlertDismissReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".JobSystemEventReceiver"
             android:exported="true">
             <intent-filter>

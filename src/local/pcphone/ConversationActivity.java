@@ -69,6 +69,7 @@ public class ConversationActivity extends Activity {
     private static final long SLIDE_MS = 180;
     private static final long DRAFT_SAVE_DELAY_MS = 500;
     private static final String DRAFTS = "drafts";
+    static final String EXTRA_VIEW_SESSION = "view_session";
 
     private FrameLayout root;
     private FoldingPage page;
@@ -185,7 +186,7 @@ public class ConversationActivity extends Activity {
     private final Consumer<PreviewFrame> cameraSink = this::showCameraFrame;
     private boolean canSend;
     private SessionDirectory.Session shownSession;
-    private String viewedOfflineId;
+    private String viewedId;
     private String startingDetachedId;
     private LinearLayout readOnlyBar;
     private TextView readOnlyText;
@@ -259,6 +260,44 @@ public class ConversationActivity extends Activity {
         menu.setTranslationX(-menuWidth);
         setContentView(root);
         KeyboardWatch.attach(root, this::keyboardShown);
+        viewRequested(getIntent());
+    }
+
+    // An alert's tap (pcphone notify): show that conversation without selecting it, so the voice stays where it is.
+    static Intent viewing(Context context, String sessionId) {
+        return new Intent(context, ConversationActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(EXTRA_VIEW_SESSION, sessionId);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (viewRequested(intent) && pageResumed) {
+            refresh();
+        }
+    }
+
+    private boolean viewRequested(Intent intent) {
+        String id = intent == null ? null : intent.getStringExtra(EXTRA_VIEW_SESSION);
+        if (id == null) {
+            return false;
+        }
+        intent.removeExtra(EXTRA_VIEW_SESSION);
+        viewedId = id;
+        jumpToBottomOnce = true;
+        if (menuOpen) {
+            slideMenu(false);
+        }
+        for (SessionDirectory.Session session : VoiceService.sessionsNow) {
+            if (session.id.equals(id) && !session.green) {
+                startForegroundService(new Intent(this, VoiceService.class)
+                    .setAction(VoiceService.ACTION_PICK_OFFLINE)
+                    .putExtra(VoiceService.EXTRA_SESSION_ID, id));
+            }
+        }
+        return true;
     }
 
     @Override
@@ -608,7 +647,7 @@ public class ConversationActivity extends Activity {
         outline.setStroke(dp(1), Color.parseColor("#5A5A80"));
         readOnlyBack.setBackground(outline);
         readOnlyBack.setOnClickListener(view -> {
-            viewedOfflineId = null;
+            viewedId = null;
             refresh();
         });
         LinearLayout.LayoutParams back = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1942,7 +1981,7 @@ public class ConversationActivity extends Activity {
     private void startDetached(String name) {
         String id = SessionDirectory.DETACHED_PREFIX + java.util.UUID.randomUUID().toString().substring(0, 8);
         startingDetachedId = id;
-        viewedOfflineId = id;
+        viewedId = id;
         jumpToBottomOnce = true;
         startForegroundService(new Intent(this, VoiceService.class)
             .setAction(VoiceService.ACTION_NEW_CONVERSATION)
@@ -1953,7 +1992,8 @@ public class ConversationActivity extends Activity {
 
     // Tapping an offline chat shows it and aims typed and spoken turns at it while nothing is selected (they queue
     // there); selecting an offline tab is dropped at once (SessionDirectory.refreshSelection). With nothing selected
-    // the page shows where turns go now: the conversation picked last, else the offline notes.
+    // the page shows where turns go now: the conversation picked last, else the offline notes. An alert's tap shows a
+    // connected tab the same way without selecting it: typed turns go to it, the voice stays with the selected one.
     private void refresh() {
         List<SessionDirectory.Session> sessions = VoiceService.sessionsNow;
         menuSessions.removeAllViews();
@@ -1976,7 +2016,7 @@ public class ConversationActivity extends Activity {
             if (session.selected) {
                 selected = session;
             }
-            if (!session.green && session.id.equals(viewedOfflineId)) {
+            if (session.id.equals(viewedId) && (!session.green || !session.selected)) {
                 viewed = session;
             }
             if (session.id.equals(VoiceService.offlineTargetNow)) {
@@ -1996,8 +2036,8 @@ public class ConversationActivity extends Activity {
         if (viewed != null && viewed.id.equals(startingDetachedId)) {
             startingDetachedId = null;
         }
-        if (viewed == null && (viewedOfflineId == null || !viewedOfflineId.equals(startingDetachedId))) {
-            viewedOfflineId = null;
+        if (viewed == null && (viewedId == null || !viewedId.equals(startingDetachedId))) {
+            viewedId = null;
         }
         SessionDirectory.Session shown = viewed != null ? viewed : selected != null ? selected : offlineTarget;
         showConversation(shown);
@@ -2007,10 +2047,13 @@ public class ConversationActivity extends Activity {
             : SessionDirectory.detached(shown.id)
             ? "Not linked to a Claude tab: nothing here is sent. Link it from the menu (long press) when a tab connects."
             : "This tab is offline. Messages wait until it connects.";
+        if (shown.green) {
+            waits = "Typed messages go to " + shown.name + ".";
+        }
         readOnlyText.setText(voiceName == null ? waits : waits + " The voice stays with " + voiceName + ".");
         readOnlyBack.setText(voiceName == null ? "Close" : "Back to " + voiceName);
         readOnlyBack.setVisibility(viewed != null ? View.VISIBLE : View.GONE);
-        readOnlyBar.setVisibility(!shown.green ? View.VISIBLE : View.GONE);
+        readOnlyBar.setVisibility(!shown.green || viewed != null ? View.VISIBLE : View.GONE);
         inputRowView.setVisibility(View.VISIBLE);
     }
 
@@ -2497,7 +2540,7 @@ public class ConversationActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(20), dp(12), dp(16), dp(12));
-        if (viewedOfflineId == null ? session.selected : session.id.equals(viewedOfflineId)) {
+        if (viewedId == null ? session.selected : session.id.equals(viewedId)) {
             row.setBackgroundColor(Color.parseColor("#2A2A40"));
         }
         View led = dot(session.green ? GREEN : GREY);
@@ -2518,10 +2561,10 @@ public class ConversationActivity extends Activity {
         row.addView(labels);
         row.setOnClickListener(view -> {
             if (session.green) {
-                viewedOfflineId = null;
+                viewedId = null;
                 send("select " + session.id);
             } else {
-                viewedOfflineId = session.id;
+                viewedId = session.id;
                 startForegroundService(new Intent(this, VoiceService.class)
                     .setAction(VoiceService.ACTION_PICK_OFFLINE)
                     .putExtra(VoiceService.EXTRA_SESSION_ID, session.id));
@@ -2578,8 +2621,8 @@ public class ConversationActivity extends Activity {
             .setMessage("From now on, what you write in " + session.name + " goes to " + tab.name
                 + ". The earlier messages stay in the chat and are not sent.")
             .setPositiveButton("Link", (shown, button) -> {
-                if (session.id.equals(viewedOfflineId)) {
-                    viewedOfflineId = null;
+                if (session.id.equals(viewedId)) {
+                    viewedId = null;
                 }
                 startForegroundService(new Intent(this, VoiceService.class)
                     .setAction(VoiceService.ACTION_LINK_CONVERSATION)
@@ -2633,8 +2676,8 @@ public class ConversationActivity extends Activity {
             .setMessage("Delete conversation " + session.name + "? Its " + count + (count == 1 ? " message is" : " messages are")
                 + " removed for good.")
             .setPositiveButton("Delete", (shown, button) -> {
-                if (session.id.equals(viewedOfflineId)) {
-                    viewedOfflineId = null;
+                if (session.id.equals(viewedId)) {
+                    viewedId = null;
                 }
                 startForegroundService(new Intent(this, VoiceService.class)
                     .setAction(VoiceService.ACTION_DELETE_CONVERSATION)

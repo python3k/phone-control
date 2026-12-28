@@ -200,6 +200,7 @@ public class VoiceService extends Service {
     private final StateChanges stateChanges = new StateChanges();
     private long nextPhraseId = 1;
     private SessionDirectory sessions = new SessionDirectory(CLAUDE_LEASE_MS);
+    private final AlertLimiter alertLimiter = new AlertLimiter();
     private final Map<PrintWriter, String> clientSessions = new ConcurrentHashMap<>();
     private final ExecutorService sessionStore = Executors.newSingleThreadExecutor();
     private final Runnable saveSessionsTask = this::saveSessions;
@@ -821,6 +822,9 @@ public class VoiceService extends Service {
                     new AppLogCommand(json -> sendTo(out, json)).run(command.trim());
                 } else if (SoundSampleCommand.handles(command.trim())) {
                     new SoundSampleCommand(whisperListening, json -> sendTo(out, json)).run(command.trim());
+                } else if (NotifyCommand.handles(command.trim())) {
+                    String notifyLine = command.trim();
+                    mainHandler.post(() -> notifyFrom(out, sid, notifyLine));
                 } else if (JobCommand.handles(command.trim())) {
                     new JobCommand(this, json -> sendTo(out, json)).run(command.trim());
                 } else if (SavedPicturesCommand.handles(command.trim())) {
@@ -1168,6 +1172,65 @@ public class VoiceService extends Service {
             return;
         }
         speak(!spoken.isEmpty() ? spoken : markdown ? SpokenText.of(text) : text);
+    }
+
+    // pcphone notify: a nudge from an AI to the user, kept in that session's chat too; a high one is also spoken while
+    // a voice call is on. Only a tap on it acts, and only to show the conversation.
+    private void notifyFrom(PrintWriter out, String callerId, String line) {
+        NotifyRequest request;
+        try {
+            request = NotifyCommand.decode(line);
+        } catch (IllegalArgumentException e) {
+            sendTo(out, notifyRefused(e.getMessage()));
+            return;
+        }
+        refreshSessions();
+        long now = System.currentTimeMillis();
+        String target = request.session.isEmpty() ? callerId : sessions.idNamed(request.session, now);
+        if (target == null || !sessions.known(target)) {
+            sendTo(out, notifyRefused(request.session.isEmpty()
+                ? "no conversation: run it inside a Claude session that listens, or give --session NAME"
+                : "no session named " + request.session + ", see pcphone sessions"));
+            return;
+        }
+        String name = sessions.nameOf(target);
+        String tag = AlertNotifier.tagOf(target, request.key());
+        if (request.clear != null) {
+            boolean cleared = AlertNotifier.clear(this, tag);
+            alertLimiter.forget(target, request.key());
+            sendTo(out, event("notify").put("ok", true).put("op", "clear").put("cleared", cleared).json);
+            return;
+        }
+        String blocked = AlertNotifier.blocked(this, request.high);
+        if (blocked != null) {
+            sendTo(out, notifyRefused(blocked));
+            return;
+        }
+        AlertLimiter.Decision decision = alertLimiter.decide(target, request.key(), request.content(), request.high,
+            AlertNotifier.shown(this, tag), now);
+        if (decision.kind == AlertLimiter.Kind.REFUSED) {
+            AppLog.info("alert from " + name + " refused: rate limit");
+            sendTo(out, notifyRefused(decision.problem));
+            return;
+        }
+        if (decision.kind == AlertLimiter.Kind.UNCHANGED) {
+            sendTo(out, event("notify").put("ok", true).put("op", "show").put("unchanged", true).put("tag", request.key()).json);
+            return;
+        }
+        AlertNotifier.show(this, target, name, request);
+        long chatId = sessions.addAlert(target, request.chatNote(), now);
+        publishSessions();
+        boolean spoken = request.high && voiceCallOn() && !userMuted;
+        if (spoken) {
+            speak(request.spokenFrom(name));
+        }
+        AppLog.info("alert from " + name + (request.high ? " (high)" : "") + " shown" + (spoken ? " and spoken" : ""));
+        sendTo(out, event("notify").put("ok", true).put("op", "show").put("session", name).put("tag", request.key())
+            .put("chat_id", chatId).put("spoken", spoken).json);
+    }
+
+    private JSONObject notifyRefused(String message) {
+        return event("notify").put("ok", false).put("message", message).json;
     }
 
     // Replaces the text of one of Claude's own messages in place; nothing is spoken.
