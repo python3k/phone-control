@@ -182,6 +182,35 @@ pcphone job off 3
 pcphone job remove 3
 ```
 
+## Alerts from the assistant
+
+An assistant can nudge you with a phone notification when it needs you to do something before it can go on (log in
+somewhere, approve a change, decide), also while the chat is not open:
+
+```bash
+pcphone notify "IBKR login needed" "The gateway logged out. Log in on the phone so the rules can run." --tag login
+pcphone notify "Order filled" - --priority high --tag fill < fill.txt
+pcphone notify --clear login        # remove it again, for example once you have logged in
+```
+
+- **Channels**: "Claude alerts" (default sound, no banner) and, for `--priority high`, "Claude urgent alerts" (sound,
+  vibration and a banner). Both can be switched off or changed in Android's notification settings for PC Phone.
+- **Content**: the title (up to 80 characters), the text (up to 1000) and "from SESSION". On the lock screen only the
+  title and the session show.
+- **Tap or Open** shows that session's conversation without selecting it: the voice stays with the selected session,
+  and what you type there goes to the session that sent the alert. **Dismiss** removes it. Nothing else happens: an
+  alert never sends anything to the session on its own.
+- **Chat**: the alert is also kept in that session's chat as an `[alert]` message.
+- **Voice**: a high alert is also spoken, "Alert from SESSION: TITLE", while a voice call is on and the microphone is
+  not muted; it waits while you speak, like any answer.
+- **Limits**: the same `--tag` (or the same title, without a tag) replaces the shown alert in place; when it is still
+  shown with the same content nothing happens. At most 5 alerts per session in 10 minutes and one high alert per
+  minute per session; over the limit the command fails with the time to wait. Alerts stay until tapped or removed.
+- **Session**: by default the session that runs the command (it must listen); `--session NAME` names another known one.
+- The command prints one JSON line and exits 0, or 1 with the reason, or 2 when the app is not running (the alert is
+  then not shown; `termux-notification` is a fallback). Like every `pcphone` command it works only on the phone itself
+  and only with the access token.
+
 ## Using it with an AI assistant
 
 The assistant on the phone talks to the app through the `pcphone` command (`node client/pcphone.js` without a command
