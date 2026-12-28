@@ -12,21 +12,17 @@ public final class NotifyRequestCheck {
         NotifyRequest plain = NotifyRequest.parse(fields("title", "  IBKR   login needed ", "text", "Log in on the phone.\n"));
         expect("the title is trimmed and its spaces folded", "IBKR login needed", plain.title);
         expect("the text is trimmed", "Log in on the phone.", plain.text);
-        expect("normal priority by default", false, plain.high);
         expect("no session means the caller's", "", plain.session);
         expect("without a tag the title is the key", "IBKR login needed", plain.key());
         expect("not a clear", null, plain.clear);
         expect("the chat note", "[alert] **IBKR login needed**\n\nLog in on the phone.", plain.chatNote());
         expect("the spoken line", "Alert from ibkr: IBKR login needed", plain.spokenFrom("ibkr"));
 
-        NotifyRequest high = NotifyRequest.parse(fields("title", "Order filled", "text", "NVDA 10 at 120", "priority", "high",
+        NotifyRequest tagged = NotifyRequest.parse(fields("title", "Order filled", "text", "NVDA 10 at 120",
             "tag", "fill-42", "session", "ibkr"));
-        expect("high priority", true, high.high);
-        expect("a tag is the key", "fill-42", high.key());
-        expect("an explicit session", "ibkr", high.session);
-        expect("the chat note marks high", true, high.chatNote().startsWith("[alert, high] "));
-        expect("priority is part of the content", false, high.content().equals(
-            NotifyRequest.parse(fields("title", "Order filled", "text", "NVDA 10 at 120", "tag", "fill-42")).content()));
+        expect("a tag is the key", "fill-42", tagged.key());
+        expect("an explicit session", "ibkr", tagged.session);
+        expect("the content is title and text", "Order filled\nNVDA 10 at 120", tagged.content());
 
         NotifyRequest clear = NotifyRequest.parse(fields("clear", " fill-42 "));
         expect("a clear names the key", "fill-42", clear.key());
@@ -40,7 +36,8 @@ public final class NotifyRequestCheck {
         expect("a title of 80 is fine", 80, NotifyRequest.parse(fields("title", repeat('a', 80), "text", "x")).title.length());
         refused("a text over 1000", fields("title", "x", "text", repeat('b', 1001)));
         expect("a text of 1000 is fine", 1000, NotifyRequest.parse(fields("title", "x", "text", repeat('b', 1000))).text.length());
-        refused("an unknown priority", fields("title", "x", "text", "y", "priority", "urgent"));
+        refused("--priority (removed)", fields("title", "x", "text", "y", "priority", "high"));
+        expect("the refusal says why", NotifyRequest.PRIORITY_REMOVED, problem(fields("title", "x", "text", "y", "priority", "normal")));
         refused("a tag with spaces", fields("title", "x", "text", "y", "tag", "a b"));
         refused("a tag over 40", fields("title", "x", "text", "y", "tag", repeat('t', 41)));
         refused("an empty clear", fields("clear", "  "));
@@ -77,6 +74,15 @@ public final class NotifyRequestCheck {
             text.append(c);
         }
         return text.toString();
+    }
+
+    private static String problem(Map<String, String> fields) {
+        try {
+            NotifyRequest.parse(fields);
+            return null;
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
     }
 
     private static void refused(String what, Map<String, String> fields) {

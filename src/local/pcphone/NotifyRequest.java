@@ -9,20 +9,19 @@ final class NotifyRequest {
     static final int TITLE_LIMIT = 80;
     static final int TEXT_LIMIT = 1000;
     static final int TAG_LIMIT = 40;
+    static final String PRIORITY_REMOVED = "--priority was removed; all alerts are urgent";
     private static final Pattern TAG = Pattern.compile("[A-Za-z0-9._-]+");
 
     final String title;
     final String text;
     final String session;
-    final boolean high;
     final String tag;
     final String clear;
 
-    private NotifyRequest(String title, String text, String session, boolean high, String tag, String clear) {
+    private NotifyRequest(String title, String text, String session, String tag, String clear) {
         this.title = title;
         this.text = text;
         this.session = session;
-        this.high = high;
         this.tag = tag;
         this.clear = clear;
     }
@@ -33,11 +32,11 @@ final class NotifyRequest {
     }
 
     String content() {
-        return (high ? "high" : "normal") + "\n" + title + "\n" + text;
+        return title + "\n" + text;
     }
 
     String chatNote() {
-        return "[alert" + (high ? ", high" : "") + "] **" + title + "**\n\n" + text;
+        return "[alert] **" + title + "**\n\n" + text;
     }
 
     String spokenFrom(String sessionName) {
@@ -45,6 +44,9 @@ final class NotifyRequest {
     }
 
     static NotifyRequest parse(Map<String, String> fields) {
+        if (fields.containsKey("priority")) {
+            throw new IllegalArgumentException(PRIORITY_REMOVED);
+        }
         String session = fields.getOrDefault("session", "").trim();
         String clear = fields.get("clear");
         if (clear != null) {
@@ -52,7 +54,7 @@ final class NotifyRequest {
             if (clear.isEmpty()) {
                 throw new IllegalArgumentException("--clear needs the tag of the alert, or its title when it had no tag");
             }
-            return new NotifyRequest("", "", session, false, "", clear);
+            return new NotifyRequest("", "", session, "", clear);
         }
         String title = fields.getOrDefault("title", "").trim().replaceAll("\\s+", " ");
         String text = fields.getOrDefault("text", "").trim();
@@ -68,14 +70,10 @@ final class NotifyRequest {
         if (text.length() > TEXT_LIMIT) {
             throw new IllegalArgumentException("the text has " + text.length() + " characters; at most " + TEXT_LIMIT);
         }
-        String priority = fields.getOrDefault("priority", "normal").trim();
-        if (!priority.equals("normal") && !priority.equals("high")) {
-            throw new IllegalArgumentException("--priority is normal or high");
-        }
         String tag = fields.getOrDefault("tag", "").trim();
         if (!tag.isEmpty() && (tag.length() > TAG_LIMIT || !TAG.matcher(tag).matches())) {
             throw new IllegalArgumentException("--tag is up to " + TAG_LIMIT + " letters, digits, dots, dashes or underscores");
         }
-        return new NotifyRequest(title, text, session, priority.equals("high"), tag, null);
+        return new NotifyRequest(title, text, session, tag, null);
     }
 }

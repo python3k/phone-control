@@ -10,12 +10,14 @@ import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.service.notification.StatusBarNotification;
 
-// pcphone notify: an AI's nudge to the user. Two channels, so the user can silence one in Android's settings; a
-// channel's importance is fixed once created, hence one per priority.
+// pcphone notify: an AI's nudge to the user, always urgent (sound, vibration, banner). Each alert carries a group of its
+// own: Android bundles an app's notifications without a group into one "ranker" group (GroupHelper, isAppGroup), where
+// they lose their banner and icon among the scheduled jobs.
 final class AlertNotifier {
 
-    private static final String CHANNEL_NORMAL = "claude_alerts";
-    private static final String CHANNEL_HIGH = "claude_alerts_urgent";
+    private static final String CHANNEL = "claude_alerts_urgent";
+    private static final String OLD_CHANNEL = "claude_alerts";
+    private static final String GROUP_PREFIX = "claude-alert-";
     private static final String TAG_PREFIX = "claude-alert\n";
     private static final int ID = 0;
 
@@ -47,15 +49,16 @@ final class AlertNotifier {
             new Intent(context, AlertDismissReceiver.class).setData(uniqueData("dismiss", tag))
                 .putExtra(AlertDismissReceiver.EXTRA_TAG, tag),
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification notification = new Notification.Builder(context, request.high ? CHANNEL_HIGH : CHANNEL_NORMAL)
+        Notification notification = new Notification.Builder(context, CHANNEL)
             .setSmallIcon(StatusIcon.resource(context))
             .setContentTitle(request.title)
             .setContentText(request.text)
             .setStyle(new Notification.BigTextStyle().bigText(request.text))
             .setSubText("from " + sessionName)
             .setCategory(Notification.CATEGORY_REMINDER)
+            .setGroup(GROUP_PREFIX + sessionId)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(new Notification.Builder(context, request.high ? CHANNEL_HIGH : CHANNEL_NORMAL)
+            .setPublicVersion(new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(StatusIcon.resource(context))
                 .setContentTitle(request.title)
                 .setSubText("from " + sessionName)
@@ -72,13 +75,13 @@ final class AlertNotifier {
     }
 
     // Null when Android will show the alert; else why not, for the AI to tell the user.
-    static String blocked(Context context, boolean high) {
+    static String blocked(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (!manager.areNotificationsEnabled()) {
             return "notifications of PC Phone are off in Android's settings";
         }
         createChannels(manager);
-        NotificationChannel channel = manager.getNotificationChannel(high ? CHANNEL_HIGH : CHANNEL_NORMAL);
+        NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
         if (channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE) {
             return "the channel " + channel.getName() + " is off in Android's settings for PC Phone";
         }
@@ -91,14 +94,16 @@ final class AlertNotifier {
         return was;
     }
 
+    // The earlier normal channel (build 7a0059e) is gone: deleting it takes it out of Android's settings.
+    static void dropOldChannel(Context context) {
+        context.getSystemService(NotificationManager.class).deleteNotificationChannel(OLD_CHANNEL);
+    }
+
     private static void createChannels(NotificationManager manager) {
-        NotificationChannel normal = new NotificationChannel(CHANNEL_NORMAL, "Claude alerts", NotificationManager.IMPORTANCE_DEFAULT);
-        normal.setDescription("An AI session needs you: a short nudge with the default sound");
-        manager.createNotificationChannel(normal);
-        NotificationChannel high = new NotificationChannel(CHANNEL_HIGH, "Claude urgent alerts", NotificationManager.IMPORTANCE_HIGH);
-        high.setDescription("An AI session needs you now: sound, vibration and a banner");
-        high.enableVibration(true);
-        manager.createNotificationChannel(high);
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "Claude urgent alerts", NotificationManager.IMPORTANCE_HIGH);
+        channel.setDescription("An AI session needs you: sound, vibration and a banner");
+        channel.enableVibration(true);
+        manager.createNotificationChannel(channel);
     }
 
     // PendingIntents that differ only in extras are the same one; the data keeps each alert's own.

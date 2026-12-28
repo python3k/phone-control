@@ -401,6 +401,7 @@ public class VoiceService extends Service {
         NotificationManager manager = getSystemService(NotificationManager.class);
         NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "PC Phone", NotificationManager.IMPORTANCE_LOW);
         manager.createNotificationChannel(channel);
+        AlertNotifier.dropOldChannel(this);
         startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
     }
 
@@ -1174,8 +1175,8 @@ public class VoiceService extends Service {
         speak(!spoken.isEmpty() ? spoken : markdown ? SpokenText.of(text) : text);
     }
 
-    // pcphone notify: a nudge from an AI to the user, kept in that session's chat too; a high one is also spoken while
-    // a voice call is on. Only a tap on it acts, and only to show the conversation.
+    // pcphone notify: a nudge from an AI to the user, kept in that session's chat too and spoken while a voice call is
+    // on. Only a tap on it acts, and only to show the conversation.
     private void notifyFrom(PrintWriter out, String callerId, String line) {
         NotifyRequest request;
         try {
@@ -1201,12 +1202,12 @@ public class VoiceService extends Service {
             sendTo(out, event("notify").put("ok", true).put("op", "clear").put("cleared", cleared).json);
             return;
         }
-        String blocked = AlertNotifier.blocked(this, request.high);
+        String blocked = AlertNotifier.blocked(this);
         if (blocked != null) {
             sendTo(out, notifyRefused(blocked));
             return;
         }
-        AlertLimiter.Decision decision = alertLimiter.decide(target, request.key(), request.content(), request.high,
+        AlertLimiter.Decision decision = alertLimiter.decide(target, request.key(), request.content(),
             AlertNotifier.shown(this, tag), now);
         if (decision.kind == AlertLimiter.Kind.REFUSED) {
             AppLog.info("alert from " + name + " refused: rate limit");
@@ -1220,11 +1221,11 @@ public class VoiceService extends Service {
         AlertNotifier.show(this, target, name, request);
         long chatId = sessions.addAlert(target, request.chatNote(), now);
         publishSessions();
-        boolean spoken = request.high && voiceCallOn() && !userMuted;
+        boolean spoken = voiceCallOn() && !userMuted;
         if (spoken) {
             speak(request.spokenFrom(name));
         }
-        AppLog.info("alert from " + name + (request.high ? " (high)" : "") + " shown" + (spoken ? " and spoken" : ""));
+        AppLog.info("alert from " + name + " shown" + (spoken ? " and spoken" : ""));
         sendTo(out, event("notify").put("ok", true).put("op", "show").put("session", name).put("tag", request.key())
             .put("chat_id", chatId).put("spoken", spoken).json);
     }

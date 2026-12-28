@@ -59,10 +59,11 @@ reaches the same store through `JobCommand`.
 `pcphone notify` sends `notify` and a base64 JSON object. `NotifyCommand` decodes it and `NotifyRequest` (pure, with
 checks) validates it. `VoiceService.notifyFrom` then resolves the session: the caller's own tab from `hello`, or
 `--session NAME` through `SessionDirectory.idNamed`. `AlertLimiter` (pure, with checks) applies the per-session limits
-and leaves an alert alone when it is still shown with the same content. `AlertNotifier` posts it on the "Claude alerts"
-or "Claude urgent alerts" channel, with the tag `claude-alert`, session id and key, so the same key replaces it in
-place. The alert is also kept in the chat (`SessionDirectory.addAlert`, which leaves the typing dots alone), and a high
-alert is spoken during a voice call. A tap opens `ConversationActivity` with `EXTRA_VIEW_SESSION`. The page shows that
+and leaves an alert alone when it is still shown with the same content. `AlertNotifier` posts it on the "Claude urgent alerts"
+channel (high importance), in a group of its own per session so Android's automatic bundling of ungrouped
+notifications leaves it alone, with the tag `claude-alert`, session id and key, so the same key replaces it in
+place. The alert is also kept in the chat (`SessionDirectory.addAlert`, which leaves the typing dots alone), and it is
+spoken during a voice call. A tap opens `ConversationActivity` with `EXTRA_VIEW_SESSION`. The page shows that
 conversation the way it shows an offline one picked from the menu: it does not select it, so the voice stays put.
 `AlertDismissReceiver` handles Dismiss.
 

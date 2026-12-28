@@ -47,10 +47,10 @@ function run(port, args, stdin, answer) {
 
 (async () => {
   const shown = { event: 'notify', ok: true, op: 'show', tag: 'login' };
-  let result = await run(0, ['IBKR login needed', 'Log', 'in', '--priority', 'high', '--tag', 'login'], '', shown);
+  let result = await run(0, ['IBKR login needed', 'Log', 'in', '--tag', 'login'], '', shown);
   check('title sent', result.request && result.request.title === 'IBKR login needed');
   check('the words after the title are the text', result.request && result.request.text === 'Log in');
-  check('priority and tag sent', result.request && result.request.priority === 'high' && result.request.tag === 'login');
+  check('tag sent, no priority', result.request && result.request.tag === 'login' && result.request.priority === undefined);
   check('ok exits 0', result.code === 0);
   check('prints the answer as one JSON line', JSON.parse(result.out.trim()).op === 'show');
 
@@ -64,6 +64,9 @@ function run(port, args, stdin, answer) {
   result = await run(0, ['T', 'X'], '', { event: 'notify', ok: false, message: 'too many alerts' });
   check('a refusal exits 1', result.code === 1);
   check('and prints the reason', result.out.includes('too many alerts'));
+
+  result = await run(0, ['T', 'X', '--priority', 'high'], '', shown);
+  check('--priority is refused before connecting', result.code === 1 && result.request === null);
 
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('notify-check failures ' + failures);
