@@ -108,7 +108,9 @@ No component sets `android:process`, so all of them run in one process. Conseque
 
 ## From speech to the assistant (Whisper engine)
 
-1. The microphone (or the hands-free device's microphone) is read in frames.
+1. The microphone (or the hands-free device's microphone) is read in frames. If the car microphone gives only zeros,
+   `CarInputRule` (pure, with checks) decides: one recorder restart, then release and retake the car link (at most once
+   a minute, three times in ten minutes), then the phone's microphone and loudspeaker until the car is gone.
 2. A speech detector cuts the sound into fragments at pauses of about 0.8 s, 30 s at most.
 3. Fragments with too little speech are dropped; the rest go to Whisper on a worker thread.
 4. Accepted text is collected; it is sent as one phrase after the wait time (`wait_s`, 1 s by default) once the

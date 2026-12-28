@@ -15,6 +15,10 @@ public final class EngineRouteRuleCheck {
         expect("lost hands-free is not healthy", false, EngineRouteRule.carLinkHealthy(true, true, "hands_free_disconnected"));
         expect("mode not held is not healthy", false, EngineRouteRule.carLinkHealthy(true, false, "voice_channel_open"));
         expect("another device is not healthy", false, EngineRouteRule.carLinkHealthy(false, true, "not_the_car"));
+        expect("a live input on a healthy link is healthy", true, EngineRouteRule.carInputHealthy(true, true, true));
+        expect("only zeros while listening is not healthy", false, EngineRouteRule.carInputHealthy(true, false, true));
+        expect("zeros while not listening say nothing", true, EngineRouteRule.carInputHealthy(true, false, false));
+        expect("a bad link stays unhealthy", false, EngineRouteRule.carInputHealthy(false, true, true));
         expect("without a communication route plays on the phone speaker", true, EngineRouteRule.voiceOnPhoneSpeaker(false));
         expect("while a communication route is held uses that route", false, EngineRouteRule.voiceOnPhoneSpeaker(true));
         System.out.println("checks " + checks + ", failures " + failures);

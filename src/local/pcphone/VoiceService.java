@@ -16,6 +16,7 @@ import android.media.AudioAttributes;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
 import android.media.AudioRecordingConfiguration;
 import android.os.Build;
 import android.os.Handler;
@@ -51,6 +52,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
@@ -85,6 +87,8 @@ public class VoiceService extends Service {
     private static final float DIGITAL_SILENCE_DB = -100f;
     private static final long DEAD_CAR_INPUT_MS = 6000;
     private static final long CAR_CHECK_MS = 60000;
+    private static final long RENEGOTIATE_PAUSE_MS = 2000; // provisional: how long the car link stays released before it is taken again
+    static final String CAR_SILENT_NOTE = "The car microphone stays silent; I switched to the phone's microphone and loudspeaker.";
     private static final int UNREAD_LIMIT = 20;
     private static final long UNREAD_MAX_AGE_MS = 600000;
     static final String SETTINGS = "settings";
@@ -224,11 +228,26 @@ public class VoiceService extends Service {
     private boolean microphoneSilent;
     private float lastRmsDb;
     private long digitalSilenceSinceMs;
+    private final CarInputRule carInputRule = new CarInputRule();
+    // Not saved: after the car microphone stayed silent, the phone's microphone and loudspeaker are used until the car
+    // is gone (no hands-free device) or the user sets config audio again.
+    private boolean carFallback;
+    private long carReleasedUntilMs;
+    private String lastPlaybackUsages = "";
     private long speechEndedAtMs;
     private CarLinkCheck carLinkCheck;
     private long lastCarCheckAtMs;
     private long lastRmsMoveAtMs;
     private final Runnable routeAndMicrophoneCheckTask = this::checkRouteAndMicrophone;
+    // Evidence only: which kinds of sound play (a navigation prompt, media) while the car route is held. Without extra
+    // permissions Android gives the usage of each player but not which app it belongs to; PC Phone's own players count.
+    private final AudioManager.AudioPlaybackCallback playbackCallback = new AudioManager.AudioPlaybackCallback() {
+        @Override
+        public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configurations) {
+            logPlaybackUsages(configurations);
+        }
+    };
+
     private final AudioDeviceCallback audioDeviceCallback = new AudioDeviceCallback() {
         @Override
         public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
@@ -284,6 +303,7 @@ public class VoiceService extends Service {
             }
             createTextToSpeech();
             audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler);
+            audioManager.registerAudioPlaybackCallback(playbackCallback, mainHandler);
             refreshAudioRoute();
             mainHandler.postDelayed(routeAndMicrophoneCheckTask, ROUTE_CHECK_MS);
             startServer();
@@ -367,6 +387,7 @@ public class VoiceService extends Service {
         captionsNow = false;
         if (audioManager != null) {
             audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
+            audioManager.unregisterAudioPlaybackCallback(playbackCallback);
             mainHandler.removeCallbacks(routeAndMicrophoneCheckTask);
             giveBackAudioRoute();
         }
@@ -526,7 +547,7 @@ public class VoiceService extends Service {
     }
 
     private String carRouteBlockedBy() {
-        return EngineRouteRule.carBlockedBy(audioRouteAuto);
+        return carFallback ? EngineRouteRule.BLOCKED_BY_SILENT_CAR_MICROPHONE : EngineRouteRule.carBlockedBy(audioRouteAuto);
     }
 
     private void beginWhisperListening() {
@@ -1760,19 +1781,24 @@ public class VoiceService extends Service {
             return;
         }
         audioRouteAuto = value.equals("auto");
+        endCarFallback("config audio " + value);
         getSharedPreferences(SETTINGS, MODE_PRIVATE).edit().putBoolean(AUDIO_ROUTE_AUTO_KEY, audioRouteAuto).apply();
         refreshAudioRoute();
     }
 
     private void refreshAudioRoute() {
-        if (callActive()) {
+        if (callActive() || SystemClock.elapsedRealtime() < carReleasedUntilMs) {
             return;
+        }
+        if (carFallback && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && findCommunicationDevice(true) == null) {
+            endCarFallback("the car is gone");
         }
         // The car call link is open while the microphone is on (with or without an AI) or the sound is on for a
         // connected conversation: the car speakers are reachable only through it, so with sound on it is held.
         boolean voiceCallOn = !userMuted || (soundOn && claudeAttached()) || paneOn();
-        boolean wanted = (audioRouteAuto || echoExperiment) && !paused && voiceCallOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
-        boolean carAllowed = EngineRouteRule.mayUseCar(audioRouteAuto);
+        boolean routeAuto = audioRouteAuto && !carFallback;
+        boolean wanted = (routeAuto || echoExperiment) && !paused && voiceCallOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+        boolean carAllowed = EngineRouteRule.mayUseCar(routeAuto);
         AudioDeviceInfo handsFree = wanted && carAllowed ? findCommunicationDevice(true) : null;
         AudioDeviceInfo target = handsFree != null ? handsFree : (wanted && echoExperiment ? findCommunicationDevice(false) : null);
         if (target == null) {
@@ -1846,8 +1872,12 @@ public class VoiceService extends Service {
             lastRmsMoveAtMs = now;
             digitalSilenceSinceMs = 0;
             broadcast(event("microphone_silent").put("seconds", SILENT_MICROPHONE_MS / 1000).put("dead_car_input", deadCarInput));
-            stopListeningNow();
-            requestListening();
+            if (deadCarInput) {
+                handleDeadCarInput(now);
+            } else {
+                stopListeningNow();
+                requestListening();
+            }
         }
         mainHandler.postDelayed(routeAndMicrophoneCheckTask, ROUTE_CHECK_MS);
     }
@@ -1858,7 +1888,8 @@ public class VoiceService extends Service {
         boolean modeHeld = audioManager.getMode() == AudioManager.MODE_IN_COMMUNICATION;
         String link = deviceIsCar ? carLinkCheck.linkState(device.getAddress()) : "not_the_car";
         boolean inputLive = digitalSilenceSinceMs == 0 || now - digitalSilenceSinceMs < DEAD_CAR_INPUT_MS;
-        boolean healthy = EngineRouteRule.carLinkHealthy(deviceIsCar, modeHeld, link);
+        boolean linkHealthy = EngineRouteRule.carLinkHealthy(deviceIsCar, modeHeld, link);
+        boolean healthy = EngineRouteRule.carInputHealthy(linkHealthy, inputLive, listening && !paused);
         broadcast(event("car_check")
             .put("link", link)
             .put("device", device == null ? "none" : describe(device))
@@ -1867,10 +1898,106 @@ public class VoiceService extends Service {
             .put("input", whisperListening.routedInput())
             .put("input_live", inputLive)
             .put("healthy", healthy));
-        if (!healthy) {
+        if (!linkHealthy) {
             giveBackAudioRoute();
             refreshAudioRoute();
-            broadcast(event("route").put("state", "renegotiated").put("reason", inputLive ? link : "dead_car_input"));
+            broadcast(event("route").put("state", "renegotiated").put("reason", link));
+        } else if (!healthy) {
+            handleDeadCarInput(now);
+        }
+    }
+
+    // The car microphone gives only zeros: restart the recorder once, then release and retake the car link (what cured
+    // it by hand), then fall back to the phone (CarInputRule).
+    private void handleDeadCarInput(long now) {
+        digitalSilenceSinceMs = 0;
+        CarInputRule.Action action = carInputRule.onDeadInput(now);
+        if (action == CarInputRule.Action.FALL_BACK_TO_PHONE) {
+            fallBackToPhone();
+            return;
+        }
+        stopListeningNow();
+        if (action == CarInputRule.Action.RENEGOTIATE) {
+            int attempt = carInputRule.renegotiationsInWindow();
+            AppLog.info("route renegotiated reason=dead_car_input attempt=" + attempt);
+            giveBackAudioRoute();
+            carReleasedUntilMs = now + RENEGOTIATE_PAUSE_MS;
+            mainHandler.postDelayed(() -> {
+                if (!running) {
+                    return;
+                }
+                refreshAudioRoute();
+                keepCallModeWhileMuted();
+                requestListening();
+            }, RENEGOTIATE_PAUSE_MS);
+            broadcast(event("route").put("state", "renegotiated").put("reason", "dead_car_input").put("attempt", attempt));
+            return;
+        }
+        requestListening();
+    }
+
+    private void fallBackToPhone() {
+        carFallback = true;
+        AppLog.info("car microphone stays silent after " + carInputRule.renegotiationsInWindow()
+            + " renegotiations: the phone's microphone and loudspeaker are used");
+        stopListeningNow();
+        giveBackAudioRoute();
+        refreshAudioRoute();
+        requestListening();
+        broadcast(event("route").put("state", "phone_fallback").put("reason", "dead_car_input").put("message", CAR_SILENT_NOTE));
+        String selected = sessions.selected();
+        if (selected != null && sessions.addAlert(selected, "[PC Phone] " + CAR_SILENT_NOTE, System.currentTimeMillis()) > 0) {
+            publishSessions();
+        }
+        if (soundOn) {
+            speak(CAR_SILENT_NOTE);
+        }
+    }
+
+    private void endCarFallback(String why) {
+        carInputRule.inputLive();
+        if (!carFallback) {
+            return;
+        }
+        carFallback = false;
+        AppLog.info("the car route may be used again: " + why);
+        broadcast(event("route").put("state", "car_allowed_again").put("reason", why));
+    }
+
+    private void logPlaybackUsages(List<AudioPlaybackConfiguration> configurations) {
+        if (!communicationRouteTaken || !routeIsCar) {
+            lastPlaybackUsages = "";
+            return;
+        }
+        TreeSet<String> usages = new TreeSet<>();
+        for (AudioPlaybackConfiguration configuration : configurations) {
+            AudioAttributes attributes = configuration.getAudioAttributes();
+            if (attributes != null) {
+                usages.add(usageName(attributes.getUsage()));
+            }
+        }
+        String now = usages.isEmpty() ? "none" : String.join(",", usages);
+        if (!now.equals(lastPlaybackUsages)) {
+            lastPlaybackUsages = now;
+            AppLog.info("playback while the car route is held: " + now);
+            broadcast(event("playback").put("usages", now));
+        }
+    }
+
+    private static String usageName(int usage) {
+        switch (usage) {
+            case AudioAttributes.USAGE_MEDIA: return "media";
+            case AudioAttributes.USAGE_VOICE_COMMUNICATION: return "voice_communication";
+            case AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING: return "voice_signalling";
+            case AudioAttributes.USAGE_ALARM: return "alarm";
+            case AudioAttributes.USAGE_NOTIFICATION: return "notification";
+            case AudioAttributes.USAGE_NOTIFICATION_RINGTONE: return "ringtone";
+            case AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY: return "accessibility";
+            case AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE: return "navigation_guidance";
+            case AudioAttributes.USAGE_ASSISTANCE_SONIFICATION: return "sonification";
+            case AudioAttributes.USAGE_GAME: return "game";
+            case AudioAttributes.USAGE_ASSISTANT: return "assistant";
+            default: return "usage_" + usage;
         }
     }
 
@@ -1895,6 +2022,9 @@ public class VoiceService extends Service {
         long now = SystemClock.elapsedRealtime();
         if (rmsdB > DIGITAL_SILENCE_DB) {
             digitalSilenceSinceMs = 0;
+            if (communicationRouteTaken && routeIsCar) {
+                carInputRule.inputLive();
+            }
         } else if (digitalSilenceSinceMs == 0) {
             digitalSilenceSinceMs = now;
             broadcast(event("digital_silence")
@@ -2656,6 +2786,7 @@ public class VoiceService extends Service {
         builder.put("paused", paused);
         builder.put("wait_s", waitMs / 1000.0);
         builder.put("audio_route", audioRouteAuto ? "auto" : "phone");
+        builder.put("car_fallback", carFallback);
         builder.put("car_route", communicationRouteTaken && routeIsCar);
         builder.put("car_route_blocked_by", carRouteBlockedBy());
         builder.put("voice_output", voiceOutput);

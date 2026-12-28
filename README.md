@@ -365,6 +365,17 @@ offline. While it is on without an AI, speech is transcribed on the phone (offli
 the car route the call link stays open for the microphone. The call guard still stops listening during a phone call,
 and switching to another conversation still turns the microphone off.
 
+**Silent car microphone**: sometimes the car's microphone delivers only zeros while the call link looks fine (seen
+after a long spoken answer, possibly when a navigation prompt took the audio). The app then restarts its recorder once;
+if the input stays silent it releases the car link for 2 seconds and takes it again (`route renegotiated
+reason=dead_car_input attempt=N` in the log), at most once a minute and three times in ten minutes. If that does not
+help either, it switches to the phone's microphone and loudspeaker for the rest of the trip, says "The car microphone
+stays silent; I switched to the phone's microphone and loudspeaker." and notes it in the chat. This is not saved as the
+audio setting: `pcphone status` shows `car_fallback: true`, and the car is used again once it is gone (no hands-free
+device) or after `pcphone config audio auto`. Real sound from the car microphone resets the count. While the car route
+is held, the log also records which kinds of sound play (`playback while the car route is held: media,
+navigation_guidance,...`), as evidence only; Android does not say which app plays them.
+
 ## Camera
 
 While the camera view is on (the eye on the floating panel, or the camera pane on the conversation page), the
