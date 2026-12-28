@@ -24,6 +24,24 @@ public final class ListeningRuleCheck {
             service.substring(service.indexOf("private void enforceClaudeConnection()"), service.indexOf("private void setRichText(")).contains("stopListeningNow()"));
         expect("speech heard without an AI is kept for the queue", true, service.contains("boolean wanted = !paused;"));
         expect("the call guard still decides callActive", true, service.contains("return callGuard && callWatcher != null && callWatcher.callActive();"));
+        expect("the user's mute keeps the open sentence (push-to-talk)", true, ListeningRule.keepsSpeechOnMute(true, false));
+        expect("a mute for another reason drops it", false, ListeningRule.keepsSpeechOnMute(false, false));
+        expect("a pause drops it", false, ListeningRule.keepsSpeechOnMute(true, true));
+        expect("the panel's mic button is the user's mute", true, service.contains("ACTION_TOGGLE_MUTE.equals(action)) {\n            toggleMute(true);"));
+        expect("the page's mic switch is the user's mute", true,
+            service.contains("setMicrophone(trimmed.endsWith(\"on\"), \"switched in the conversation page\", true);"));
+        expect("switching conversations is not", true, service.contains("setMicrophone(false, \"switched to another conversation\");"));
+        expect("the user's mute does not clear the text still waiting to be sent", true, service.contains("if (!on && !byUser) {"));
+        expect("a kept mute stops the recorder with a flush", true, service.contains("whisperListening.stopKeepingSpeech();"));
+        String whisper = read("src/local/pcphone/WhisperListening.java");
+        String keeping = whisper.substring(whisper.indexOf("void stopKeepingSpeech()"), whisper.indexOf("void unloadModel()"));
+        expect("the flush closes the recorder with flushOnExit", true, keeping.contains("stopRecorder(true);"));
+        expect("the flushed sentence goes through submit (minimum speech rule, Whisper)", true,
+            whisper.contains("AppLog.info(\"sentence flushed on mute speech_ms=\" + phrase.speechMs());\n            submit(phrase, mine, heardWhileSpeaking);"));
+        String submit = whisper.substring(whisper.indexOf("private void submit("), whisper.indexOf("private void probe("));
+        expect("the minimum speech rule stays in submit", true, submit.contains("TranscriptGuard.hasEnoughSpeech(phrase.speechMs())"));
+        expect("the transcript is not tied to the recorder session, so it arrives after the mute", false,
+            submit.contains("postIfCurrent"));
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
             System.exit(1);

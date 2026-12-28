@@ -188,7 +188,9 @@ final class WhisperListening {
         stopRecorder(false);
     }
 
-    void finish() {
+    // Like stop, but the sentence still open is cut and transcribed (its text arrives through whisperPhraseDone).
+    void stopKeepingSpeech() {
+        session++;
         stopRecorder(true);
     }
 
@@ -419,7 +421,11 @@ final class WhisperListening {
             }
         }
         if (flushOnExit && segmenter.flush() == SpeechSegmenter.Decision.PHRASE_READY) {
-            submit(segmenter.takePhrase(), mine, heardWhileSpeaking);
+            SpeechSegmenter.Phrase phrase = segmenter.takePhrase();
+            AppLog.info("sentence flushed on mute speech_ms=" + phrase.speechMs());
+            submit(phrase, mine, heardWhileSpeaking);
+        } else if (flushOnExit) {
+            AppLog.info("nothing open to flush on mute");
         }
     }
 

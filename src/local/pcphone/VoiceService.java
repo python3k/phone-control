@@ -329,7 +329,7 @@ public class VoiceService extends Service {
         if (ACTION_TOGGLE_MICROPHONE.equals(action)) {
             toggleMicrophoneAndRoute();
         } else if (ACTION_TOGGLE_MUTE.equals(action)) {
-            toggleMute();
+            toggleMute(true);
         } else if (ACTION_TOGGLE_SOUND.equals(action)) {
             setSound(!soundOn, "switched on the floating panel");
         } else if (ACTION_SNAPSHOT.equals(action)) {
@@ -517,6 +517,12 @@ public class VoiceService extends Service {
         listening = false;
         userSpeaking = false;
         whisperListening.stop();
+    }
+
+    private void stopListeningKeepingSpeech() {
+        listening = false;
+        userSpeaking = false;
+        whisperListening.stopKeepingSpeech();
     }
 
     private String carRouteBlockedBy() {
@@ -921,15 +927,19 @@ public class VoiceService extends Service {
     // panel (userMuted). It works without an AI: what is said then waits in the queue. A switch to another
     // conversation turns it off.
     private void setMicrophone(boolean on, String why) {
+        setMicrophone(on, why, false);
+    }
+
+    private void setMicrophone(boolean on, String why, boolean byUser) {
         if (on == !userMuted) {
             return;
         }
         AppLog.info("microphone " + (on ? "on" : "off") + ": " + why);
-        if (!on) {
+        if (!on && !byUser) {
             mainHandler.removeCallbacks(sendPendingPhraseTask);
             pendingPhrase.setLength(0);
         }
-        toggleMute();
+        toggleMute(byUser);
         refreshAudioRoute();
         publishSessions();
     }
@@ -1539,20 +1549,24 @@ public class VoiceService extends Service {
 
     private void toggleMicrophoneAndRoute() {
         if (userMuted) {
-            toggleMute();
+            toggleMute(true);
         } else if (paused) {
             setPaused(false);
         } else {
             setPaused(true);
-            toggleMute();
+            toggleMute(true);
         }
     }
 
-    private void toggleMute() {
+    private void toggleMute(boolean byUser) {
         userMuted = !userMuted;
         if (userMuted) {
             sendPendingPhrase();
-            stopListeningNow();
+            if (ListeningRule.keepsSpeechOnMute(byUser, paused)) {
+                stopListeningKeepingSpeech();
+            } else {
+                stopListeningNow();
+            }
         } else if (paused) {
             setPaused(false);
         } else {
@@ -1718,7 +1732,7 @@ public class VoiceService extends Service {
         } else if (trimmed.equals("sound on") || trimmed.equals("sound off")) {
             setSound(trimmed.endsWith("on"), "sound command");
         } else if (trimmed.equals("microphone on") || trimmed.equals("microphone off")) {
-            setMicrophone(trimmed.endsWith("on"), "switched in the conversation page");
+            setMicrophone(trimmed.endsWith("on"), "switched in the conversation page", true);
         } else if (trimmed.startsWith("job-deliver ")) {
             deliverScheduledJob(trimmed.substring("job-deliver ".length()).trim());
         } else if (trimmed.equals("clear-chats")) {
