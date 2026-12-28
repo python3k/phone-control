@@ -942,7 +942,7 @@ size), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fil
 Two kinds of figure, each with its own button in the pane's column. The attach button (unchanged) makes a 2D figure
 from one picture: cut out, it stays flat. The 3D+ button right under it builds a 3D figure once, which is then placed
 and walked around like any figure. It takes one of two inputs: a tap picks several pictures of the same person or
-object (up to 48); a long press picks one 3D file (an OBJ or PLY mesh, see 3D file below). A 2D figure is never
+object (up to 48); a long press picks one 3D file (an OBJ, PLY or GLB mesh, see 3D file below). A 2D figure is never
 turned into a 3D one inside the app.
 
 - Pick: 3D+ opens Android's document picker with several pictures, because it browses folders and shows file names
@@ -1032,8 +1032,9 @@ turned into a 3D one inside the app.
     on 4 threads, so 15 to 40 s for the depth, plus the visual hull's own time (carving, surface, the 96 views); the
     fusion itself adds about a second. Memory on top of the hull: the model session (roughly 60 to 150 MB native
     while it runs, released after) and two float arrays the size of the grid (about 10 MB at grid 128).
-- 3D file (long press on 3D+): the document picker opens (the photo picker shows only pictures) for one OBJ or PLY
-  file; a file that starts with `ply` is read as PLY whatever its name, others need a `.obj` or `.ply` name.
+- 3D file (long press on 3D+): the document picker opens (the photo picker shows only pictures) for one OBJ, PLY or
+  GLB file; a file that starts with `ply` is read as PLY whatever its name, others need a `.obj`, `.ply` or `.glb`
+  name (a file without such a name that starts with `glTF` is read as GLB).
   - OBJ: `v x y z` with optional vertex colours `r g b` (0 to 1, or 0 to 255), faces of three or more corners
     (split into triangles) in the forms `i`, `i/t`, `i//n`, `i/t/n`, negative indices too. Textures (`mtllib`,
     `usemtl`, `vt`, `map_Kd`) are not supported yet: they are ignored (logged) and the vertex colours, else light
@@ -1042,6 +1043,26 @@ turned into a 3D one inside the app.
     (uchar, ushort or float); faces with a `vertex_indices` or `vertex_index` list. A Gaussian splat PLY (f_dc_0,
     opacity, scale_0, rot_0 and no faces) becomes a splat figure (see Gaussian splat below). A point cloud (no
     faces, no splat properties) is refused.
+  - GLB (glTF 2.0 binary, `GlbReader`, own reader, no library): one file with its JSON and BIN chunks, as the texture
+    bake writes it (`texture_bake_blend.py`: one textured primitive, KHR_materials_unlit) and any GLB of the same
+    shape. Read: the triangle primitives of every mesh the default scene's nodes reach, in their node's pose (matrix or
+    translation, rotation, scale, down the tree); POSITION, the base colour texture's TEXCOORD_n (float or normalized
+    integers) and COLOR_0; indices as unsigned byte, short or int, or none; accessors and buffer views with offsets and
+    strides. NORMAL is not read: normals come from the triangles, as for OBJ and PLY. Each material gives its base
+    colour factor and its base colour texture (an embedded JPEG or PNG); several primitives with their own materials
+    and pictures are drawn each with its own. Unlit materials (KHR_materials_unlit, the texture bake) are drawn
+    without the soft light, since the light is in the picture; other materials get the soft light like a PLY mesh
+    (`npc-mesh-shade`). Point and line primitives are left out; skins, animations and morph targets are ignored (the
+    static pose is shown). Refused with the reason: Draco or meshopt compression, external files (a `.bin` or a picture
+    next to the GLB), sparse accessors, other required extensions, pictures that are not JPEG or PNG. The texture's
+    alpha is not used (drawn opaque), and KHR_texture_transform is not applied.
+  - GLB pictures: decoded on the phone (`FigureTextures`): a copy of at most 1024 px for the views drawn on the
+    processor and, with the live mesh, the picture at the 3D texture size setting (`pcphone config figure-texture
+    4096|2048`, settings screen "3D texture size", 4096 by default; decoded with `inSampleSize` where it can and scaled
+    down the rest), uploaded once to the graphics chip with mipmaps and linear filtering, also capped at the chip's
+    largest texture size (and a power of two under OpenGL ES 2), then freed; the texture goes with the figure. The
+    setting applies to files loaded after the change. The texture bake's atlas (3880x3870) takes about 80 MB of
+    graphics memory with mipmaps at 4096, about 22 MB at 2048.
   - Limits: at most 64 MB, 1.5 million triangles and 3 million vertices (larger files are refused, not thinned);
     empty or broken files are refused with the reason on the thumbnail line ("3D build failed: ..."). A splat PLY may
     be up to 320 MB with at most 1 million splats (see below).
@@ -1115,7 +1136,7 @@ turned into a 3D one inside the app.
   `npc_3d_builder` (the builder of the latest 3D build: `views`, `hull`, `depth`, `triposr` or `file`), `npc_views` (the views of every figure in attach order, for example `1,8`),
   `npc_build_pct` (-1 when no build runs), `npc_3d_source` (`pictures` or `file`: what the latest 3D build was made
   from, empty before any), `npc_3d_triangles` (the triangles of its 3D file, 0 for pictures) and `npc_3d_views` (its
-  views once built), in `pcphone status` and `pcphone npc status`; `figure_file_up` in `pcphone status`.
+  views once built), in `pcphone status` and `pcphone npc status`; `figure_file_up` and `figure_texture_px` (the 3D texture size setting) in `pcphone status`.
 
 TripoSR builder (`figure-builder triposr`, MIT; see `docs/npc-360.md` for the trial and `licenses/triposr.txt`):
 

@@ -38,6 +38,8 @@ public class SettingsActivity extends Activity {
     static final String AR_STEADY_NOTE = "Only while AR is drawn with the graphics chip. Evens out shaking; the picture is cropped a little at the edges.";
     static final String DEBUG_LOG_TITLE = "Diagnostic log lines";
     static final String DEBUG_LOG_NOTE = "Measurement lines in the app log (pcphone log), such as AR speed and memory. Errors and state changes are always logged.";
+    static final String TEXTURE_SIZE_TITLE = "3D texture size";
+    static final String TEXTURE_SIZE_NOTE = "The picture of a textured 3D file (GLB) on the graphics chip. 4096 is sharpest; 2048 uses a quarter of the memory. For files loaded after the change.";
     static final String AR_OCCLUSION_NOTE = "Only while AR is drawn with the graphics chip. Parts of a figure behind real things are hidden, from ARCore's depth.";
 
     private LinearLayout rows;
@@ -139,6 +141,9 @@ public class SettingsActivity extends Activity {
         rows.addView(noteSwitchRow(AR_GPU_TITLE, stored.getBoolean(ArDrawSettings.GPU_KEY, ArDrawSettings.GPU_DEFAULT), "config ar-gpu ", AR_GPU_NOTE));
         rows.addView(noteSwitchRow(AR_STEADY_TITLE, stored.getBoolean(ArDrawSettings.STEADY_KEY, ArDrawSettings.STEADY_DEFAULT), "config ar-steady ", AR_STEADY_NOTE));
         rows.addView(noteSwitchRow(AR_OCCLUSION_TITLE, stored.getBoolean(ArDrawSettings.OCCLUSION_KEY, ArDrawSettings.OCCLUSION_DEFAULT), "config ar-occlusion ", AR_OCCLUSION_NOTE));
+        rows.addView(choiceRow(TEXTURE_SIZE_TITLE, String.valueOf(FigureTextureSettings.stored(this)), FigureTextureSettings.CHOICES,
+            "config " + FigureTextureSettings.COMMAND + " "));
+        rows.addView(text(TEXTURE_SIZE_NOTE, 13, HINT));
         rows.addView(text("Diagnostics", 19, TEXT));
         rows.addView(noteSwitchRow(DEBUG_LOG_TITLE, stored.getBoolean(AppLog.DEBUG_LINES_KEY, AppLog.DEBUG_LINES_DEFAULT), "config debug-log ", DEBUG_LOG_NOTE));
         rows.addView(clearChatsRow());

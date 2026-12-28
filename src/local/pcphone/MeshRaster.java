@@ -35,6 +35,8 @@ final class MeshRaster {
 
     private final Mesh mesh;
     private final boolean shaded;
+    private final MeshTexels texels;
+    private final int[] triangleMaterials;
     private final float[] normals;
     private final float centreX;
     private final float centreZ;
@@ -48,8 +50,16 @@ final class MeshRaster {
 
     // shaded false: the vertex colours as they are, without the soft light (a mesh painted from photos).
     MeshRaster(Mesh mesh, boolean shaded) {
+        this(mesh, shaded, null);
+    }
+
+    // texels: the pictures of a textured mesh (a GLB), sampled at each pixel's texture coordinates; null for vertex
+    // colours only.
+    MeshRaster(Mesh mesh, boolean shaded, MeshTexels texels) {
         this.mesh = mesh;
         this.shaded = shaded;
+        this.texels = texels != null && mesh.textured() ? texels : null;
+        this.triangleMaterials = this.texels != null ? mesh.triangleMaterials() : null;
         this.normals = vertexNormals(mesh);
         float minX = Float.MAX_VALUE;
         float maxX = -Float.MAX_VALUE;
@@ -121,6 +131,9 @@ final class MeshRaster {
     }
 
     Picture draw(double angleDegrees, double elevationDegrees, int height, int width) {
+        if (texels != null) {
+            return drawTextured(angleDegrees, elevationDegrees, height, width);
+        }
         Screen screen = project(angleDegrees, elevationDegrees, height, width, true);
         int bigWidth = width * SUPERSAMPLE;
         int bigHeight = height * SUPERSAMPLE;
@@ -194,6 +207,47 @@ final class MeshRaster {
             }
         }
         return new Picture(argb, width, height);
+    }
+
+    // As draw, each sample coloured by the picture at its texture coordinates times its vertex colour and soft light;
+    // the edges stay smooth by averaging the covered samples.
+    private Picture drawTextured(double angleDegrees, double elevationDegrees, int height, int width) {
+        Screen screen = project(angleDegrees, elevationDegrees, height, width, true);
+        int bigWidth = width * SUPERSAMPLE;
+        int bigHeight = height * SUPERSAMPLE;
+        float[] zBuffer = new float[bigWidth * bigHeight];
+        java.util.Arrays.fill(zBuffer, -Float.MAX_VALUE);
+        int[] shown = new int[bigWidth * bigHeight];
+        java.util.Arrays.fill(shown, -1);
+        float[] first = new float[bigWidth * bigHeight];
+        float[] second = new float[bigWidth * bigHeight];
+        int[] t = mesh.triangles;
+        for (int i = 0; i < t.length; i += 3) {
+            fillIds(i / 3, t[i], t[i + 1], t[i + 2], screen.x, screen.y, screen.depth, bigWidth, bigHeight, zBuffer, shown, first, second);
+        }
+        float[] colour = new float[bigWidth * bigHeight * 3];
+        boolean[] covered = new boolean[bigWidth * bigHeight];
+        float[] uv = mesh.uvs;
+        for (int at = 0; at < shown.length; at++) {
+            int triangle = shown[at];
+            if (triangle < 0) {
+                continue;
+            }
+            float w0 = first[at];
+            float w1 = second[at];
+            float w2 = 1 - w0 - w1;
+            int a = t[triangle * 3];
+            int b = t[triangle * 3 + 1];
+            int c = t[triangle * 3 + 2];
+            int rgb = texels.rgb(triangleMaterials[triangle], w0 * uv[a * 2] + w1 * uv[b * 2] + w2 * uv[c * 2],
+                w0 * uv[a * 2 + 1] + w1 * uv[b * 2 + 1] + w2 * uv[c * 2 + 1]);
+            covered[at] = true;
+            for (int ch = 0; ch < 3; ch++) {
+                float lit = w0 * screen.lit[a * 3 + ch] + w1 * screen.lit[b * 3 + ch] + w2 * screen.lit[c * 3 + ch];
+                colour[at * 3 + ch] = lit * ((rgb >> (16 - 8 * ch)) & 0xFF) / 255f;
+            }
+        }
+        return new Picture(averaged(colour, covered, width, height), width, height);
     }
 
     private static final class Screen {

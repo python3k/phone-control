@@ -35,20 +35,32 @@ final class MeshFigures {
     // The progress runs from fromPercent to 100.
     static Made around(long id, Mesh mesh, MeshRaster.Surface paint, MeshPlan plan, FigureBuilder.Progress progress, int fromPercent)
         throws IOException {
-        MeshRaster raster = new MeshRaster(mesh);
+        return around(id, mesh, paint, null, true, plan, progress, fromPercent);
+    }
+
+    // A textured mesh (a GLB): its pictures (textures) give the colour, with soft light when lit (false for unlit
+    // materials, whose pictures carry their light).
+    static Made textured(long id, Mesh mesh, FigureTextures textures, boolean lit, MeshPlan plan, FigureBuilder.Progress progress,
+                         int fromPercent) throws IOException {
+        return around(id, mesh, null, textures, lit, plan, progress, fromPercent);
+    }
+
+    private static Made around(long id, Mesh mesh, MeshRaster.Surface paint, FigureTextures textures, boolean lit, MeshPlan plan,
+                               FigureBuilder.Progress progress, int fromPercent) throws IOException {
+        MeshRaster raster = new MeshRaster(mesh, lit, textures == null ? null : textures.texels);
         double[][] angles = MeshFileBuilder.viewAngles();
         int[] frame = MeshFileBuilder.viewSize(height -> raster.widthFor(height, MeshFileBuilder.ELEVATIONS), angles.length);
         int height = frame[0];
         int width = frame[1];
         if (!plan.viewsLater) {
             List<NpcFigure.View> views = draw(raster, paint, angles, 0, height, width, progress, fromPercent);
-            FigureMesh live = plan.keepMesh ? keep(mesh, paint, views.get(0).picture) : null;
+            FigureMesh live = plan.keepMesh ? keep(mesh, paint, textures, lit, views.get(0).picture) : null;
             return new Made(new NpcFigure(id, views, live), width, height, views.size());
         }
         long started = System.nanoTime();
         NpcFigure.View front = draw(raster, paint, new double[][] {angles[0]}, 0, height, width, progress, -1).get(0);
         long frontMs = (System.nanoTime() - started) / 1_000_000;
-        FigureMesh live = keep(mesh, paint, front.picture);
+        FigureMesh live = keep(mesh, paint, textures, lit, front.picture);
         if (live == null) {
             front.picture.recycle();
             List<NpcFigure.View> views = draw(raster, paint, angles, 0, height, width, progress, fromPercent);
@@ -58,7 +70,7 @@ final class MeshFigures {
         AppLog.info(String.format(Locale.ROOT, "npc mesh views skipped id=%d views=%d front_ms=%d saved_ms_est=%d triangles=%d",
             id, angles.length - 1, frontMs, frontMs * (angles.length - 1), live.triangleCount()));
         NpcFigure.ViewsLater rest = () -> {
-            MeshRaster later = new MeshRaster(live.mesh, live.lit);
+            MeshRaster later = new MeshRaster(live.mesh, live.lit, live.textures == null ? null : live.textures.texels);
             List<NpcFigure.View> views = new ArrayList<>();
             views.add(front);
             views.addAll(draw(later, null, angles, 1, height, width, null, -1));
@@ -100,8 +112,12 @@ final class MeshFigures {
     // The mesh kept for the live drawing, its parts packed here (the builder's worker) so the GL thread only uploads;
     // null when it has no height.
     static FigureMesh keep(Mesh mesh, MeshRaster.Surface paint, Bitmap ground) {
+        return keep(mesh, paint, null, true, ground);
+    }
+
+    private static FigureMesh keep(Mesh mesh, MeshRaster.Surface paint, FigureTextures textures, boolean lit, Bitmap ground) {
         Mesh coloured = paint == null ? mesh : mesh.withColours(FigureMesh.painted(mesh, paint));
-        FigureMesh live = FigureMesh.of(coloured, paint == null, ground);
+        FigureMesh live = FigureMesh.of(coloured, paint == null && lit, ground, textures);
         if (live != null) {
             live.prepare();
         }

@@ -507,11 +507,11 @@ public final class MeshLiveCheck {
             && renderer.contains("glGetShaderInfoLog(shader)") && renderer.contains("glGetProgramiv(program, GLES20.GL_LINK_STATUS")
             && renderer.contains("glGetProgramInfoLog(program)"));
         expect("GL: a failed program shows the pictures", true, body(renderer, "static ArMeshRenderer create(").contains("catch (IllegalStateException failed)")
-            && body(renderer, "boolean drawsMesh(").contains("program != 0"));
+            && body(renderer, "boolean drawsMesh(").contains("plain.id != 0"));
         expect("GL: no depth buffer shows the pictures", true, body(renderer, "static ArMeshRenderer create(").contains("if (depthBits <= 0)"));
         expect("GL: uploaded once into buffers", true, renderer.contains("GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER")
             && renderer.contains("GLES20.glBufferData(GLES20.GL_ELEMENT_ARRAY_BUFFER") && renderer.contains("GLES20.GL_STATIC_DRAW"));
-        expect("GL: upload logged", true, renderer.contains("\"npc mesh live id=%d triangles=%d parts=%d upload_ms=%d vram_mb=%.1f\""));
+        expect("GL: upload logged", true, renderer.contains("\"npc mesh live id=%d triangles=%d parts=%d upload_ms=%d vram_mb=%.1f"));
         expect("GL: an upload error refuses the mesh", true, body(renderer, "private Uploaded uploadedFor(").contains("refuse(id, mesh"));
         expect("GL: depth test against itself only", true, body(renderer, "boolean draw(").contains("GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT)")
             && body(renderer, "boolean draw(").contains("GLES20.glEnable(GLES20.GL_DEPTH_TEST)") && body(renderer, "boolean draw(").contains("GLES20.glDisable(GLES20.GL_DEPTH_TEST)"));
@@ -563,9 +563,9 @@ public final class MeshLiveCheck {
         String figure = read("src/local/pcphone/NpcFigure.java");
         expect("views later: asked by every picture path", true, body(figure, "Blend blend(").contains("needViews();") && body(figure, "View facing(").contains("needViews();"));
         String made = read("src/local/pcphone/MeshFigures.java");
-        String around = body(made, "static Made around(");
+        String around = body(made, "private static Made around(");
         expect("views later: only the front drawn now", true, around.contains("new double[][] {angles[0]}") && around.contains("if (!plan.viewsLater)"));
-        expect("views later: the rest from the kept mesh, front reused", true, around.contains("new MeshRaster(live.mesh, live.lit)")
+        expect("views later: the rest from the kept mesh, front reused", true, around.contains("new MeshRaster(live.mesh, live.lit, live.textures == null ? null : live.textures.texels)")
             && around.contains("views.add(front);") && around.contains("draw(later, null, angles, 1, height, width, null, -1)"));
         expect("views later: the saved time logged", true, around.contains("\"npc mesh views skipped id=%d views=%d front_ms=%d saved_ms_est=%d triangles=%d\""));
         expect("views later: lazily drawn views logged", true, body(figure, "private void drawLater()").contains("\"npc mesh views later id=\""));
@@ -576,7 +576,7 @@ public final class MeshLiveCheck {
         String builders = read("src/local/pcphone/FigureBuilders.java");
         expect("builders: the plan reaches every mesh builder", true, builders.contains("new MeshFileBuilder(up, plan)") && builders.contains("new HullBuilder(cutout, hull, plan)")
             && builders.contains("new DepthFusionBuilder(cutout, hull, depth, plan)") && builders.contains("new TriposrBuilder(cutout, plan)"));
-        expect("builders: a painted mesh coloured at its vertices", true, body(made, "static FigureMesh keep(").contains("FigureMesh.painted(mesh, paint)"));
+        expect("builders: a painted mesh coloured at its vertices", true, body(made, "private static FigureMesh keep(").contains("FigureMesh.painted(mesh, paint)"));
         expect("raster: unlit drawing for painted meshes", true, read("src/local/pcphone/MeshRaster.java").contains("float shade = shaded ? "));
     }
 

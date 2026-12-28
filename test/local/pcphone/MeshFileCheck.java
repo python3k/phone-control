@@ -238,9 +238,11 @@ public final class MeshFileCheck {
     private static void formatChoice() throws IOException {
         expect("obj by name", MeshFiles.Format.OBJ, MeshFiles.formatOf("Scan.OBJ"));
         expect("ply by name", MeshFiles.Format.PLY, MeshFiles.formatOf("a.ply"));
-        expect("neither", null, MeshFiles.formatOf("a.glb"));
+        expect("glb by name", MeshFiles.Format.GLB, MeshFiles.formatOf("a.GLB"));
+        expect("neither", null, MeshFiles.formatOf("a.fbx"));
         expect("no name", null, MeshFiles.formatOf(null));
-        refused("other files are refused", () -> MeshFiles.read(stream("glTF"), "model.glb", -1, null), "Not an OBJ or PLY file");
+        refused("other files are refused", () -> MeshFiles.read(stream("Kaydara FBX"), "model.fbx", -1, null), "Not an OBJ, PLY or GLB file");
+        refused("a cut-off glb is refused", () -> MeshFiles.read(stream("glTF"), "model.glb", -1, null), "ends too early");
         MeshFiles.Result sniffed = MeshFiles.read(Files.newInputStream(Paths.get("test/resources/mesh/cube-coloured.ply")), "download.bin", -1, null);
         expect("a ply header wins over the name", MeshFiles.Format.PLY, sniffed.format);
     }

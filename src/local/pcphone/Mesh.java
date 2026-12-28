@@ -1,17 +1,67 @@
 package local.pcphone;
 
 // A figure's 3D shape: vertex positions (x, y, z), vertex colours (r, g, b from 0 to 1, or empty) and triangles as
-// vertex index triples. In memory only.
+// vertex index triples. A textured mesh (a GLB file) also has texture coordinates (u, v per vertex, glTF's: v = 0 is
+// the image's top row) and its triangles in groups, each drawn with one material (groupStarts: the first triangle of
+// each group, in order; groupMaterials: its material number, -1 for none); a plain mesh has none of these. In memory
+// only.
 final class Mesh {
+
+    private static final int[] NO_GROUPS = new int[0];
+    private static final float[] NO_UVS = new float[0];
 
     final float[] positions;
     final float[] colours;
     final int[] triangles;
+    final float[] uvs;
+    final int[] groupStarts;
+    final int[] groupMaterials;
 
     Mesh(float[] positions, float[] colours, int[] triangles) {
+        this(positions, colours, triangles, NO_UVS, NO_GROUPS, NO_GROUPS);
+    }
+
+    Mesh(float[] positions, float[] colours, int[] triangles, float[] uvs, int[] groupStarts, int[] groupMaterials) {
         this.positions = positions;
         this.colours = colours;
         this.triangles = triangles;
+        this.uvs = uvs;
+        this.groupStarts = groupStarts;
+        this.groupMaterials = groupMaterials;
+    }
+
+    boolean textured() {
+        return uvs.length > 0 && uvs.length / 2 == positions.length / 3;
+    }
+
+    int groupCount() {
+        return groupStarts.length;
+    }
+
+    // The triangles of group g as a vertex index list (all triangles when the mesh has no groups).
+    int[] groupTriangles(int group) {
+        if (groupStarts.length == 0) {
+            return triangles;
+        }
+        int from = groupStarts[group] * 3;
+        int to = group + 1 < groupStarts.length ? groupStarts[group + 1] * 3 : triangles.length;
+        return java.util.Arrays.copyOfRange(triangles, from, to);
+    }
+
+    // The material of every triangle (-1 for none).
+    int[] triangleMaterials() {
+        int[] materials = new int[triangleCount()];
+        java.util.Arrays.fill(materials, -1);
+        for (int g = 0; g < groupStarts.length; g++) {
+            int to = g + 1 < groupStarts.length ? groupStarts[g + 1] : materials.length;
+            java.util.Arrays.fill(materials, groupStarts[g], to, groupMaterials[g]);
+        }
+        return materials;
+    }
+
+    // Moved vertices; colours, texture coordinates, triangles and groups stay.
+    Mesh withPositions(float[] moved) {
+        return new Mesh(moved, colours, triangles, uvs, groupStarts, groupMaterials);
     }
 
     int vertexCount() {
@@ -23,7 +73,7 @@ final class Mesh {
     }
 
     Mesh withColours(float[] vertexColours) {
-        return new Mesh(positions, vertexColours, triangles);
+        return new Mesh(positions, vertexColours, triangles, uvs, groupStarts, groupMaterials);
     }
 
     // TripoSR's frame (z up, the photo's subject facing +x) turned to +y up with the subject facing -z, as the trial's

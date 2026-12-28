@@ -61,6 +61,16 @@ final class MeshLive {
         + "  gl_FragColor = color;\n"
         + "}\n";
 
+    // A textured mesh's (a GLB): as above, the colour times the texture at the vertex's texture coordinates (glTF's,
+    // v = 0 the picture's top row, which is how GLUtils.texImage2D lays a bitmap's first row at t = 0).
+    static final String TEXTURED_VERTEX_SHADER = VERTEX_SHADER
+        .replace("varying vec3 v_colour;\n", "attribute vec2 a_uv;\nvarying vec2 v_uv;\nvarying vec3 v_colour;\n")
+        .replace("  gl_Position = u_projection * seen;\n", "  v_uv = a_uv;\n  gl_Position = u_projection * seen;\n");
+
+    static final String TEXTURED_FRAGMENT_SHADER = FRAGMENT_SHADER
+        .replace("varying vec3 v_colour;\n", "uniform sampler2D u_texture;\nvarying vec2 v_uv;\nvarying vec3 v_colour;\n")
+        .replace("vec4(min(v_colour * u_light, vec3(1.0)), 1.0)", "vec4(min(texture2D(u_texture, v_uv).rgb * v_colour * u_light, vec3(1.0)), 1.0)");
+
     private MeshLive() {
     }
 

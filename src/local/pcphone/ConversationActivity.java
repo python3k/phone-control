@@ -92,7 +92,7 @@ public class ConversationActivity extends Activity {
     private static final int PICK_NPC_FILE = 43;
     // Android has no settled MIME type for OBJ or PLY, so providers report many; the name or header is checked after.
     static final String[] MESH_FILE_TYPES = {"model/obj", "model/x-obj", "application/x-tgif", "application/x-ply", "model/x-ply",
-        "application/ply", "text/plain", "application/octet-stream"};
+        "application/ply", "model/gltf-binary", "text/plain", "application/octet-stream"};
     private static final int NPC_SHEET_THUMB_PX = 160;
     private static final int NPC_THUMB_DP = 64;
     private static final int NPC_THUMB_WIDTH_DP = 52;

@@ -203,6 +203,7 @@ final class NpcStage {
             .getFloat(HEIGHT_KEY, (float) DEFAULT_HEIGHT_M);
         NpcGroundSettings.load(context);
         NpcMeshSettings.load(context);
+        FigureTextureSettings.load(context);
         currentHeightNow = heightM;
     }
 

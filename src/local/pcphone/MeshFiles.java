@@ -4,9 +4,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Locale;
 
-// One 3D file, OBJ or PLY, read into a mesh within the limits: at most MAX_BYTES, MAX_VERTICES and MAX_TRIANGLES
+// One 3D file, OBJ, PLY or GLB, read into a mesh within the limits: at most MAX_BYTES, MAX_VERTICES and MAX_TRIANGLES
 // (larger files are refused, not thinned). A file that starts with "ply" is read as PLY whatever its name; otherwise
-// the name must end in .obj or .ply. A Gaussian splat PLY is read into splats instead (SplatPlyReader), within
+// the name must end in .obj or .ply; one that starts with "glTF" is read as GLB (GlbReader: a textured mesh, within
+// MAX_BYTES, MAX_VERTICES and MAX_TRIANGLES), as is a name ending in .glb. A Gaussian splat PLY is read into splats instead (SplatPlyReader), within
 // MAX_SPLAT_BYTES and MAX_SPLATS: a splat file carries up to 62 values per splat, most of them view-dependent colour
 // that is read past, so it may be larger than a mesh file.
 final class MeshFiles {
@@ -17,15 +18,25 @@ final class MeshFiles {
     static final long MAX_SPLAT_BYTES = 320L << 20;
     static final int MAX_SPLATS = 1_000_000;
 
-    enum Format { OBJ, PLY }
+    enum Format { OBJ, PLY, GLB }
 
-    // What a read found: a mesh, or splats (then mesh is null).
+    // What a read found: a mesh, or splats (then mesh is null). A GLB also gives its materials and pictures (glb).
     static final class Result {
         final Mesh mesh;
         final Format format;
         final boolean textureIgnored;
         final SplatCloud splats;
         final int splatsDropped;
+        final GlbModel glb;
+
+        Result(GlbModel glb) {
+            this.mesh = glb.mesh;
+            this.format = Format.GLB;
+            this.textureIgnored = false;
+            this.splats = null;
+            this.splatsDropped = 0;
+            this.glb = glb;
+        }
 
         Result(Mesh mesh, Format format, boolean textureIgnored) {
             this(mesh, format, textureIgnored, null, 0);
@@ -37,6 +48,7 @@ final class MeshFiles {
             this.textureIgnored = textureIgnored;
             this.splats = splats;
             this.splatsDropped = splatsDropped;
+            this.glb = null;
         }
     }
 
@@ -55,12 +67,15 @@ final class MeshFiles {
         if (lower.endsWith(".ply")) {
             return Format.PLY;
         }
+        if (lower.endsWith(".glb")) {
+            return Format.GLB;
+        }
         return null;
     }
 
     // bytes: the file's size when known, else -1. listener: bytes read so far, about every megabyte (may throw to stop).
     static Result read(InputStream input, String name, long bytes, ByteSource.Listener listener) throws IOException {
-        if (bytes > MAX_SPLAT_BYTES || bytes > MAX_BYTES && formatOf(name) == Format.OBJ) {
+        if (bytes > MAX_SPLAT_BYTES || bytes > MAX_BYTES && (formatOf(name) == Format.OBJ || formatOf(name) == Format.GLB)) {
             throw tooBig(bytes, bytes > MAX_SPLAT_BYTES ? MAX_SPLAT_BYTES : MAX_BYTES);
         }
         if (bytes == 0) {
@@ -80,8 +95,14 @@ final class MeshFiles {
             throw new MeshFileException("The file is empty");
         }
         Format format = first == 'p' ? Format.PLY : formatOf(name);
+        if (format == null && first == 'g') {
+            format = Format.GLB;
+        }
         if (format == null) {
-            throw new MeshFileException("Not an OBJ or PLY file");
+            throw new MeshFileException("Not an OBJ, PLY or GLB file");
+        }
+        if (format == Format.GLB) {
+            return new Result(GlbReader.read(source, MAX_BYTES, MAX_VERTICES, MAX_TRIANGLES));
         }
         if (format == Format.PLY) {
             PlyReader.Header header = PlyReader.header(source);

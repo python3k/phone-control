@@ -1623,6 +1623,8 @@ public class VoiceService extends Service {
             setViewFade(trimmed.substring("config npc-view-fade ".length()).trim());
         } else if (trimmed.startsWith("config figure-file-up ")) {
             setFigureFileUp(trimmed.substring("config figure-file-up ".length()).trim());
+        } else if (trimmed.startsWith("config " + FigureTextureSettings.COMMAND + " ")) {
+            setFigureTexture(trimmed.substring(("config " + FigureTextureSettings.COMMAND + " ").length()).trim());
         } else if (trimmed.startsWith("config depth-")) {
             setDepth(trimmed.substring("config depth-".length()).trim());
         } else if (trimmed.startsWith("config hull-")) {
@@ -2062,6 +2064,16 @@ public class VoiceService extends Service {
         }
         MeshFit.store(this, up);
         AppLog.info("figure file up " + up.code());
+        broadcast(event("state"));
+    }
+
+    // config figure-texture 4096|2048: the longer side of a textured 3D file's picture on the graphics chip.
+    private void setFigureTexture(String value) {
+        String error = FigureTextureSettings.set(this, value);
+        if (error != null) {
+            broadcast(event("error").put("where", "config").put("message", error));
+            return;
+        }
         broadcast(event("state"));
     }
 
@@ -2630,6 +2642,7 @@ public class VoiceService extends Service {
         builder.put("npc_views", NpcStage.shared.viewCountsText());
         builder.put("npc_build_pct", NpcStage.shared.buildPercent());
         builder.put("figure_file_up", MeshFit.stored(this).code());
+        builder.put("figure_texture_px", FigureTextureSettings.stored(this));
         builder.put("npc_3d_source", NpcStage.shared.buildSource());
         builder.put("npc_3d_builder", NpcStage.shared.buildBuilder());
         builder.put("npc_3d_triangles", NpcStage.shared.buildTriangles());

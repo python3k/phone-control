@@ -45,7 +45,7 @@ final class MeshFit {
         context.getSharedPreferences(VoiceService.SETTINGS, Context.MODE_PRIVATE).edit().putString(UP_KEY, up.code()).apply();
     }
 
-    // A new mesh; the colours and triangles are shared with the given one.
+    // A new mesh; the colours, triangles, texture coordinates and groups are shared with the given one.
     static Mesh fit(Mesh mesh, Up up) throws MeshFileException {
         float[] p = mesh.positions;
         float[] out = new float[p.length];
@@ -82,6 +82,6 @@ final class MeshFit {
             out[i + 1] = (out[i + 1] - minY) * scale;
             out[i + 2] = (out[i + 2] - centreZ) * scale;
         }
-        return new Mesh(out, mesh.colours, mesh.triangles);
+        return mesh.withPositions(out);
     }
 }

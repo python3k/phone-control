@@ -4,13 +4,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.function.IntUnaryOperator;
 
-// The FigureBuilder for one 3D file (OBJ or PLY, through the 3D+ button's long press): the mesh is read (MeshFiles),
+// The FigureBuilder for one 3D file (OBJ, PLY or GLB, through the 3D+ button's long press): the mesh is read (MeshFiles),
 // turned upright, centred and scaled (MeshFit), then drawn on the processor (MeshRaster) all around: every
 // AZIMUTH_STEP degrees at each of ELEVATIONS, the level front first. The views share one size, as tall as fits
 // VIEWS_BUDGET_BYTES (at most MAX_HEIGHT_PX), so the result is a normal 3D figure that ViewBlend shows from any
 // direction. The plan (MeshPlan) says whether the mesh is kept for the live drawing and whether the views wait until
 // they are needed (MeshFigures); otherwise the mesh is dropped once they are drawn. A Gaussian splat PLY becomes a splat
-// figure the same way (SplatMath.fit with the file's own up axis or figure-file-up, SplatFigures).
+// figure the same way (SplatMath.fit with the file's own up axis or figure-file-up, SplatFigures). A textured GLB keeps
+// its pictures (FigureTextures, at the 3D texture size setting) for its views and its live drawing.
 final class MeshFileBuilder implements FigureBuilder {
 
     static final double[] ELEVATIONS = {0, -15, 30, 60};
@@ -70,15 +71,42 @@ final class MeshFileBuilder implements FigureBuilder {
         }
         triangles = read.mesh.triangleCount();
         AppLog.info("npc mesh file read id=" + id + " format=" + read.format.name().toLowerCase(java.util.Locale.ROOT)
-            + " vertices=" + read.mesh.vertexCount() + " triangles=" + triangles + " colours=" + (read.mesh.colours.length > 0));
+            + " vertices=" + read.mesh.vertexCount() + " triangles=" + triangles + " colours=" + (read.mesh.colours.length > 0)
+            + (read.glb != null ? " materials=" + read.glb.materials.size() + " groups=" + read.mesh.groupCount() : ""));
         if (read.textureIgnored) {
             AppLog.info("npc mesh file: texture ignored (OBJ textures are not supported yet), vertex colours or grey used");
         }
         Mesh fitted = MeshFit.fit(read.mesh, up);
+        if (read.glb != null) {
+            return glbFigure(id, read.glb, fitted, progress);
+        }
         read = null;
         MeshFigures.Made made = MeshFigures.around(id, fitted, null, plan, progress, READ_PERCENT);
         AppLog.info("npc mesh file views id=" + id + " views=" + made.viewsDrawn + " size=" + made.width + "x" + made.height
             + " mb=" + (viewBytes(made.width, made.height, made.viewsDrawn) >> 20) + " plan=" + plan.describe());
+        return made.figure;
+    }
+
+    private NpcFigure glbFigure(long id, GlbModel model, Mesh fitted, Progress progress) throws IOException {
+        if (model.motionIgnored) {
+            AppLog.info("npc mesh file: skins, animations or morph targets ignored, the static pose is shown");
+        }
+        if (model.primitivesSkipped > 0) {
+            AppLog.info("npc mesh file: " + model.primitivesSkipped + " point or line primitives left out");
+        }
+        boolean lit = !model.unlit();
+        FigureTextures textures = null;
+        if (model.textured()) {
+            long started = System.nanoTime();
+            int maxPx = FigureTextureSettings.maxPx;
+            textures = FigureTextures.decode(model, maxPx, plan.keepMesh);
+            AppLog.info("npc mesh file textures id=" + id + " images=" + model.images.size() + " max_px=" + maxPx
+                + " live=" + plan.keepMesh + " ms=" + (System.nanoTime() - started) / 1_000_000);
+        }
+        MeshFigures.Made made = MeshFigures.textured(id, fitted, textures, lit, plan, progress, READ_PERCENT);
+        AppLog.info("npc mesh file views id=" + id + " views=" + made.viewsDrawn + " size=" + made.width + "x" + made.height
+            + " mb=" + (viewBytes(made.width, made.height, made.viewsDrawn) >> 20) + " plan=" + plan.describe()
+            + " textured=" + (textures != null) + " lit=" + lit);
         return made.figure;
     }
 

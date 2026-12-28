@@ -12,11 +12,13 @@ import java.util.List;
 // TripoSR); a mesh painted from photos is drawn unlit. ground: the front view drawn by MeshRaster, which stands for the
 // figure where a picture is needed (the contact band, the shadow, the feet trim, the outline, the thumbnail).
 // A splat figure (a Gaussian splat PLY) has splats instead of a mesh (mesh null), framed the same way (SplatMath.fit),
-// drawn live by ArSplatRenderer; its ground picture is drawn by SplatRaster.
+// drawn live by ArSplatRenderer; its ground picture is drawn by SplatRaster. A textured mesh (a GLB) also keeps its
+// pictures (textures), and its parts are packed group by group, each with its material.
 final class FigureMesh {
 
     final Mesh mesh;
     final SplatCloud splats;
+    final FigureTextures textures;
     final boolean lit;
     final Bitmap ground;
     // The widest distance of a vertex (or splat centre) from the vertical axis, in heights.
@@ -24,9 +26,10 @@ final class FigureMesh {
     private volatile List<MeshChunks.Packed> packed;
     private volatile java.nio.ByteBuffer packedSplats;
 
-    private FigureMesh(Mesh mesh, SplatCloud splats, boolean lit, Bitmap ground, float reach) {
+    private FigureMesh(Mesh mesh, SplatCloud splats, FigureTextures textures, boolean lit, Bitmap ground, float reach) {
         this.mesh = mesh;
         this.splats = splats;
+        this.textures = textures;
         this.lit = lit;
         this.ground = ground;
         this.reach = reach;
@@ -34,7 +37,7 @@ final class FigureMesh {
 
     // A framed splat figure (SplatMath.fit).
     static FigureMesh ofSplats(SplatCloud splats, Bitmap ground) {
-        return new FigureMesh(null, splats, false, ground, splats.reach());
+        return new FigureMesh(null, splats, null, false, ground, splats.reach());
     }
 
     boolean isSplat() {
@@ -55,6 +58,11 @@ final class FigureMesh {
 
     // Null when the mesh has no height (nothing to draw).
     static FigureMesh of(Mesh mesh, boolean lit, Bitmap ground) {
+        return of(mesh, lit, ground, null);
+    }
+
+    // textures: the pictures of a textured mesh, or null.
+    static FigureMesh of(Mesh mesh, boolean lit, Bitmap ground, FigureTextures textures) {
         Mesh framed = framed(mesh);
         if (framed == null) {
             return null;
@@ -64,7 +72,7 @@ final class FigureMesh {
         for (int i = 0; i < p.length; i += 3) {
             widest = Math.max(widest, p[i] * p[i] + p[i + 2] * p[i + 2]);
         }
-        return new FigureMesh(framed, null, lit, ground, (float) Math.sqrt(widest));
+        return new FigureMesh(framed, null, textures != null && framed.textured() ? textures : null, lit, ground, (float) Math.sqrt(widest));
     }
 
     // The mesh moved and scaled as MeshRaster frames it (see above), with one colour per vertex; null without height.
@@ -96,7 +104,7 @@ final class FigureMesh {
             out[i + 1] = (p[i + 1] - minY) / tall;
             out[i + 2] = (p[i + 2] - centreZ) / tall;
         }
-        return new Mesh(out, coloursOf(mesh), mesh.triangles);
+        return mesh.withPositions(out).withColours(coloursOf(mesh));
     }
 
     // The mesh's own vertex colours, or MeshRaster's grey for every vertex when it has none.
@@ -139,11 +147,25 @@ final class FigureMesh {
         packed = pack();
     }
 
+    boolean textured() {
+        return textures != null;
+    }
+
     private List<MeshChunks.Packed> pack() {
         float[] normals = MeshRaster.vertexNormals(mesh);
         List<MeshChunks.Packed> parts = new ArrayList<>();
-        for (MeshChunks.Chunk chunk : MeshChunks.split(mesh.triangles, mesh.vertexCount(), MeshChunks.MAX_VERTICES)) {
-            parts.add(MeshChunks.pack(chunk, mesh.positions, mesh.colours, normals));
+        if (textures == null) {
+            for (MeshChunks.Chunk chunk : MeshChunks.split(mesh.triangles, mesh.vertexCount(), MeshChunks.MAX_VERTICES)) {
+                parts.add(MeshChunks.pack(chunk, mesh.positions, mesh.colours, normals));
+            }
+            return parts;
+        }
+        for (int group = 0; group < mesh.groupCount(); group++) {
+            int material = mesh.groupMaterials[group];
+            int drawnWith = textures.imageOf(material) >= 0 ? material : -1;
+            for (MeshChunks.Chunk chunk : MeshChunks.split(mesh.groupTriangles(group), mesh.vertexCount(), MeshChunks.MAX_VERTICES)) {
+                parts.add(MeshChunks.pack(chunk, mesh.positions, mesh.colours, normals, mesh.uvs, drawnWith));
+            }
         }
         return parts;
     }
