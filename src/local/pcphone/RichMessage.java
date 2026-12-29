@@ -83,10 +83,18 @@ final class RichMessage {
             case IMAGE:
                 return image(block);
             case VIEWS:
-                return new ViewSetView(context, ViewSet.parse(block.text), key == null ? null : key + "#" + viewSets++, dp(8));
+                return views(ViewSet.parse(block.text));
             default:
                 return text(block.text, 16f);
         }
+    }
+
+    private View views(ViewSet set) {
+        ViewSet.Entry model = set.model();
+        if (model != null) {
+            return new ModelView(context, set.title, model, dp(8));
+        }
+        return new ViewSetView(context, set, key == null ? null : key + "#" + viewSets++, dp(8));
     }
 
     private View item(String marker, String text, int depth) {

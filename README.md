@@ -274,11 +274,15 @@ title: The robot, all round
 ```
 ````
 
-- Drag left or right on the picture to turn around the figure: it turns view by view while the finger moves, one sweep
-  across the picture is one full turn, and the ring wraps around. Views from above or below are not part of the
-  turn (an up or down drag scrolls the chat; the full-screen viewer still swipes through the whole set). Pinch to enlarge (up to 4x)
-  or shrink back to the default size. Under the picture: the view's label and its place, for example `5 / 12`. Tap the picture for the full-screen
-  viewer, which swipes through the same set while not zoomed in.
+- In the chat the bubble shows one view with a small expand mark (two arrows pointing out to opposite corners) in its
+  lower-right corner. Nothing turns in the chat, so dragging over the picture scrolls the chat; pinch to enlarge (up
+  to 4x) or shrink back to the default size. Under the picture: the view's label and its place, for example `5 / 12`.
+  A tap on the picture (the mark included) opens the full-screen viewer; a tap elsewhere on the message shows its
+  actions (Copy, Reply, ...) as for any message.
+- Full screen, while not zoomed in: drag left or right to turn around the figure, view by view while the finger moves
+  (one sweep across the screen is one full turn, and the ring wraps around); drag down to go to the views from above
+  and up to come back to the ring (and on to the views from below), each time to the view nearest in angle. Pinch or
+  double tap to zoom; zoomed in, a drag moves the picture. The bubble shows the view last seen there. Back closes.
 - Order: views whose label is an angle (`90°`, `90 deg`, `90 degrees`) go round the ring first, by angle, then those
   `from above`, then those `from below`; views with any other label follow in the order listed.
 - Inside a `views` block the images are sent like any other image (in other fenced blocks they stay text). A message
@@ -290,6 +294,31 @@ title: The robot, all round
   neighbours decoded in the background; the picture area keeps the first view's shape.
 - The voice never reads the set; it says the details are in the chat. As plain text the set is its title and the list
   of labels.
+
+A `views` block may instead hold one 3D file: an OBJ, a PLY (mesh or Gaussian splat) or a GLB, written as an image.
+
+````markdown
+```views
+title: The figurine
+![figurine](/sdcard/Pictures/figurine.glb)
+```
+````
+
+- The block holds only that file (no pictures beside it), and a message holds at most one 3D file, of at most 64 MB
+  (the 3D file limit of the app, also for a splat file here). The client refuses anything else with the reason: a 3D
+  file outside a `views` block, a file over the limit (with its size), or a file that is not what its name says.
+- The client sends the file ahead of the message like an image, but as `model-chunk` lines closed by `model-end`, and
+  names it `model:0` in the text. The app writes it straight to a temporary file while it arrives (too large to hold
+  in memory), then stores it with the chat images under the SHA-256 of its bytes, named `chat-model:` plus the hash.
+- In the chat the bubble shows the figure from the front, drawn once from the file on the processor (as the 3D+
+  button's long press reads a file: turned upright by `figure-file-up`, textures and vertex colours with soft light,
+  splats as splats), with the same expand mark; under it its label and `3D`. The still is kept in the app's cache,
+  so the chat does not read the file again. "Drawing the 3D view..." shows until it is ready.
+- A tap on the picture opens it full screen, drawn from the model in every direction: drag left or right to turn
+  around it, down to see it from above (up to straight above) and up to see it from below (down to 80 degrees under
+  it), pinch to zoom. While the finger moves a smaller frame is drawn so it keeps up; when it stops, a sharp one.
+  The bottom line shows the label and the direction. Back closes.
+- As plain text the block is its title and `3D view: LABEL`; the voice never reads it.
 
 Only the user can delete a chat message: tap it, then Delete. It stays in place as "message deleted by user" (its text
 and earlier versions are gone, also from storage) and can no longer be edited. The assistant is not told (that would

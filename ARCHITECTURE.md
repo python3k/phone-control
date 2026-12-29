@@ -67,6 +67,19 @@ spoken during a voice call. A tap opens `ConversationActivity` with `EXTRA_VIEW_
 conversation the way it shows an offline one picked from the menu: it does not select it, so the voice stays put.
 `AlertDismissReceiver` handles Dismiss.
 
+## 3D files in the chat
+
+A `views` block may hold one 3D file instead of pictures (README, "A set of views"). The client sends it as
+`model-chunk` lines; `ModelUpload` writes it to a temporary file in the cache while it arrives and checks it
+(`ChatModels`: limits, format, the `model:N` to `chat-model:HASH` names, all pure with checks); `VoiceService` moves it
+into the chat image folder on the store thread (`ChatModelFiles`) before the message that names it exists, so the
+image sweep keeps it while a message names it. `RichMessage` shows such a block as a `ModelView`: a still front view
+(`ChatModelStills`, drawn once on a worker thread and kept as a PNG in the cache) with the `ExpandMark`. A tap opens
+`ModelViewer`, which reads the file once (`ChatModel`: `MeshFiles`, `MeshFit` or `SplatMath.fit`, then `MeshRaster` or
+`SplatRaster`, the same processor path as the 3D+ button's figures) and draws a frame per direction on a worker
+thread, small while the finger moves (`ModelTurn`). A set of pictures keeps `ViewSetView` in the chat (no turning
+there) and `ImageViewer` full screen.
+
 ## One process
 
 No component sets `android:process`, so all of them run in one process. Consequences:

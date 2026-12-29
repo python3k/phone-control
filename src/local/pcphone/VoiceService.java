@@ -285,6 +285,7 @@ public class VoiceService extends Service {
             cameraFrames.setIntervalSeconds(settings.getInt(CAMERA_INTERVAL_KEY, CameraInterval.DEFAULT_S));
             cameraFrames.continueNumbering();
             loadSessions();
+            ChatModelFiles.clearUploads(this);
             registerReceiver(cameraModeReceiver, new IntentFilter(ACTION_MODE_CHANGED), Context.RECEIVER_NOT_EXPORTED);
             cameraReceiverRegistered = true;
             audioRouteAuto = settings.getBoolean(AUDIO_ROUTE_AUTO_KEY, true);
@@ -755,6 +756,7 @@ public class VoiceService extends Service {
         AtomicBoolean explicitName = new AtomicBoolean();
         AtomicBoolean sessionOpened = new AtomicBoolean();
         AtomicReference<PrintWriter> visionListener = new AtomicReference<>();
+        ModelUpload models = new ModelUpload(ChatModelFiles.uploadFolder(this));
         try (Socket open = socket;
              BufferedReader reader = new BufferedReader(new InputStreamReader(open.getInputStream(), StandardCharsets.UTF_8));
              PrintWriter out = new PrintWriter(new OutputStreamWriter(open.getOutputStream(), StandardCharsets.UTF_8), true)) {
@@ -776,6 +778,11 @@ public class VoiceService extends Service {
                 String command = line;
                 if (ImageUpload.handles(command)) {
                     upload.accept(command);
+                    line = reader.readLine();
+                    continue;
+                }
+                if (ModelUpload.handles(command)) {
+                    models.accept(command);
                     line = reader.readLine();
                     continue;
                 }
@@ -806,28 +813,37 @@ public class VoiceService extends Service {
                 if (command.trim().startsWith("edit ")) {
                     String[] parts = command.trim().split(" ", 3);
                     RichSay rich = RichSay.decode(parts.length > 2 ? parts[2] : "");
-                    ImageUpload.Taken taken = upload.take(ChatImages.hasViews(rich.text));
-                    if (taken.problem != null) {
-                        sendTo(out, event("error").put("where", "edit").put("message", taken.problem).json);
+                    boolean views = ChatImages.hasViews(rich.text);
+                    ImageUpload.Taken taken = upload.take(views);
+                    ModelUpload.Taken model = models.take(views);
+                    String problem = taken.problem != null ? taken.problem : model.problem;
+                    if (problem != null) {
+                        model.discard();
+                        sendTo(out, event("error").put("where", "edit").put("message", problem).json);
                     } else {
                         Map<String, byte[]> images = imagesByHash(taken.images);
-                        String text = ChatImages.withStoredNames(rich.text, new ArrayList<>(images.keySet()));
-                        mainHandler.post(() -> editFrom(out, sid, parts[1], text, rich.plain, images));
+                        String text = ChatModels.withStoredNames(ChatImages.withStoredNames(rich.text, new ArrayList<>(images.keySet())), model.hashes());
+                        mainHandler.post(() -> editFrom(out, sid, parts[1], text, rich.plain, images, model.models));
                     }
                 } else if (command.trim().startsWith("say-rich ")) {
                     RichSay rich = RichSay.decode(command.trim().substring("say-rich ".length()));
-                    ImageUpload.Taken taken = upload.take(ChatImages.hasViews(rich.text));
-                    if (taken.problem != null) {
-                        sendTo(out, event("error").put("where", "say").put("message", taken.problem).json);
+                    boolean views = ChatImages.hasViews(rich.text);
+                    ImageUpload.Taken taken = upload.take(views);
+                    ModelUpload.Taken model = models.take(views);
+                    String problem = taken.problem != null ? taken.problem : model.problem;
+                    if (problem != null) {
+                        model.discard();
+                        sendTo(out, event("error").put("where", "say").put("message", problem).json);
                     } else {
                         Map<String, byte[]> images = imagesByHash(taken.images);
-                        String text = ChatImages.withStoredNames(rich.text, new ArrayList<>(images.keySet()));
-                        mainHandler.post(() -> sayFrom(out, sid, text, !rich.plain, rich.spoken, rich.thread, images));
+                        String text = ChatModels.withStoredNames(ChatImages.withStoredNames(rich.text, new ArrayList<>(images.keySet())), model.hashes());
+                        mainHandler.post(() -> sayFrom(out, sid, text, !rich.plain, rich.spoken, rich.thread, images, model.models));
                     }
                 } else if (command.trim().startsWith("say ")) {
                     upload.take(false);
+                    models.take(false);
                     String text = command.trim().substring(4);
-                    mainHandler.post(() -> sayFrom(out, sid, text, false, "", SessionDirectory.MAIN_CHAT, Collections.emptyMap()));
+                    mainHandler.post(() -> sayFrom(out, sid, text, false, "", SessionDirectory.MAIN_CHAT, Collections.emptyMap(), Collections.emptyList()));
                 } else if (command.trim().equals("received")) {
                     mainHandler.post(() -> {
                         sessions.markBusy(sid, System.currentTimeMillis());
@@ -890,6 +906,7 @@ public class VoiceService extends Service {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
+            models.discard();
             clientSessions.keySet().removeIf(client -> !clients.contains(client));
             if (subscribed.get()) {
                 mainHandler.post(() -> changeSubscribers(-1));
@@ -1178,17 +1195,19 @@ public class VoiceService extends Service {
 
     // The new message's id goes back first (said), so Claude can edit it or answer in its thread later.
     private void sayFrom(PrintWriter out, String sessionId, String text, boolean markdown, String spoken, long threadOf,
-                         Map<String, byte[]> images) {
+                         Map<String, byte[]> images, List<ModelUpload.Model> models) {
         long now = System.currentTimeMillis();
         refreshSessions();
         String problem = threadOf == SessionDirectory.MAIN_CHAT ? null : sessions.threadProblem(sessionId, threadOf);
         if (problem != null) {
             sendTo(out, event("error").put("where", "say").put("message", problem).json);
+            new ModelUpload.Taken(models, null).discard();
             return;
         }
         boolean selected = sessions.maySpeak(sessionId);
         boolean spokenNow = selected && voiceCallOn();
         storeImages(images);
+        storeModels(models);
         long id = sessions.addMessage(sessionId, SessionDirectory.FROM_CLAUDE, text, false, -1, spokenNow, markdown, threadOf, now);
         publishSessions();
         if (id > 0) {
@@ -1266,19 +1285,23 @@ public class VoiceService extends Service {
     }
 
     // Replaces the text of one of Claude's own messages in place; nothing is spoken.
-    private void editFrom(PrintWriter out, String sessionId, String idText, String newText, boolean plain, Map<String, byte[]> images) {
+    private void editFrom(PrintWriter out, String sessionId, String idText, String newText, boolean plain, Map<String, byte[]> images,
+                          List<ModelUpload.Model> models) {
         long id;
         try {
             id = Long.parseLong(idText.trim());
         } catch (NumberFormatException e) {
             sendTo(out, event("error").put("where", "edit").put("message", "give the message id that pcphone say printed").json);
+            new ModelUpload.Taken(models, null).discard();
             return;
         }
         if (newText.trim().isEmpty()) {
             sendTo(out, event("error").put("where", "edit").put("message", "the new text is empty").json);
+            new ModelUpload.Taken(models, null).discard();
             return;
         }
         storeImages(images);
+        storeModels(models);
         SessionDirectory.EditResult result = sessions.edit(sessionId, id, newText, !plain, System.currentTimeMillis());
         AppLog.info("message edit id=" + id + ": " + result);
         if (result == SessionDirectory.EditResult.EDITED) {
@@ -1471,6 +1494,16 @@ public class VoiceService extends Service {
         }
         File folder = ChatImageFiles.folder(this);
         sessionStore.execute(() -> ChatImageFiles.write(folder, images));
+    }
+
+    // As storeImages: moved into the image folder on the store's thread before the message that names them exists.
+    private void storeModels(List<ModelUpload.Model> models) {
+        if (models.isEmpty()) {
+            return;
+        }
+        File folder = ChatImageFiles.folder(this);
+        sessionStore.execute(() -> ChatModelFiles.place(folder, models));
+        AppLog.info("chat 3D files received: " + models.size());
     }
 
     private void saveSessions() {

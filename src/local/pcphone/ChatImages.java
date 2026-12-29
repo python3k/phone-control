@@ -28,15 +28,18 @@ final class ChatImages {
 
     static String hash(byte[] bytes) {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-            StringBuilder hex = new StringBuilder();
-            for (byte b : digest) {
-                hex.append(String.format("%02x", b & 0xff));
-            }
-            return hex.toString();
+            return hex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    static String hex(byte[] digest) {
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest) {
+            hex.append(String.format("%02x", b & 0xff));
+        }
+        return hex.toString();
     }
 
     static boolean knownFormat(byte[] bytes) {
@@ -81,13 +84,15 @@ final class ChatImages {
         return hash.length() == HASH_LENGTH && hash.matches("[0-9a-f]+") ? hash : null;
     }
 
+    // The stored files a text names: its images and its 3D files (ChatModels), which share the folder.
     static Set<String> storedHashes(String text) {
         Set<String> hashes = new HashSet<>();
         Matcher image = Markdown.IMAGE.matcher(text);
         while (image.find()) {
             String hash = storedHash(image.group(2));
-            if (hash != null) {
-                hashes.add(hash);
+            String model = ChatModels.storedHash(image.group(2));
+            if (hash != null || model != null) {
+                hashes.add(hash != null ? hash : model);
             }
         }
         return hashes;

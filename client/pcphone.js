@@ -20,6 +20,9 @@ const IMAGE_CHUNK_BYTES = 48 * 1024;
 const VIEWS_IMAGE_LIMIT = 48;
 const VIEWS_BYTES_LIMIT = 24 * 1024 * 1024;
 const VIEWS_FENCE = /^```\s*views\s*$/i;
+const MODEL_LIMIT = 1;
+const MODEL_BYTES_LIMIT = 64 * 1024 * 1024;
+const MODEL_FILE = /\.(obj|ply|glb)$/i;
 
 const [command, ...rest] = process.argv.slice(2);
 
@@ -29,8 +32,8 @@ const SCREEN_COMMANDS = ['tap', 'swipe', 'back', 'home', 'recents', 'notificatio
 const usage = [
   'pcphone listen [--once] [--timeout SECONDS]   print each phrase as a line of text (a turn the user typed or said while this tab had no AI comes when it listens again, oldest first, as [queued at YYYY-MM-DD HH:MM] before the usual line), and [conversation renamed by the user: NAME] when the user renames it; while this is the selected session, also one [vision] {json} line per vision queue item, one at a time (not with --once): {id, kind interval|snapshot|translate, file, width, height, translate, target, waiting, known:[{id,label,kind,text,box}], texts (translate), rules}; answer each with vision-result or vision-skip',
   'pcphone events [--timeout SECONDS]            print every event as JSON',
-  'pcphone say TEXT... [--spoken EXPLANATION] [--plain] [--thread ID] [--image PATH]   show TEXT in the chat (markdown: headings, bold, lists, tables, code, links, ```chart blocks, images ![caption](PATH) where PATH is a local PNG, JPEG or WebP file, shown at chat width, tap for full screen; --image PATH adds one image at the end, may repeat; at most ' + IMAGE_LIMIT + ' images and ' + IMAGE_BYTES_LIMIT / (1024 * 1024) + ' MB per message; a ```views block holds a set of views of one figure, one ![label](PATH) per line, optional first line title: TEXT, shown one at a time in one bubble to swipe through, ordered by the angle in the label (90°, 90 deg, 0° from above, 0° from below), else as listed; a message with a set may carry ' + VIEWS_IMAGE_LIMIT + ' images and ' + VIEWS_BYTES_LIMIT / (1024 * 1024) + ' MB; TEXT - reads it from stdin) and speak it while a voice call is on; with --spoken the voice says only EXPLANATION (a short spoken explanation, never markup read out); --plain sends plain text; --thread ID answers in the thread of message ID (a turn typed there arrives as [typed] [thread:ID] text); prints spoke, stopped or why not spoken, then on a second line "id N", the new message\'s id',
-  'pcphone edit ID TEXT... [--plain] [--image PATH]   replace the text of message ID (an id that pcphone say printed in this same session; only your own messages) in place, images as in say (a new ```views block replaces the set, so a set can grow as more views arrive), without speaking; the chat marks it "edited" and keeps the earlier versions; TEXT - reads it from stdin',
+  'pcphone say TEXT... [--spoken EXPLANATION] [--plain] [--thread ID] [--image PATH]   show TEXT in the chat (markdown: headings, bold, lists, tables, code, links, ```chart blocks, images ![caption](PATH) where PATH is a local PNG, JPEG or WebP file, shown at chat width, tap for full screen; --image PATH adds one image at the end, may repeat; at most ' + IMAGE_LIMIT + ' images and ' + IMAGE_BYTES_LIMIT / (1024 * 1024) + ' MB per message; a ```views block holds a set of views of one figure, one ![label](PATH) per line, optional first line title: TEXT, shown as one picture in one bubble (tap it for full screen: drag sideways to turn around, up or down for the views from above or below), ordered by the angle in the label (90°, 90 deg, 0° from above, 0° from below), else as listed; a message with a set may carry ' + VIEWS_IMAGE_LIMIT + ' images and ' + VIEWS_BYTES_LIMIT / (1024 * 1024) + ' MB; a ```views block may instead hold one 3D file, ![label](PATH.glb) (OBJ, PLY mesh or Gaussian splat, or GLB, at most ' + MODEL_BYTES_LIMIT / (1024 * 1024) + ' MB, ' + MODEL_LIMIT + ' per message), shown as a still front view; tap it for full screen to turn it in every direction; TEXT - reads it from stdin) and speak it while a voice call is on; with --spoken the voice says only EXPLANATION (a short spoken explanation, never markup read out); --plain sends plain text; --thread ID answers in the thread of message ID (a turn typed there arrives as [typed] [thread:ID] text); prints spoke, stopped or why not spoken, then on a second line "id N", the new message\'s id',
+  'pcphone edit ID TEXT... [--plain] [--image PATH]   replace the text of message ID (an id that pcphone say printed in this same session; only your own messages) in place, images and 3D files as in say (a new ```views block replaces the set, so a set can grow as more views arrive), without speaking; the chat marks it "edited" and keeps the earlier versions; TEXT - reads it from stdin',
   'pcphone stop-speaking                         stop the spoken answer',
   'pcphone sessions [--full]                    list the Claude sessions (green = connected, * = selected; voice goes only to the selected one); --full shows whole ids; a name the user gave in the app wins over the tab title; only the user can rename or delete a conversation, in the app; N queued = turns waiting for that tab to listen again; detached = a conversation the user started in the app, tied to no tab, whose messages are never sent',
   'pcphone tab-id                               this tab\'s id as the app knows it (a resumed Claude session keeps its earlier tab id while that tab is gone)',
@@ -401,6 +404,7 @@ if (command === 'listen' || command === 'events') {
     socket.write('say ' + text.replace(/[\r\n]+/g, ' ') + '\n');
   } else {
     sendImages(socket, message.images);
+    sendModels(socket, message.models);
     socket.write('say-rich ' + Buffer.from(JSON.stringify({ text, spoken, thread: Number(thread || 0), plain: rest.includes('--plain') }), 'utf8').toString('base64') + '\n');
   }
 } else if (command === 'edit') {
@@ -791,12 +795,30 @@ function optionValues(args, name) {
 
 // The app cannot read Termux files: each local image ![alt](PATH) outside fenced code or inside a ```views block, and
 // each --image PATH added at the end, becomes ![alt](attachment:N) and its bytes go to the app ahead of the message
-// (sendImages). The same file twice is sent once. Exits with the reason when a file is missing, not an image, or over the limits.
+// (sendImages). The same file twice is sent once. A 3D file (OBJ, PLY, GLB) inside a ```views block becomes
+// ![alt](model:N) and goes ahead the same way (sendModels); the block then holds only that file. Exits with the reason
+// when a file is missing, not an image or 3D file, or over the limits.
 function withImages(text, extraPaths) {
   const fs = require('fs');
   const path = require('path');
   const files = [];
+  const models = [];
+  const attachModel = (source) => {
+    if (/^(chat-model|model):/.test(source)) {
+      return source;
+    }
+    const file = path.resolve(source.replace(/^~(?=\/|$)/, require('os').homedir()));
+    let index = models.findIndex((known) => known.file === file);
+    if (index === -1) {
+      models.push({ file, bytes: readModel(fs, source, file) });
+      index = models.length - 1;
+    }
+    return 'model:' + index;
+  };
   const attach = (source) => {
+    if (MODEL_FILE.test(source)) {
+      refuseImage('a 3D file is shown only inside a ```views block: ' + source);
+    }
     if (/^(chat-image|attachment):/.test(source)) {
       return source;
     }
@@ -815,10 +837,18 @@ function withImages(text, extraPaths) {
   let fenced = false;
   let inViews = false;
   let viewsAttached = false;
+  let block = null;
+  const checkBlock = () => {
+    if (block && block.models > 0 && block.entries > 1) {
+      refuseImage('a ```views block holds either pictures or one 3D file, not both or more');
+    }
+  };
   const lines = text.split('\n').map((line) => {
     if (line.trim().startsWith('```')) {
       fenced = !fenced;
       inViews = fenced && VIEWS_FENCE.test(line.trim());
+      checkBlock();
+      block = inViews ? { entries: 0, models: 0 } : null;
       return line;
     }
     if (fenced && !inViews) {
@@ -827,6 +857,11 @@ function withImages(text, extraPaths) {
     if (inViews) {
       return line.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)\s*\)/g, (all, alt, source) => {
         viewsAttached = true;
+        block.entries++;
+        if (MODEL_FILE.test(source) || /^(chat-model|model):/.test(source)) {
+          block.models++;
+          return '![' + alt + '](' + attachModel(source) + ')';
+        }
         return '![' + alt + '](' + attach(source) + ')';
       });
     }
@@ -834,6 +869,10 @@ function withImages(text, extraPaths) {
     return line.split(/(`[^`]*`)/).map((part, i) => i % 2 === 1 ? part
       : part.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)\s*\)/g, (all, alt, source) => '![' + alt + '](' + attach(source) + ')')).join('');
   });
+  checkBlock();
+  if (models.length > MODEL_LIMIT) {
+    refuseImage('at most ' + MODEL_LIMIT + ' 3D file per message, this one has ' + models.length);
+  }
   const added = extraPaths.map((source) => '![](' + attach(source) + ')');
   const joined = [lines.join('\n')].concat(added.length ? [added.join('\n')] : []).filter((part) => part !== '').join('\n\n');
   // A message with a set of views (a ```views block) may carry more images than any other.
@@ -847,7 +886,32 @@ function withImages(text, extraPaths) {
   if (total > bytesLimit) {
     refuseImage('the images are ' + (total / (1024 * 1024)).toFixed(1) + ' MB together, at most ' + bytesLimit / (1024 * 1024) + ' MB per ' + kind + '; make them smaller first');
   }
-  return { text: joined, images: files.map((known) => known.bytes) };
+  return { text: joined, images: files.map((known) => known.bytes), models: models.map((known) => known.bytes) };
+}
+
+function readModel(fs, source, file) {
+  let bytes;
+  try {
+    if (!fs.statSync(file).isFile()) {
+      refuseImage('not a file: ' + source);
+    }
+    const size = fs.statSync(file).size;
+    if (size > MODEL_BYTES_LIMIT) {
+      refuseImage(source + ' is ' + (size / (1024 * 1024)).toFixed(1) + ' MB; a 3D file in the chat may be at most ' + MODEL_BYTES_LIMIT / (1024 * 1024) + ' MB');
+    }
+    bytes = fs.readFileSync(file);
+  } catch (error) {
+    refuseImage('cannot read the 3D file ' + source + ' (' + error.code + ')');
+  }
+  const lower = source.toLowerCase();
+  const head = bytes.toString('latin1', 0, Math.min(bytes.length, 4096));
+  const fits = lower.endsWith('.ply') ? head.startsWith('ply')
+    : lower.endsWith('.glb') ? head.startsWith('glTF')
+      : !head.includes('\u0000') && /^\s*v\s/m.test(head);
+  if (!fits) {
+    refuseImage(source + ' is not a valid ' + lower.slice(lower.lastIndexOf('.') + 1).toUpperCase() + ' file');
+  }
+  return bytes;
 }
 
 function readImage(fs, source, file, limit) {
@@ -878,7 +942,7 @@ function refuseImage(reason) {
 }
 
 function refusePlainImages(message) {
-  if (message.images.length && rest.includes('--plain')) {
+  if ((message.images.length || message.models.length) && rest.includes('--plain')) {
     refuseImage('images need rich text; leave out --plain');
   }
 }
@@ -890,6 +954,15 @@ function sendImages(socket, images) {
       socket.write('image-chunk ' + image.subarray(offset, offset + IMAGE_CHUNK_BYTES).toString('base64') + '\n');
     }
     socket.write('image-end\n');
+  }
+}
+
+function sendModels(socket, models) {
+  for (const model of models) {
+    for (let offset = 0; offset < model.length; offset += IMAGE_CHUNK_BYTES) {
+      socket.write('model-chunk ' + model.subarray(offset, offset + IMAGE_CHUNK_BYTES).toString('base64') + '\n');
+    }
+    socket.write('model-end\n');
   }
 }
 
@@ -918,6 +991,7 @@ function editCommand() {
   }, () => process.exit(0));
   const payload = { text, plain: rest.includes('--plain') };
   sendImages(socket, message.images);
+  sendModels(socket, message.models);
   socket.write('edit ' + id + ' ' + Buffer.from(JSON.stringify(payload), 'utf8').toString('base64') + '\n');
   exitWithoutAnswerAfter(15000);
 }

@@ -27,6 +27,13 @@ const half2 = file('half2.png', png(5 * 1024 * 1024, 4));
 const five = [1, 2, 3, 4, 5].map((n) => file('n' + n + '.png', png(20, n)));
 const ring = Array.from({ length: 49 }, (unused, n) => file('view-' + n + '.png', png(30, n + 10)));
 const sixes = [1, 2, 3, 4].map((n) => file('six' + n + '.png', png(6 * 1024 * 1024, n + 60)));
+const glbBytes = Buffer.concat([Buffer.from('glTF'), Buffer.alloc(120000, 5)]);
+const glb = file('figure.glb', glbBytes);
+const ply = file('splat.ply', Buffer.from('ply\nformat binary_little_endian 1.0\nend_header\n'));
+const obj = file('cube.obj', Buffer.from('# cube\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'));
+const fakeGlb = file('fake.glb', png(40, 9));
+const fakeObj = file('fake.obj', Buffer.from([0, 1, 2, 3]));
+const hugeGlb = file('huge.glb', Buffer.concat([Buffer.from('glTF'), Buffer.alloc(64 * 1024 * 1024 + 1, 1)]));
 const views = (paths, title) => '```views\n' + (title ? 'title: ' + title + '\n' : '') + paths.map((where, n) => '![' + n * 15 + '°](' + where + ')').join('\n') + '\n```';
 
 let connections = [];
@@ -69,10 +76,18 @@ const run = (args, port) => new Promise((resolve) => {
 // The images a connection sent, in order, and the decoded JSON of its message line.
 const decode = (seen) => {
   const images = [];
+  const models = [];
   let current = [];
+  let currentModel = [];
   let payload = null;
   for (const line of seen.lines) {
-    if (line.startsWith('image-chunk ')) {
+    if (line.startsWith('model-chunk ')) {
+      currentModel.push(Buffer.from(line.slice('model-chunk '.length), 'base64'));
+      check('each model chunk line fits the app limit', line.length - 'model-chunk '.length <= 64 * 1024);
+    } else if (line === 'model-end') {
+      models.push(Buffer.concat(currentModel));
+      currentModel = [];
+    } else if (line.startsWith('image-chunk ')) {
       current.push(Buffer.from(line.slice('image-chunk '.length), 'base64'));
       check('each chunk line fits the app limit', line.length - 'image-chunk '.length <= 64 * 1024);
     } else if (line === 'image-end') {
@@ -84,7 +99,7 @@ const decode = (seen) => {
       payload = JSON.parse(Buffer.from(line.split(' ')[2], 'base64').toString('utf8'));
     }
   }
-  return { images, payload };
+  return { images, models, payload };
 };
 
 server.listen(0, '127.0.0.1', async () => {
@@ -150,6 +165,34 @@ server.listen(0, '127.0.0.1', async () => {
   const big18 = await run(['say', views(sixes.slice(0, 3))], port);
   check('18 MB fits a set', big18.status === 0 && decode(connections[0]).images.length === 3);
 
+  connections = [];
+  const model = await run(['say', 'The figure:\n```views\ntitle: Figurine\n![front](' + glb + ')\n```'], port);
+  const modelSent = model.status === 0 ? decode(connections[0]) : null;
+  check('a 3D file in a views block goes out (' + model.stderr.trim() + ')', modelSent && modelSent.models.length === 1 && modelSent.images.length === 0);
+  check('its bytes arrive whole', modelSent && modelSent.models[0].equals(glbBytes));
+  check('it is named model:0', modelSent && modelSent.payload.text === 'The figure:\n```views\ntitle: Figurine\n![front](model:0)\n```');
+  check('the 3D file comes before the message line', connections[0].lines.findIndex((line) => line.startsWith('say-rich ')) > connections[0].lines.lastIndexOf('model-end'));
+
+  connections = [];
+  const withPicture = await run(['say', '```views\n![splat](' + ply + ')\n```\nAnd ![one](small.jpg)'], port);
+  const withPictureSent = withPicture.status === 0 ? decode(connections[0]) : null;
+  check('a splat PLY and a picture outside the block (' + withPicture.stderr.trim() + ')', withPictureSent && withPictureSent.models.length === 1
+    && withPictureSent.images.length === 1 && withPictureSent.payload.text === '```views\n![splat](model:0)\n```\nAnd ![one](attachment:0)');
+
+  connections = [];
+  const editedModel = await run(['edit', '5', '```views\n![](' + obj + ')\n```'], port);
+  const editedModelSent = editedModel.status === 0 ? decode(connections[0]) : null;
+  check('edit carries an OBJ', editedModelSent && editedModelSent.models.length === 1 && editedModelSent.payload.text === '```views\n![](model:0)\n```');
+
+  await refused('a 3D file outside a views block', ['say', '![x](' + glb + ')'], 'a 3D file is shown only inside a ```views block');
+  await refused('a 3D file with pictures in one block', ['say', '```views\n![m](' + glb + ')\n![0°](small.jpg)\n```'], 'a ```views block holds either pictures or one 3D file');
+  await refused('two 3D files', ['say', '```views\n![a](' + glb + ')\n```\n```views\n![b](' + obj + ')\n```'], 'at most 1 3D file per message, this one has 2');
+  await refused('a 3D file too large', ['say', '```views\n![big](' + hugeGlb + ')\n```'], 'huge.glb is 64.0 MB; a 3D file in the chat may be at most 64 MB');
+  await refused('a GLB that is no GLB', ['say', '```views\n![x](' + fakeGlb + ')\n```'], 'fake.glb is not a valid GLB file');
+  await refused('an OBJ that is no OBJ', ['say', '```views\n![x](' + fakeObj + ')\n```'], 'fake.obj is not a valid OBJ file');
+  await refused('a missing 3D file', ['say', '```views\n![x](nothere.glb)\n```'], 'cannot read the 3D file nothere.glb (ENOENT)');
+  await refused('plain text cannot carry a 3D file', ['say', '--plain', '```views\n![x](' + glb + ')\n```'], 'images need rich text; leave out --plain');
+
   await refused('49 views', ['say', views(ring)], 'at most 48 images per message with a set of views, this one has 49');
   await refused('more than 24 MB in a set', ['say', views(sixes.concat([small]))], 'the images are 24.0 MB together, at most 24 MB per message with a set of views');
   await refused('a set does not raise the limit of other fences', ['say', '```views\nno images\n```\n' + five.map((where) => '![](' + where + ')').join(' ')], 'at most 4 images per message, this one has 5');
@@ -168,6 +211,8 @@ server.listen(0, '127.0.0.1', async () => {
   check('help shows --image', help.stderr.includes('[--image PATH]') && help.stderr.includes('at most 4 images and 8 MB per message'));
   check('help shows views', help.stderr.includes('a ```views block holds a set of views') && help.stderr.includes('48 images and 24 MB')
     && help.stderr.includes('a new ```views block replaces the set'));
+  check('help shows 3D files', help.stderr.includes('may instead hold one 3D file, ![label](PATH.glb)') && help.stderr.includes('at most 64 MB, 1 per message')
+    && help.stderr.includes('images and 3D files as in say'));
 
   server.close();
   fs.rmSync(dir, { recursive: true, force: true });
