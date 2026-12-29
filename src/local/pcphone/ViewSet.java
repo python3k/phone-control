@@ -10,7 +10,8 @@ import java.util.regex.Pattern;
 // A set of views of one figure from a fenced block with info string "views": one image per line in image syntax, the
 // caption as its label, and an optional first line "title: TEXT". Views whose caption is an angle ("90°", "90 deg",
 // "0° from above", "0° from below") are ordered around the ring first, then those from above, then from below; views
-// with any other caption follow in the order listed.
+// with any other caption follow in the order listed. A block whose entry is a 3D file (chat-model:, see ChatModels)
+// shows that figure instead.
 final class ViewSet {
 
     static final String INFO = "views";
@@ -83,8 +84,23 @@ final class ViewSet {
         return new ViewSet(title, Collections.unmodifiableList(ordered));
     }
 
+    // The 3D file the set shows instead of pictures, or null when it holds pictures only.
+    Entry model() {
+        for (Entry view : views) {
+            if (ChatModels.storedHash(view.source) != null) {
+                return view;
+            }
+        }
+        return null;
+    }
+
     // The words for the plain-text fallback: the title, then the labels, or how many views there are.
     String plainText() {
+        Entry model = model();
+        if (model != null) {
+            String words = model.label.isEmpty() ? "3D view" : "3D view: " + model.label;
+            return title.isEmpty() ? words : title + "\n" + words;
+        }
         List<String> labels = new ArrayList<>();
         for (Entry view : views) {
             if (!view.label.isEmpty()) {
@@ -150,18 +166,43 @@ final class ViewSet {
         return row.isEmpty() || at < 0 ? current : row.get(Math.floorMod(at + by, row.size()));
     }
 
+    // Turning up or down: by levels higher (+1 towards the views from above), to the view of that row nearest in angle.
+    // A row the set lacks is passed over towards the current one; with none, the view stays.
+    int vertical(int current, int by) {
+        int level = level(views.get(current));
+        int target = Math.max(-1, Math.min(1, level + by));
+        while (target != level && row(target).isEmpty()) {
+            target += target > level ? -1 : 1;
+        }
+        if (target == level) {
+            return current;
+        }
+        double angle = views.get(current).angle;
+        int nearest = current;
+        double best = Double.MAX_VALUE;
+        for (int index : row(target)) {
+            double apart = Math.abs(views.get(index).angle - angle) % 360;
+            apart = Math.min(apart, 360 - apart);
+            if (apart < best) {
+                best = apart;
+                nearest = index;
+            }
+        }
+        return nearest;
+    }
+
+    // Levels to go for a drag of dy pixels while the finger is down: dragging down goes up a level (the figure tips
+    // towards the viewer, showing its top). stepHeight is the distance per level.
+    static int levelSteps(float dy, float stepHeight) {
+        if (stepHeight <= 0f) {
+            return 0;
+        }
+        return (int) (dy / stepHeight);
+    }
+
     // A zoom factor kept between the default size (1) and the most it may enlarge.
     static float clampZoom(float zoom, float most) {
         return Math.max(1f, Math.min(most, zoom));
-    }
-
-    // A sideways swipe of at least the given distance, more sideways than up or down: to the left shows the next
-    // view (+1), to the right the previous one (-1); anything else turns nothing (0).
-    static int swipeStep(float dx, float dy, float distance) {
-        if (Math.abs(dx) < distance || Math.abs(dx) <= Math.abs(dy)) {
-            return 0;
-        }
-        return dx < 0 ? 1 : -1;
     }
 
     // Views to turn for a drag of dx pixels while the finger is still down: dragging left turns forward. stepWidth is
@@ -177,10 +218,6 @@ final class ViewSet {
     // minimum (a large set on a narrow screen would otherwise turn on a tremble).
     static float stepWidth(int width, int count, float minimum) {
         return count <= 0 ? 0f : Math.max(minimum, (float) width / count);
-    }
-
-    static int step(int current, int by, int count) {
-        return count <= 0 ? 0 : Math.floorMod(current + by, count);
     }
 
     private static Entry entry(String source, String label) {

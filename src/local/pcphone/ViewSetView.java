@@ -22,14 +22,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-// A set of views of one figure in a chat bubble, one at a time: drag sideways to turn around it as the finger moves, tap
-// the picture for the full-screen viewer, which swipes through the same set. Under the picture the view's label and
-// its place in the set. The picture area keeps the first view's shape, so the bubble does not jump while turning.
+// A set of views of one figure in a chat bubble, one view at a time with the expand mark: nothing turns in the chat, so
+// the chat scrolls freely; a tap on the picture opens the full-screen viewer, which turns through the same set (and
+// the bubble follows it). Under the picture the view's label and its place in the set. The picture area keeps the first
+// view's shape, so the bubble does not jump when the view changes.
 final class ViewSetView extends LinearLayout {
 
     private static final int CAPTION = Color.parseColor("#8A8AA8");
     private static final float MAX_HEIGHT_SHARE = 4f / 3f;
-    private static final float MIN_STEP_DP = 12f;
     private static final float MOST_ZOOM = 4f;
     private static final int REMEMBERED = 32;
     private static final Map<String, String> SHOWN = new LinkedHashMap<String, String>(16, 0.75f, true) {
@@ -114,17 +114,8 @@ final class ViewSetView extends LinearLayout {
         pane.setContentDescription(words.isEmpty() ? ViewSet.position(index, set.views.size()) : words);
     }
 
-    private void turn(int by) {
-        show(set.sideways(current, by));
-    }
-
-
     private void openViewer() {
-        List<String> labels = new ArrayList<>();
-        for (ViewSet.Entry entry : set.views) {
-            labels.add(entry.label);
-        }
-        ImageViewer.showSet(getContext(), hashes, labels, current, this::show);
+        ImageViewer.showSet(getContext(), set, hashes, current, this::show);
     }
 
     private float firstAspect(Context context) {
@@ -150,6 +141,7 @@ final class ViewSetView extends LinearLayout {
         private final float aspect;
         private final float density;
         private final int slop;
+        private final ExpandMark mark;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Paint missing = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Matrix matrix = new Matrix();
@@ -157,9 +149,7 @@ final class ViewSetView extends LinearLayout {
         private Bitmap bitmap;
         private float downX;
         private float downY;
-        private boolean dragging;
         private boolean pinched;
-        private int turned;
         private float zoom = 1f;
         private float focusX;
         private float focusY;
@@ -171,6 +161,7 @@ final class ViewSetView extends LinearLayout {
             this.aspect = aspect;
             this.density = context.getResources().getDisplayMetrics().density;
             this.slop = ViewConfiguration.get(context).getScaledTouchSlop();
+            this.mark = new ExpandMark(density);
             missing.setColor(Color.parseColor("#2A2A3A"));
             setClickable(true);
             pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -209,43 +200,17 @@ final class ViewSetView extends LinearLayout {
                 case MotionEvent.ACTION_DOWN:
                     downX = event.getX();
                     downY = event.getY();
-                    dragging = false;
                     pinched = false;
                     return true;
                 case MotionEvent.ACTION_POINTER_DOWN:
-                    // Two fingers: zoom only, no turning, no tap.
+                    // Two fingers: zoom only, no tap.
                     pinched = true;
-                    dragging = false;
                     getParent().requestDisallowInterceptTouchEvent(true);
                     return true;
-                case MotionEvent.ACTION_MOVE:
-                    if (pinched || event.getPointerCount() > 1) {
-                        return true;
-                    }
-                    if (!dragging && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) {
-                        // Sideways turns around the figure; an up or down drag scrolls the chat.
-                        dragging = true;
-                        turned = 0;
-                        getParent().requestDisallowInterceptTouchEvent(true);
-                    }
-                    if (dragging) {
-                        // Turn while the finger moves: one sweep across the picture is one full turn around the figure.
-                        int across = set.row(ViewSet.level(set.views.get(current))).size();
-                        int steps = ViewSet.scrubSteps(dx, ViewSet.stepWidth(getWidth(), across, MIN_STEP_DP * density));
-                        if (steps != turned) {
-                            turn(steps - turned);
-                            turned = steps;
-                        }
-                    }
-                    return true;
                 case MotionEvent.ACTION_UP:
-                    if (!dragging && !pinched && Math.abs(dx) <= slop && Math.abs(dy) <= slop) {
+                    if (!pinched && Math.abs(dx) <= slop && Math.abs(dy) <= slop) {
                         performClick();
                     }
-                    dragging = false;
-                    return true;
-                case MotionEvent.ACTION_CANCEL:
-                    dragging = false;
                     return true;
                 default:
                     return true;
@@ -264,6 +229,7 @@ final class ViewSetView extends LinearLayout {
             if (bitmap == null) {
                 shown.set(0, 0, getWidth(), getHeight());
                 canvas.drawRoundRect(shown, radius, radius, missing);
+                mark.draw(canvas, shown);
                 return;
             }
             float scale = Math.min(getWidth() / (float) bitmap.getWidth(), getHeight() / (float) bitmap.getHeight());
@@ -280,9 +246,11 @@ final class ViewSetView extends LinearLayout {
                 canvas.scale(zoom, zoom, focusX, focusY);
                 canvas.drawRect(shown, paint);
                 canvas.restore();
+                mark.draw(canvas, shown);
                 return;
             }
             canvas.drawRoundRect(shown, radius, radius, paint);
+            mark.draw(canvas, shown);
         }
     }
 }

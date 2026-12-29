@@ -126,8 +126,6 @@ public final class ViewSetCheck {
             most = Math.max(most, ViewSet.window(i, ViewSet.MAX_IMAGES).size());
         }
         expect("a 48-view set never holds more than 3", 3, most);
-        expect("next wraps", 0, ViewSet.step(11, 1, 12));
-        expect("previous wraps", 11, ViewSet.step(0, -1, 12));
         expect("position", "5 / 12", ViewSet.position(4, 12));
         expect("scrub: dragging left turns forward while moving", 3, ViewSet.scrubSteps(-95, 30));
         expect("scrub: dragging right turns back", -2, ViewSet.scrubSteps(70, 30));
@@ -137,12 +135,14 @@ public final class ViewSetCheck {
         expect("step width: never below the minimum", 36f, ViewSet.stepWidth(480, 48, 36));
         expect("step width: empty set", 0f, ViewSet.stepWidth(480, 0, 36));
         tiltAndZoom();
-        expect("the bubble has no arrows, only dragging", false, source("src/local/pcphone/ViewSetView.java").contains("arrow("));
-        expect("the bubble turns while the finger moves", true, source("src/local/pcphone/ViewSetView.java").contains("ViewSet.scrubSteps("));
-        expect("swipe left shows the next", 1, ViewSet.swipeStep(-100, 10, 50));
-        expect("swipe right shows the previous", -1, ViewSet.swipeStep(100, -10, 50));
-        expect("a short swipe turns nothing", 0, ViewSet.swipeStep(-40, 0, 50));
-        expect("a mostly vertical swipe scrolls the chat", 0, ViewSet.swipeStep(-100, 150, 50));
+        String bubble = source("src/local/pcphone/ViewSetView.java");
+        expect("the bubble no longer turns on a drag", false, bubble.contains("ViewSet.scrubSteps(") || bubble.contains("sideways("));
+        expect("the bubble shows the expand mark", true, bubble.contains("mark.draw(canvas, shown);"));
+        expect("the full-screen viewer turns while the finger moves", true, source("src/local/pcphone/ImageViewer.java").contains("ViewSet.scrubSteps("));
+        expect("level: dragging down goes up a level", 1, ViewSet.levelSteps(130, 100));
+        expect("level: dragging up goes down", -2, ViewSet.levelSteps(-210, 100));
+        expect("level: a small drag stays", 0, ViewSet.levelSteps(60, 100));
+        expect("level: no step height stays", 0, ViewSet.levelSteps(500, 0));
     }
 
     private static void wiring() {
@@ -152,15 +152,16 @@ public final class ViewSetCheck {
         String service = source("src/local/pcphone/VoiceService.java");
         String activity = source("src/local/pcphone/ConversationActivity.java");
         String client = source("client/pcphone.js");
-        expect("a views block becomes a view set", true, rich.contains("case VIEWS:") && rich.contains("new ViewSetView(context, ViewSet.parse(block.text)"));
+        expect("a views block becomes a view set", true, rich.contains("return views(ViewSet.parse(block.text));") && rich.contains("new ViewSetView(context, set,"));
         expect("chat bubbles are keyed by message", true, activity.contains("new RichMessage(this, (shownSession == null ? \"\" : shownSession.id) + \":\" + message.id)"));
-        expect("a tap opens the viewer on the set", true, view.contains("ImageViewer.showSet(getContext(), hashes, labels, current, this::show);"));
+        expect("a tap opens the viewer on the set", true, view.contains("ImageViewer.showSet(getContext(), set, hashes, current, this::show);"));
         expect("the bubble drops views outside the window", true, view.contains("held.keySet().retainAll(window);"));
         expect("neighbours decode off the main thread", true, view.contains("ViewSetBitmaps.prefetch("));
-        expect("a sideways drag keeps the chat from scrolling", true, view.contains("getParent().requestDisallowInterceptTouchEvent(true);"));
-        expect("the viewer turns only when not zoomed in", true, viewer.contains("zoom() > 1.01f") && viewer.contains("turn.turn(step);"));
+        expect("only a pinch keeps the chat from scrolling", true, view.contains("ACTION_POINTER_DOWN") && !view.contains("ACTION_MOVE"));
+        expect("the viewer turns only when not zoomed in", true, viewer.contains("walking = walk != null && zoom() <= 1.01f;"));
+        expect("the viewer goes up and down through the levels", true, viewer.contains("index[0] = set.vertical(index[0], by);"));
         expect("the viewer shows label and place", true, viewer.contains("ViewSet.position(index[0], hashes.size())"));
-        expect("the app picks the limits by message", true, service.contains("upload.take(ChatImages.hasViews(rich.text))"));
+        expect("the app picks the limits by message", true, service.contains("boolean views = ChatImages.hasViews(rich.text);") && service.contains("upload.take(views)"));
         expect("client and app views limits agree", true, client.contains("const VIEWS_IMAGE_LIMIT = " + ViewSet.MAX_IMAGES + ";")
             && client.contains("const VIEWS_BYTES_LIMIT = " + ViewSet.MAX_BYTES / (1024 * 1024) + " * 1024 * 1024;"));
     }
@@ -240,6 +241,19 @@ public final class ViewSetCheck {
         expect("sideways: previous wraps", 3, set.sideways(0, -1));
         int above = set.row(1).get(0);
         expect("sideways: a lone top view stays", above, set.sideways(above, 1));
+        expect("vertical: up from the ring to the view from above", above, set.vertical(2, 1));
+        int below = set.row(-1).get(0);
+        expect("vertical: down from the ring to the view from below", below, set.vertical(1, -1));
+        expect("vertical: from above back to the ring, nearest angle", 0, set.vertical(above, -1));
+        expect("vertical: from below past the ring is clamped to above", above, set.vertical(below, 5));
+        expect("vertical: above the top row stays", above, set.vertical(above, 1));
+        ViewSet ring = ViewSet.parse("![0\u00b0](a)\n![90\u00b0](b)\n![180\u00b0](c)");
+        expect("vertical: a ring without levels stays", 1, ring.vertical(1, 1));
+        ViewSet tops = ViewSet.parse("![0\u00b0](a)\n![90\u00b0](b)\n![180\u00b0](c)\n![270\u00b0](d)\n![0\u00b0 from above](t0)\n![180\u00b0 from above](t180)");
+        expect("vertical: the nearest angle above", tops.indexOfSource("t180"), tops.vertical(tops.indexOfSource("c"), 1));
+        expect("vertical: nearest across 360", tops.indexOfSource("t0"), tops.vertical(tops.indexOfSource("d"), 1));
+        expect("vertical: back down to the nearest angle", tops.indexOfSource("c"), tops.vertical(tops.indexOfSource("t180"), -1));
+        expect("vertical: from below with no below row skips to the ring", tops.indexOfSource("a"), tops.vertical(tops.indexOfSource("t0"), -2));
         expect("zoom: never below the default size", 1f, ViewSet.clampZoom(0.5f, 4f));
         expect("zoom: at most the cap", 4f, ViewSet.clampZoom(9f, 4f));
         expect("zoom: in between kept", 2f, ViewSet.clampZoom(2f, 4f));

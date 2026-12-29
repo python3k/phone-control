@@ -22,13 +22,15 @@ import java.util.List;
 
 // A chat image full screen on black: pinch to zoom (up to MAX_ZOOM times the fitted size), drag to move, double tap to
 // zoom in or back out, Back closes. Decoded again at up to twice the screen's longest side, so zooming stays sharp. A set
-// of views turns with a sideways swipe while not zoomed in.
+// of views turns while not zoomed in: dragging sideways turns around the ring as the finger moves, dragging up or down
+// goes to the views from above or below and back.
 final class ImageViewer {
 
     private static final float MAX_ZOOM = 8f;
     private static final float DOUBLE_TAP_ZOOM = 3f;
     private static final long MAX_PIXELS = 16_000_000L;
-    private static final float SWIPE_SHARE = 0.15f;
+    private static final float MIN_STEP_DP = 12f;
+    private static final float LEVEL_SHARE = 0.2f;
 
     private ImageViewer() {
     }
@@ -51,9 +53,9 @@ final class ImageViewer {
         dialog.show();
     }
 
-    // A set of views, starting at start: a sideways swipe while not zoomed in turns to the next or previous view, with
-    // its label and place in the set at the bottom; shown hears each view turned to. Only the shown view is decoded.
-    static void showSet(Context context, List<String> hashes, List<String> labels, int start, Shown shown) {
+    // A set of views, starting at start, its stored images in hashes (set order), with the view's label and place in
+    // the set at the bottom; shown hears each view turned to. Only the shown view is decoded.
+    static void showSet(Context context, ViewSet set, List<String> hashes, int start, Shown shown) {
         Dialog dialog = new Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         FrameLayout frame = new FrameLayout(context);
         TextView caption = new TextView(context);
@@ -69,15 +71,29 @@ final class ImageViewer {
             String hash = hashes.get(index[0]);
             Bitmap bitmap = hash == null ? null : decode(context, hash);
             view[0].setBitmap(bitmap);
-            String label = labels.get(index[0]);
+            String label = set.views.get(index[0]).label;
             String words = (label.isEmpty() ? "" : label + "   ") + ViewSet.position(index[0], hashes.size());
             caption.setText(bitmap == null ? words + "   (could not be shown)" : words);
             view[0].setContentDescription(label.isEmpty() ? ViewSet.position(index[0], hashes.size()) : label);
             shown.shown(index[0]);
         };
-        view[0] = new ZoomView(context, by -> {
-            index[0] = ViewSet.step(index[0], by, hashes.size());
-            showCurrent.run();
+        view[0] = new ZoomView(context, new Walk() {
+            @Override
+            public void sideways(int by) {
+                index[0] = set.sideways(index[0], by);
+                showCurrent.run();
+            }
+
+            @Override
+            public void vertical(int by) {
+                index[0] = set.vertical(index[0], by);
+                showCurrent.run();
+            }
+
+            @Override
+            public int across() {
+                return set.row(ViewSet.level(set.views.get(index[0]))).size();
+            }
         });
         frame.addView(view[0], new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         frame.addView(caption, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
@@ -92,14 +108,25 @@ final class ImageViewer {
         return ChatImageFiles.decode(new File(ChatImageFiles.folder(context), hash), longest * 2, MAX_PIXELS);
     }
 
-    private interface Turn {
-        void turn(int by);
+    private interface Walk {
+        void sideways(int by);
+
+        void vertical(int by);
+
+        // How many views the current one's row holds.
+        int across();
     }
 
     private static final class ZoomView extends View {
 
-        private final Turn turn;
+        private final Walk walk;
+        private final float density;
         private Bitmap bitmap;
+        private boolean walking;
+        private float downX;
+        private float downY;
+        private int turned;
+        private int tilted;
         private final Matrix matrix = new Matrix();
         private final RectF bounds = new RectF();
         private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -107,9 +134,10 @@ final class ImageViewer {
         private final GestureDetector drag;
         private float fitScale = 1f;
 
-        ZoomView(Context context, Turn turn) {
+        ZoomView(Context context, Walk walk) {
             super(context);
-            this.turn = turn;
+            this.walk = walk;
+            this.density = context.getResources().getDisplayMetrics().density;
             pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override
                 public boolean onScale(ScaleGestureDetector detector) {
@@ -125,24 +153,12 @@ final class ImageViewer {
 
                 @Override
                 public boolean onScroll(MotionEvent first, MotionEvent now, float dx, float dy) {
-                    if (bitmap == null) {
+                    if (bitmap == null || walking) {
                         return true;
                     }
                     matrix.postTranslate(-dx, -dy);
                     keepInView();
                     return true;
-                }
-
-                @Override
-                public boolean onFling(MotionEvent first, MotionEvent now, float velocityX, float velocityY) {
-                    if (turn == null || first == null || zoom() > 1.01f) {
-                        return false;
-                    }
-                    int step = ViewSet.swipeStep(now.getX() - first.getX(), now.getY() - first.getY(), getWidth() * SWIPE_SHARE);
-                    if (step != 0) {
-                        turn.turn(step);
-                    }
-                    return step != 0;
                 }
 
                 @Override
@@ -184,7 +200,42 @@ final class ImageViewer {
             if (!pinch.isInProgress()) {
                 drag.onTouchEvent(event);
             }
+            walk(event);
             return true;
+        }
+
+        // Turning through a set while not zoomed in and one finger is down: one sweep across the screen is one turn
+        // around the ring, LEVEL_SHARE of its height one level up or down.
+        private void walk(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    walking = walk != null && zoom() <= 1.01f;
+                    downX = event.getX();
+                    downY = event.getY();
+                    turned = 0;
+                    tilted = 0;
+                    return;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    walking = false;
+                    return;
+                case MotionEvent.ACTION_MOVE:
+                    if (!walking || event.getPointerCount() > 1) {
+                        return;
+                    }
+                    int levels = ViewSet.levelSteps(event.getY() - downY, getHeight() * LEVEL_SHARE);
+                    if (levels != tilted) {
+                        walk.vertical(levels - tilted);
+                        tilted = levels;
+                    }
+                    int steps = ViewSet.scrubSteps(event.getX() - downX, ViewSet.stepWidth(getWidth(), walk.across(), MIN_STEP_DP * density));
+                    if (steps != turned) {
+                        walk.sideways(steps - turned);
+                        turned = steps;
+                    }
+                    return;
+                default:
+                    return;
+            }
         }
 
         @Override
