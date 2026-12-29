@@ -166,6 +166,39 @@ public final class ChatModelCheck {
         expect("a small view draws its own size", 500, ModelTurn.frameHeight(500, 1f, false));
         expect("zoom asks for more pixels", 800, ModelTurn.frameHeight(400, 2f, false));
         expect("never zero", 1, ModelTurn.frameHeight(0, 1f, true));
+        twisting();
+    }
+
+    private static void twisting() {
+        ModelTurn turn = new ModelTurn();
+        expect("no roll at first", 0.0, turn.roll);
+        expect("pointer angle of a line to the right", 0.0, ModelTurn.pointerAngle(0, 0, 10, 0));
+        expect("pointer angle of a line downward on the screen", 90.0, ModelTurn.pointerAngle(0, 0, 0, 10));
+        turn.twistFrom(0);
+        expect("a wobble inside the dead zone does not roll", false, turn.twistTo(2));
+        expect("back the other way, still inside", false, turn.twistTo(-1));
+        expect("no roll from a wobble", 0.0, turn.roll);
+        expect("crossing the dead zone starts the twist", false, turn.twistTo(3));
+        expect("crossing does not jump", 0.0, turn.roll);
+        expect("a twist past it rolls", true, turn.twistTo(13));
+        expect("roll follows the fingers", 10.0, turn.roll);
+        turn.twistTo(-7);
+        expect("rolling back wraps below 0", 350.0, turn.roll, 1e-9);
+        expect("signed roll", -10.0, turn.signedRoll(), 1e-9);
+        turn.twistFrom(170);
+        turn.twistTo(175);
+        turn.twistTo(-175);
+        turn.twistTo(-165);
+        expect("the line crossing 180 is a small step", 10.0, turn.roll, 1e-9);
+        turn.twistFrom(0);
+        turn.twistTo(1);
+        expect("a new two-finger touch has its own dead zone", 10.0, turn.roll, 1e-9);
+        turn.twistTo(-400);
+        expect("roll stays within a turn", true, turn.roll >= 0 && turn.roll < 360);
+        double azimuth = turn.azimuth;
+        float zoom = turn.zoom;
+        expect("a twist leaves the turn and zoom", true, azimuth == 0 && zoom == 1f);
+        expect("signed 190 is -170", -170.0, ModelTurn.signed(190));
     }
 
     private static void wiring() {
@@ -189,6 +222,8 @@ public final class ChatModelCheck {
         expect("the 3D bubble shows the expand mark", true, bubble.contains("mark.draw(canvas, shown);"));
         expect("the 3D bubble has no drag", false, bubble.contains("onTouchEvent"));
         expect("the viewer draws off the main thread", true, viewer.contains("worker.execute(") && viewer.contains("model.draw("));
+        expect("the viewer banks the frame by the roll", true, viewer.contains("matrix.postRotate((float) turn.roll, getWidth() / 2f, getHeight() / 2f);"));
+        expect("two fingers twist while they pinch", true, viewer.contains("pinch.onTouchEvent(event);") && viewer.contains("twist(event);"));
         expect("the viewer draws small frames while moving", true, viewer.contains("request(true);") && viewer.contains("request(false);"));
         expect("client and app 3D limits agree", true, client.contains("const MODEL_BYTES_LIMIT = " + (ChatModels.MAX_BYTES >> 20) + " * 1024 * 1024;")
             && client.contains("const MODEL_LIMIT = " + ChatModels.MAX_MODELS + ";"));
@@ -239,6 +274,13 @@ public final class ChatModelCheck {
             failures++;
             System.out.println("FAILED cannot read " + path + " (run from the repository root): " + e.getMessage());
             return "";
+        }
+    }
+
+    private static void expect(String what, double wanted, double got, double within) {
+        expect(what, true, Math.abs(wanted - got) <= within);
+        if (Math.abs(wanted - got) > within) {
+            System.out.println("  wanted " + wanted + ", got " + got);
         }
     }
 

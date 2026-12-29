@@ -2,8 +2,9 @@ package local.pcphone;
 
 // Which way a 3D figure is seen in the full-screen viewer: azimuth (degrees, MeshRaster's angle: dragging left turns
 // it the way the ring of a view set turns), elevation (+ from above, between MIN_ELEVATION and MAX_ELEVATION) and
-// zoom (1 to MOST_ZOOM times the fitted size). Also how large a frame is drawn: small while the finger moves, so the
-// processor keeps up, and as large as shown (within FULL_MAX_PX) once it stops.
+// zoom (1 to MOST_ZOOM times the fitted size) and roll (degrees clockwise on the screen, about the axis pointing at the
+// viewer, after azimuth and elevation: a two-finger twist banks it). Also how large a frame is drawn: small while the
+// finger moves, so the processor keeps up, and as large as shown (within FULL_MAX_PX) once it stops.
 final class ModelTurn {
 
     static final double MIN_ELEVATION = -80;
@@ -11,10 +12,15 @@ final class ModelTurn {
     static final float MOST_ZOOM = 4f;
     static final int MOVING_PX = 400;
     static final int FULL_MAX_PX = 900;
+    static final double TWIST_DEAD_ZONE = 3;
 
     double azimuth;
     double elevation;
     float zoom = 1f;
+    double roll;
+    private double lastTwist;
+    private double heldTwist;
+    private boolean twisting;
 
     // A drag of dx, dy pixels on a picture of width x height: one sweep across is a full turn, one from top to
     // bottom half a turn from below towards above.
@@ -29,6 +35,44 @@ final class ModelTurn {
 
     void pinch(float factor) {
         zoom = ViewSet.clampZoom(zoom * factor, MOST_ZOOM);
+    }
+
+    // Two fingers are down, the line from the first to the second at pointerAngle (degrees, screen coordinates).
+    void twistFrom(double pointerAngle) {
+        lastTwist = pointerAngle;
+        heldTwist = 0;
+        twisting = false;
+    }
+
+    // The line between the fingers now at pointerAngle: the roll follows it once it has turned past the dead zone,
+    // so a pinch alone does not wobble. True when the roll changed.
+    boolean twistTo(double pointerAngle) {
+        double step = signed(pointerAngle - lastTwist);
+        lastTwist = pointerAngle;
+        if (!twisting) {
+            heldTwist += step;
+            twisting = Math.abs(heldTwist) >= TWIST_DEAD_ZONE;
+            return false;
+        }
+        if (step == 0) {
+            return false;
+        }
+        roll = wrap(roll + step);
+        return true;
+    }
+
+    // The roll between -180 and 180, as said in the caption.
+    double signedRoll() {
+        return signed(roll);
+    }
+
+    static double pointerAngle(float x0, float y0, float x1, float y1) {
+        return Math.toDegrees(Math.atan2(y1 - y0, x1 - x0));
+    }
+
+    static double signed(double degrees) {
+        double wrapped = wrap(degrees);
+        return wrapped > 180 ? wrapped - 360 : wrapped;
     }
 
     static double wrap(double degrees) {

@@ -24,8 +24,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 // A chat 3D file full screen on black, drawn from the model on the processor: drag sideways to turn around it, up or
-// down to see it from above or below (ModelTurn), pinch to zoom, Back closes. Frames are drawn on a worker thread, the
-// newest wish only: small while the finger moves, as large as shown once it stops.
+// down to see it from above or below (ModelTurn), pinch to zoom, twist two fingers to bank it, Back closes. The bank
+// turns the drawn frame about its centre, which for these straight-on (orthographic) frames is the turn about the axis
+// pointing at the viewer. Frames are drawn on a worker thread, the newest wish only: small while the finger moves, as
+// large as shown once it stops.
 final class ModelViewer {
 
     private ModelViewer() {
@@ -74,6 +76,7 @@ final class ModelViewer {
         private float lastY;
         private boolean moved;
         private boolean pinched;
+        private boolean anchorTwist;
 
         TurnView(Context context, String hash, String label, TextView caption) {
             super(context);
@@ -127,10 +130,16 @@ final class ModelViewer {
                     pinched = false;
                     return true;
                 case MotionEvent.ACTION_POINTER_DOWN:
+                case MotionEvent.ACTION_POINTER_UP:
                     pinched = true;
+                    anchorTwist = true;
                     return true;
                 case MotionEvent.ACTION_MOVE:
-                    if (pinched || event.getPointerCount() > 1) {
+                    if (event.getPointerCount() > 1) {
+                        twist(event);
+                        return true;
+                    }
+                    if (pinched) {
                         return true;
                     }
                     float dx = event.getX() - lastX;
@@ -157,8 +166,23 @@ final class ModelViewer {
             }
         }
 
+        private void twist(MotionEvent event) {
+            double angle = ModelTurn.pointerAngle(event.getX(0), event.getY(0), event.getX(1), event.getY(1));
+            if (anchorTwist) {
+                anchorTwist = false;
+                turn.twistFrom(angle);
+            } else if (turn.twistTo(angle)) {
+                describe();
+                invalidate();
+            }
+        }
+
         private void describe() {
             String where = String.format(Locale.ROOT, "%.0f\u00b0, %+.0f\u00b0 up", turn.azimuth, turn.elevation);
+            long bank = Math.round(turn.signedRoll());
+            if (bank != 0) {
+                where += String.format(Locale.ROOT, ", %+d\u00b0 bank", bank);
+            }
             caption.setText(label.isEmpty() ? where : label + "   " + where);
         }
 
@@ -208,6 +232,7 @@ final class ModelViewer {
             float scale = Math.min(getWidth() / (float) frame.getWidth(), getHeight() / (float) frame.getHeight()) * turn.zoom;
             matrix.setScale(scale, scale);
             matrix.postTranslate((getWidth() - frame.getWidth() * scale) / 2f, (getHeight() - frame.getHeight() * scale) / 2f);
+            matrix.postRotate((float) turn.roll, getWidth() / 2f, getHeight() / 2f);
             canvas.drawBitmap(frame, matrix, paint);
         }
     }
