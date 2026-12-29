@@ -14,6 +14,7 @@ public final class ScrollToBottomCheck {
     public static void main(String[] args) {
         buttonShowsWheneverNotAtBottom();
         unseenOnlyWhileReadingHistory();
+        submitFollowsTheBottom();
         buttonIsInThePage();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
@@ -36,6 +37,24 @@ public final class ScrollToBottomCheck {
         expect("a deleted message is not new", false, ScrollToBottomRule.unseenArrived(true, 6, 5));
     }
 
+    private static void submitFollowsTheBottom() {
+        long none = ScrollToBottomRule.NOT_SUBMITTED;
+        expect("without a submit nothing is followed", false, ScrollToBottomRule.followingSubmit(none, 0, 1000));
+        expect("right after a submit the bottom is followed", true, ScrollToBottomRule.followingSubmit(12, 1000, 1500));
+        expect("also by a redraw before the message arrives", false, ScrollToBottomRule.submitLanded(12, 12));
+        expect("the user's new message ends the following", true, ScrollToBottomRule.submitLanded(12, 13));
+        expect("an empty chat before the submit", true, ScrollToBottomRule.submitLanded(0, 1));
+        expect("a lost submit stops being followed", false,
+            ScrollToBottomRule.followingSubmit(12, 1000, 1000 + ScrollToBottomRule.SUBMIT_FOLLOW_MS));
+        String page = read("src/local/pcphone/ConversationActivity.java");
+        String send = page.substring(page.indexOf("private void sendTyped()"), page.indexOf("sendChat(", page.indexOf("private void sendTyped()")));
+        expect("the submit remembers the newest user message", true, send.contains("submittedAfterUserId = newestUserId(shownSession);"));
+        String show = page.substring(page.indexOf("private void showConversation("), page.indexOf("private void restoreDrafts("));
+        expect("following a submit is not reading history", true, show.contains("&& !followSubmit && awayFromBottom()"));
+        expect("following a submit overrides keeping the place", true, show.contains("boolean keepPlace = !followSubmit && ("));
+        expect("a redraw at the bottom still goes to the bottom", true, show.contains("messagesScroll.fullScroll(View.FOCUS_DOWN);"));
+    }
+
     private static void buttonIsInThePage() {
         String page = read("src/local/pcphone/ConversationActivity.java");
         expect("the button has its content description", true, page.contains("setContentDescription(\"Scroll to the latest message\")"));
@@ -43,8 +62,8 @@ public final class ScrollToBottomCheck {
         expect("its touch target is 48 dp, centred at the bottom", true, page.contains("new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL)"));
         expect("a tap scrolls smoothly", true, page.contains("messagesScroll.smoothScrollTo("));
         expect("it is re-evaluated on scroll", true, page.contains("setOnScrollChangeListener((view, x, y, oldX, oldY) -> updateScrollButton())"));
-        expect("reading history keeps the place on a redraw", true, page.contains("|| readingHistory;"));
-        expect("sending jumps back to the bottom", true, page.contains("jumpToBottomOnce = true;\n        sendChat("));
+        expect("reading history keeps the place on a redraw", true, page.contains("|| readingHistory);"));
+        expect("sending jumps back to the bottom", true, page.contains("jumpToBottomOnce = true;\n        submittedAfterUserId = newestUserId(shownSession);\n        submittedAtMs = System.currentTimeMillis();\n        sendChat("));
         String glyphs = read("src/local/pcphone/GlyphView.java");
         expect("the glyph is drawn", true, glyphs.contains("drawChevronDown(canvas);"));
     }

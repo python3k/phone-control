@@ -99,6 +99,11 @@ final class SessionDirectory {
             return editedAtMs > 0;
         }
 
+        // An edit makes a message the newest of its conversation, so it is placed by its last change.
+        long lastChangedMs() {
+            return edited() ? editedAtMs : atMs;
+        }
+
         boolean deleted() {
             return deletedAtMs > 0;
         }
@@ -265,7 +270,7 @@ final class SessionDirectory {
             message.neverSent = FROM_USER.equals(message.from) && !message.delivered;
         }
         merged.addAll(to.messages);
-        Collections.sort(merged, (a, b) -> Long.compare(a.atMs, b.atMs));
+        Collections.sort(merged, (a, b) -> Long.compare(a.lastChangedMs(), b.lastChangedMs()));
         to.messages.clear();
         to.messages.addAll(merged);
         dropOverTheCap(to.messages);
@@ -526,7 +531,8 @@ final class SessionDirectory {
         return null;
     }
 
-    // Only the conversation that wrote a message of Claude's may change it; it keeps its place and its earlier texts.
+    // Only the conversation that wrote a message of Claude's may change it; it keeps its id, thread and earlier texts and
+    // moves to the end, so the edited text is read as the newest message.
     EditResult edit(String id, long messageId, String text, boolean markdown, long now) {
         Session session = id == null ? null : sessions.get(id);
         if (session == null) {
@@ -557,6 +563,8 @@ final class SessionDirectory {
         message.text = text;
         message.markdown = markdown;
         message.editedAtMs = now;
+        session.messages.remove(message);
+        session.messages.add(message);
         return EditResult.EDITED;
     }
 

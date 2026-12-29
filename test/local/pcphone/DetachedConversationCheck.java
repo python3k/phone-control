@@ -104,6 +104,17 @@ public final class DetachedConversationCheck {
         expect("linked survives a restart", true, again.linked);
         expect("never sent survives a restart", true, again.messages.get(0).neverSent);
         expect("the user's name survives a restart", "Kitchen ideas", again.name);
+
+        SessionDirectory edits = new SessionDirectory(LEASE);
+        edits.connectionOpened("tab-e", "edits", false, 1);
+        long answer = edits.addMessage("tab-e", SessionDirectory.FROM_CLAUDE, "answer", false, -1, false, 2);
+        edits.edit("tab-e", answer, "answer, edited", false, 6);
+        edits.startDetached("detached-e", "notes", 3);
+        edits.addNote("detached-e", "note at 4", true, SessionDirectory.MAIN_CHAT, 4);
+        edits.linkByUser("detached-e", "tab-e", 7);
+        SessionDirectory.Session merged = find(edits.newestFirst(8), "tab-e");
+        expect("an edited message stays after the notes when linked", Arrays.asList("note at 4", "answer, edited"),
+            Arrays.asList(merged.messages.get(0).text, merged.messages.get(1).text));
     }
 
     private static void linkIsRefusedWhenItCannotApply() {

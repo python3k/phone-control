@@ -221,7 +221,7 @@ Chat messages the assistant writes can be changed afterwards and answered in thr
 
 ```bash
 pcphone say "First draft"            # prints spoke (or why not spoken), then: id 42
-pcphone edit 42 "Corrected text"     # replaces message 42 in place, silently; the chat marks it edited
+pcphone edit 42 "Corrected text"     # replaces message 42 silently and moves it to the bottom; the chat marks it edited
 pcphone say --thread 42 "Answer"     # answers in the thread under message 42
 ```
 

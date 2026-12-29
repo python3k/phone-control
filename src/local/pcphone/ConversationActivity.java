@@ -205,6 +205,8 @@ public class ConversationActivity extends Activity {
     private LinearLayout threadDotsSlot;
     private boolean keepScrollOnce;
     private boolean jumpToBottomOnce;
+    private long submittedAfterUserId = ScrollToBottomRule.NOT_SUBMITTED;
+    private long submittedAtMs;
     private View scrollToBottomButton;
     private View unseenBadge;
     private boolean scrollButtonShown;
@@ -1847,6 +1849,8 @@ public class ConversationActivity extends Activity {
             return;
         }
         jumpToBottomOnce = true;
+        submittedAfterUserId = newestUserId(shownSession);
+        submittedAtMs = System.currentTimeMillis();
         sendChat(SessionDirectory.MAIN_CHAT, reply == null ? text : reply.line(text));
         input.setText("");
         drafts.save(shownSession.id, "");
@@ -2071,7 +2075,12 @@ public class ConversationActivity extends Activity {
 
     private void showConversation(SessionDirectory.Session session) {
         boolean sameSession = shownSession != null && session != null && shownSession.id.equals(session.id);
-        boolean readingHistory = sameSession && !jumpToBottomOnce && awayFromBottom();
+        boolean followSubmit = sameSession
+            && ScrollToBottomRule.followingSubmit(submittedAfterUserId, submittedAtMs, System.currentTimeMillis());
+        if (!followSubmit || ScrollToBottomRule.submitLanded(submittedAfterUserId, newestUserId(session))) {
+            submittedAfterUserId = ScrollToBottomRule.NOT_SUBMITTED;
+        }
+        boolean readingHistory = sameSession && !jumpToBottomOnce && !followSubmit && awayFromBottom();
         jumpToBottomOnce = false;
         if (!sameSession) {
             seenMessageCount = 0;
@@ -2105,7 +2114,7 @@ public class ConversationActivity extends Activity {
         showCameraPane(CameraService.pageShown());
         setDotColor(titleDot, session != null && session.green ? GREEN : GREY);
         EditText typingInThread = focusedThreadInput();
-        boolean keepPlace = keepScrollOnce || typingInThread != null || readingHistory;
+        boolean keepPlace = !followSubmit && (keepScrollOnce || typingInThread != null || readingHistory);
         keepScrollOnce = false;
         int scrolledTo = messagesScroll.getScrollY();
         messages.removeAllViews();
@@ -2154,6 +2163,18 @@ public class ConversationActivity extends Activity {
         if (session != null) {
             openThreads.addAll(drafts.threadsWithDrafts(session.id));
         }
+    }
+
+    private static long newestUserId(SessionDirectory.Session session) {
+        long newest = 0;
+        if (session != null) {
+            for (SessionDirectory.Message message : session.messages) {
+                if (SessionDirectory.FROM_USER.equals(message.from)) {
+                    newest = Math.max(newest, message.id);
+                }
+            }
+        }
+        return newest;
     }
 
     // Thread replies by the id of their first message; a reply whose first message is gone stays in the main chat.

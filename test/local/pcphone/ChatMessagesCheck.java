@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -16,6 +17,7 @@ public final class ChatMessagesCheck {
 
     public static void main(String[] args) {
         idsAndEdits();
+        editMovesToTheBottom();
         editPermissions();
         savingAndOldData();
         threads();
@@ -38,8 +40,8 @@ public final class ChatMessagesCheck {
         expect("a second edit is accepted", SessionDirectory.EditResult.EDITED, directory.edit("a", second, "answer v3", true, 5000));
         expect("the same text again changes nothing", SessionDirectory.EditResult.UNCHANGED, directory.edit("a", second, "answer v3", true, 6000));
         List<SessionDirectory.Message> messages = session(directory, "a").messages;
-        SessionDirectory.Message edited = messages.get(1);
-        expect("the edit keeps its place", second, edited.id);
+        SessionDirectory.Message edited = byId(messages, second);
+        expect("the edit keeps its id", second, edited.id);
         expect("the edit keeps the first time", 2000L, edited.atMs);
         expect("the new text is shown", "answer v3", edited.text);
         expect("the markdown flag follows the edit", true, edited.markdown);
@@ -51,11 +53,62 @@ public final class ChatMessagesCheck {
         expect("the second version", "answer v2", edited.earlier.get(1).text);
         expect("the second version has the first edit time", 4000L, edited.earlier.get(1).atMs);
         expect("the second version was plain", false, edited.earlier.get(1).markdown);
-        expect("an unedited message has no mark", false, messages.get(2).edited());
+        expect("an unedited message has no mark", false, byId(messages, third).edited());
         for (int i = 0; i < SessionDirectory.MAX_EARLIER_VERSIONS + 5; i++) {
             directory.edit("a", third, "later " + i, false, 10000 + i);
         }
-        expect("earlier versions are capped", SessionDirectory.MAX_EARLIER_VERSIONS, session(directory, "a").messages.get(2).earlier.size());
+        expect("earlier versions are capped", SessionDirectory.MAX_EARLIER_VERSIONS, byId(session(directory, "a").messages, third).earlier.size());
+    }
+
+    private static void editMovesToTheBottom() {
+        SessionDirectory directory = twoSessions();
+        long question = directory.addMessage("a", SessionDirectory.FROM_USER, "question", true, 1, false, 1000);
+        long answer = directory.addMessage("a", SessionDirectory.FROM_CLAUDE, "answer v1", false, -1, true, true, 2000);
+        long reply = directory.addMessage("a", SessionDirectory.FROM_USER, "why?", true, 2, false, false, answer, 3000);
+        long later = directory.addMessage("a", SessionDirectory.FROM_CLAUDE, "later", false, -1, true, 4000);
+        directory.edit("a", answer, "answer v2", false, 5000);
+        expect("the edited message is the newest", Arrays.asList(question, reply, later, answer), ids(session(directory, "a").messages));
+        SessionDirectory.Message moved = byId(session(directory, "a").messages, answer);
+        expect("it keeps its first time", 2000L, moved.atMs);
+        expect("it keeps its edit mark", true, moved.edited());
+        expect("it keeps its earlier version", "answer v1", moved.earlier.get(0).text);
+        expect("it stays in the main chat", false, moved.inThread());
+        expect("its thread reply still belongs to it", answer, byId(session(directory, "a").messages, reply).threadOf);
+        expect("it can still take a thread reply", null, directory.threadProblem("a", answer));
+        expect("it is placed by its last change", 5000L, moved.lastChangedMs());
+        expect("an unchanged edit does not move it", SessionDirectory.EditResult.UNCHANGED, directory.edit("a", later, "later", false, 6000));
+        expect("so the order stays", Arrays.asList(question, reply, later, answer), ids(session(directory, "a").messages));
+        long added = directory.addMessage("a", SessionDirectory.FROM_CLAUDE, "newer", false, -1, true, 7000);
+        expect("a new message comes after it", Arrays.asList(question, reply, later, answer, added), ids(session(directory, "a").messages));
+        expect("a refused edit does not move it", SessionDirectory.EditResult.NOT_CLAUDES, directory.edit("a", question, "x", false, 8000));
+        expect("the user's message stays first", question, session(directory, "a").messages.get(0).id);
+        SessionDirectory copy = SessionDirectory.decode(directory.encode(), LEASE);
+        expect("the order survives saving and loading", ids(session(directory, "a").messages), ids(session(copy, "a").messages));
+        expect("the thread survives saving and loading", answer, byId(session(copy, "a").messages, reply).threadOf);
+        long threadAnswer = directory.addMessage("a", SessionDirectory.FROM_CLAUDE, "in thread", false, -1, true, false, answer, 9000);
+        directory.addMessage("a", SessionDirectory.FROM_USER, "thanks", true, 3, false, false, answer, 9500);
+        directory.edit("a", threadAnswer, "in thread, edited", false, 10000);
+        List<SessionDirectory.Message> after = session(directory, "a").messages;
+        expect("an edited thread reply goes last too", threadAnswer, after.get(after.size() - 1).id);
+        expect("and stays in its thread", answer, after.get(after.size() - 1).threadOf);
+        expect("no reply without its parent", 0, orphans(after));
+    }
+
+    private static List<Long> ids(List<SessionDirectory.Message> messages) {
+        List<Long> ids = new java.util.ArrayList<>();
+        for (SessionDirectory.Message message : messages) {
+            ids.add(message.id);
+        }
+        return ids;
+    }
+
+    private static SessionDirectory.Message byId(List<SessionDirectory.Message> messages, long id) {
+        for (SessionDirectory.Message message : messages) {
+            if (message.id == id) {
+                return message;
+            }
+        }
+        throw new IllegalStateException("no message " + id);
     }
 
     private static void editPermissions() {
