@@ -157,7 +157,7 @@ public final class ViewSetCheck {
         expect("a tap opens the viewer on the set", true, view.contains("ImageViewer.showSet(getContext(), set, hashes, current, this::show);"));
         expect("the bubble drops views outside the window", true, view.contains("held.keySet().retainAll(window);"));
         expect("neighbours decode off the main thread", true, view.contains("ViewSetBitmaps.prefetch("));
-        expect("only a pinch keeps the chat from scrolling", true, view.contains("ACTION_POINTER_DOWN") && !view.contains("ACTION_MOVE"));
+        expect("nothing in the bubble keeps the chat from scrolling", false, view.contains("requestDisallowInterceptTouchEvent") || view.contains("ACTION_MOVE"));
         expect("the viewer turns only when not zoomed in", true, viewer.contains("walking = walk != null && zoom() <= 1.01f;"));
         expect("the viewer goes up and down through the levels", true, viewer.contains("index[0] = set.vertical(index[0], by);"));
         expect("the viewer shows label and place", true, viewer.contains("ViewSet.position(index[0], hashes.size())"));
@@ -259,7 +259,7 @@ public final class ViewSetCheck {
         expect("zoom: in between kept", 2f, ViewSet.clampZoom(2f, 4f));
         String view = source("src/local/pcphone/ViewSetView.java");
         expect("the bubble no longer tilts up or down", false, view.contains("tiltSteps") || view.contains("tilt("));
-        expect("the bubble pinches to zoom", true, view.contains("ScaleGestureDetector") && view.contains("ViewSet.clampZoom("));
+        expect("the bubble does not zoom", false, view.contains("ScaleGestureDetector") || view.contains("clampZoom("));
     }
 
     private static void expect(String what, Object wanted, Object got) {

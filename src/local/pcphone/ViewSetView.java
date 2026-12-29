@@ -11,7 +11,6 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.view.Gravity;
 import android.view.MotionEvent;
-import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.widget.LinearLayout;
@@ -30,7 +29,6 @@ final class ViewSetView extends LinearLayout {
 
     private static final int CAPTION = Color.parseColor("#8A8AA8");
     private static final float MAX_HEIGHT_SHARE = 4f / 3f;
-    private static final float MOST_ZOOM = 4f;
     private static final int REMEMBERED = 32;
     private static final Map<String, String> SHOWN = new LinkedHashMap<String, String>(16, 0.75f, true) {
         @Override
@@ -149,11 +147,7 @@ final class ViewSetView extends LinearLayout {
         private Bitmap bitmap;
         private float downX;
         private float downY;
-        private boolean pinched;
-        private float zoom = 1f;
-        private float focusX;
-        private float focusY;
-        private final ScaleGestureDetector pinch;
+        private boolean twoFingers;
 
         Pane(Context context, float radius, float aspect) {
             super(context);
@@ -164,19 +158,6 @@ final class ViewSetView extends LinearLayout {
             this.mark = new ExpandMark(density);
             missing.setColor(Color.parseColor("#2A2A3A"));
             setClickable(true);
-            pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
-                @Override
-                public boolean onScale(ScaleGestureDetector detector) {
-                    // Pinch enlarges around the fingers; pinching in shrinks back, never below the default size.
-                    if (zoom <= 1f) {
-                        focusX = detector.getFocusX();
-                        focusY = detector.getFocusY();
-                    }
-                    zoom = ViewSet.clampZoom(zoom * detector.getScaleFactor(), MOST_ZOOM);
-                    invalidate();
-                    return true;
-                }
-            });
         }
 
         void show(Bitmap next) {
@@ -193,22 +174,19 @@ final class ViewSetView extends LinearLayout {
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
-            pinch.onTouchEvent(event);
             float dx = event.getX() - downX;
             float dy = event.getY() - downY;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX = event.getX();
                     downY = event.getY();
-                    pinched = false;
+                    twoFingers = false;
                     return true;
                 case MotionEvent.ACTION_POINTER_DOWN:
-                    // Two fingers: zoom only, no tap.
-                    pinched = true;
-                    getParent().requestDisallowInterceptTouchEvent(true);
+                    twoFingers = true;
                     return true;
                 case MotionEvent.ACTION_UP:
-                    if (!pinched && Math.abs(dx) <= slop && Math.abs(dy) <= slop) {
+                    if (!twoFingers && Math.abs(dx) <= slop && Math.abs(dy) <= slop) {
                         performClick();
                     }
                     return true;
@@ -239,16 +217,6 @@ final class ViewSetView extends LinearLayout {
             matrix.setScale(scale, scale);
             matrix.postTranslate(shown.left, shown.top);
             paint.getShader().setLocalMatrix(matrix);
-            if (zoom > 1f) {
-                // Enlarged around where the pinch started, kept inside the picture's own frame.
-                canvas.save();
-                canvas.clipRect(shown);
-                canvas.scale(zoom, zoom, focusX, focusY);
-                canvas.drawRect(shown, paint);
-                canvas.restore();
-                mark.draw(canvas, shown);
-                return;
-            }
             canvas.drawRoundRect(shown, radius, radius, paint);
             mark.draw(canvas, shown);
         }

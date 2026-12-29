@@ -275,8 +275,8 @@ title: The robot, all round
 ````
 
 - In the chat the bubble shows one view with a small expand mark (two arrows pointing out to opposite corners) in its
-  lower-right corner. Nothing turns in the chat, so dragging over the picture scrolls the chat; pinch to enlarge (up
-  to 4x) or shrink back to the default size. Under the picture: the view's label and its place, for example `5 / 12`.
+  lower-right corner. Nothing turns or zooms in the chat, so dragging over the picture scrolls the chat. Under the
+  picture: the view's label and its place, for example `5 / 12`.
   A tap on the picture (the mark included) opens the full-screen viewer; a tap elsewhere on the message shows its
   actions (Copy, Reply, ...) as for any message.
 - Full screen, while not zoomed in: drag left or right to turn around the figure, view by view while the finger moves
