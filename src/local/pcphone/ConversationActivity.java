@@ -213,6 +213,11 @@ public class ConversationActivity extends Activity {
     private boolean scrollingToBottom;
     private int seenMessageCount;
     private boolean unseenMessages;
+    private final ChatSelection selection = new ChatSelection();
+    private final List<Runnable> selectionMarks = new ArrayList<>();
+    private View selectAllButton;
+    private View trashButton;
+    private View closeSelectionButton;
     private int menuWidth;
     private boolean menuOpen;
     private boolean dragging;
@@ -368,6 +373,10 @@ public class ConversationActivity extends Activity {
             slideMenu(false);
             return;
         }
+        if (selection.on()) {
+            leaveSelection();
+            return;
+        }
         saveDrafts();
         moveTaskToBack(true);
     }
@@ -473,6 +482,9 @@ public class ConversationActivity extends Activity {
         bar.addView(menuButton);
         titleDot = dot(GREY);
         bar.addView(titleDot, new LinearLayout.LayoutParams(dp(10), dp(10)));
+        LinearLayout heading = new LinearLayout(this);
+        heading.setOrientation(LinearLayout.HORIZONTAL);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout names = new LinearLayout(this);
         names.setOrientation(LinearLayout.VERTICAL);
         names.setPadding(dp(10), 0, 0, 0);
@@ -480,10 +492,19 @@ public class ConversationActivity extends Activity {
         names.addView(title);
         presence = text("", 12, HINT);
         names.addView(presence);
-        bar.addView(names);
+        heading.addView(names);
         titleIcons = new LinearLayout(this);
         titleIcons.setPadding(dp(6), 0, 0, 0);
-        bar.addView(titleIcons);
+        heading.addView(titleIcons);
+        bar.addView(heading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        trashButton = headerButton(GlyphView.Glyph.TRASH, "Delete the selected messages", BUTTON_RED, view -> confirmDeleteSelected());
+        bar.addView(trashButton);
+        selectAllButton = headerButton(GlyphView.Glyph.SELECT_ALL, "Select all messages", 0, view -> selectAllTapped());
+        bar.addView(selectAllButton);
+        closeSelectionButton = headerButton(GlyphView.Glyph.CLOSE, "Leave selection, delete nothing", 0, view -> leaveSelection());
+        bar.addView(closeSelectionButton);
+        trashButton.setVisibility(View.GONE);
+        closeSelectionButton.setVisibility(View.GONE);
         page.addView(bar);
         page.addFoldingPane(cameraPane(), this::placePaneButtons);
         messages = new LinearLayout(this);
@@ -509,6 +530,118 @@ public class ConversationActivity extends Activity {
         inputRowView = inputRow();
         page.addView(inputRowView);
         return page;
+    }
+
+    // A 48 dp touch target with a 24 dp glyph; a coloured disc behind it when disc is not 0.
+    private View headerButton(GlyphView.Glyph glyph, String description, int disc, View.OnClickListener action) {
+        FrameLayout button = new FrameLayout(this);
+        button.setContentDescription(description);
+        if (disc != 0) {
+            View circle = new View(this);
+            GradientDrawable round = new GradientDrawable();
+            round.setShape(GradientDrawable.OVAL);
+            round.setColor(disc);
+            circle.setBackground(round);
+            button.addView(circle, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+        }
+        GlyphView icon = new GlyphView(this);
+        icon.setGlyph(glyph);
+        icon.setColour(TEXT);
+        if (disc != 0) {
+            icon.setBackdrop(disc);
+        }
+        button.addView(icon, new FrameLayout.LayoutParams(dp(disc != 0 ? 22 : 24), dp(disc != 0 ? 22 : 24), Gravity.CENTER));
+        button.setOnClickListener(action);
+        button.setLayoutParams(new LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(TOUCH_TARGET_DP)));
+        return button;
+    }
+
+    // Select all enters selection mode with every message selected; in the mode it selects all again, or, when all are
+    // selected already, deselects them all.
+    private void selectAllTapped() {
+        if (shownSession == null) {
+            return;
+        }
+        bubbleActions.forget();
+        if (selection.on()) {
+            if (selection.allOf(shownSession.messages)) {
+                selection.clear();
+            } else {
+                selection.selectAll(shownSession.messages);
+            }
+            showSelectionMarks();
+            return;
+        }
+        selection.selectAll(shownSession.messages);
+        AppLog.info("chat selection mode on, " + selection.count() + " selected");
+        keepScrollOnce = true;
+        showConversation(shownSession);
+    }
+
+    private void toggleSelected(SessionDirectory.Message message) {
+        if (shownSession == null) {
+            return;
+        }
+        selection.toggle(message, shownSession.messages);
+        showSelectionMarks();
+    }
+
+    private void leaveSelection() {
+        if (!selection.on()) {
+            return;
+        }
+        selection.leave();
+        keepScrollOnce = true;
+        showConversation(shownSession);
+    }
+
+    private void showSelectionMarks() {
+        for (Runnable mark : selectionMarks) {
+            mark.run();
+        }
+        showSelectionHeader();
+    }
+
+    private void showSelectionHeader() {
+        boolean selectable = shownSession != null && hasSelectable(shownSession.messages);
+        selectAllButton.setVisibility(shownSession != null ? View.VISIBLE : View.GONE);
+        selectAllButton.setEnabled(selectable || selection.on());
+        selectAllButton.setAlpha(selectable || selection.on() ? 1f : DISABLED_ALPHA);
+        selectAllButton.setContentDescription(selection.on() && shownSession != null && selection.allOf(shownSession.messages)
+            ? "Deselect all messages" : "Select all messages");
+        trashButton.setVisibility(selection.on() && selection.count() > 0 ? View.VISIBLE : View.GONE);
+        closeSelectionButton.setVisibility(selection.on() ? View.VISIBLE : View.GONE);
+        if (selection.on()) {
+            title.setText(ChatSelection.countLabel(selection.count()));
+            presence.setText("Tap a message to keep it");
+            presence.setTextColor(HINT);
+        }
+    }
+
+    private static boolean hasSelectable(List<SessionDirectory.Message> messages) {
+        for (SessionDirectory.Message message : messages) {
+            if (!message.deleted()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void confirmDeleteSelected() {
+        int count = selection.count();
+        if (shownSession == null || count == 0) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle(ChatSelection.question(count))
+            .setMessage("Each one shows as \"message deleted by user\". This cannot be undone.")
+            .setPositiveButton("Delete", (dialog, button) -> {
+                long[] ids = selection.ids();
+                leaveSelection();
+                deleteMessages(ids);
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private View scrollToBottomButton() {
@@ -1918,6 +2051,19 @@ public class ConversationActivity extends Activity {
             .putExtra(VoiceService.EXTRA_MESSAGE_ID, message.id));
     }
 
+    // Only the user's own Delete in the trash's confirmation gets here; the service takes it as one intent, never as a
+    // protocol command.
+    private void deleteMessages(long[] ids) {
+        if (shownSession == null || ids.length == 0) {
+            return;
+        }
+        keepScrollOnce = true;
+        startForegroundService(new Intent(this, VoiceService.class)
+            .setAction(VoiceService.ACTION_DELETE_MESSAGES)
+            .putExtra(VoiceService.EXTRA_SESSION_ID, shownSession.id)
+            .putExtra(VoiceService.EXTRA_MESSAGE_IDS, ids));
+    }
+
     private void copyMessage(String text) {
         ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         clipboard.setPrimaryClip(ClipData.newPlainText("message", text));
@@ -2093,6 +2239,7 @@ public class ConversationActivity extends Activity {
         if (switching) {
             saveDrafts();
             history = null;
+            selection.leave();
             bubbleActions.forget();
             showReply(null);
             openThreads.clear();
@@ -2111,6 +2258,13 @@ public class ConversationActivity extends Activity {
         sendButton.setAlpha(canSend ? 1f : 0.35f);
         addStateIcons(titleIcons, session != null && session.green);
         showPresence(session);
+        selectionMarks.clear();
+        if (session == null) {
+            selection.leave();
+        } else {
+            selection.keepOnly(session.messages);
+        }
+        showSelectionHeader();
         showCameraPane(CameraService.pageShown());
         setDotColor(titleDot, session != null && session.green ? GREEN : GREY);
         EditText typingInThread = focusedThreadInput();
@@ -2221,9 +2375,14 @@ public class ConversationActivity extends Activity {
         shape.setColor(fromUser ? USER_BUBBLE : CLAUDE_BUBBLE);
         shape.setCornerRadius(dp(16));
         body.setBackground(shape);
-        holder.addView(new BubbleFrame(this, body, fromUser ? USER_MAX_SHARE : CLAUDE_MAX_SHARE),
-            new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        if (!message.deleted()) {
+        BubbleFrame frame = new BubbleFrame(this, body, fromUser ? USER_MAX_SHARE : CLAUDE_MAX_SHARE);
+        if (selection.on() && !message.deleted()) {
+            holder.addView(selectionRow(message, frame, shape, fromUser),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            holder.addView(frame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        if (!message.deleted() && !selection.on()) {
             String plain = message.markdown ? Markdown.plainText(message.text) : shown;
             Runnable thread = message.inThread() ? null : () -> openThread(message.id, true);
             Runnable tap = bubbleActions.bind(BubbleActions.key(message), holder, body, shape,
@@ -2245,7 +2404,7 @@ public class ConversationActivity extends Activity {
         holder.addView(metaRow(note, message));
         int replyCount = replies == null ? 0 : replies.size();
         if (!message.inThread() && (replyCount > 0 || openThreads.contains(message.id))) {
-            holder.addView(threadChip(message.id, replyCount));
+            holder.addView(threadChip(message.id, replies == null ? new ArrayList<>() : replies));
             if (openThreads.contains(message.id)) {
                 holder.addView(inlineThread(message.id, replies));
             }
@@ -2333,12 +2492,27 @@ public class ConversationActivity extends Activity {
         return ReplyQuote.shorten(markdown ? Markdown.plainText(text) : text, ReplyQuote.STRIP_MAX * 2);
     }
 
+    private View selectionRow(SessionDirectory.Message message, BubbleFrame frame, GradientDrawable shape, boolean fromUser) {
+        SelectionRow row = new SelectionRow(this, frame, shape, fromUser, dp(8));
+        row.setOnClickListener(view -> toggleSelected(message));
+        Runnable mark = () -> row.show(selection.selected(message.id));
+        mark.run();
+        selectionMarks.add(mark);
+        return row;
+    }
+
     // Chosen in the threads mockup (T2_INLINE_THREAD): the thread opens in place under its first message, indented.
-    private View threadChip(long parentId, int replyCount) {
+    private View threadChip(long parentId, List<SessionDirectory.Message> replies) {
+        int replyCount = replies.size();
         boolean open = openThreads.contains(parentId);
         String label = "\uD83D\uDCAC " + (replyCount == 0 ? "Thread" : replyCount + (replyCount == 1 ? " reply" : " replies"))
             + (!open && parentId == dotsThread ? "  \u2022\u2022\u2022" : "") + (open ? " \u25B4" : " \u25BE");
         TextView chip = text(label, 13, QuoteView.ACCENT);
+        if (selection.on() && replyCount > 0) {
+            Runnable mark = () -> chip.setText(label + "  \u00B7 " + selectedAmong(replies) + " selected");
+            mark.run();
+            selectionMarks.add(mark);
+        }
         chip.setGravity(Gravity.CENTER_VERTICAL);
         chip.setMinHeight(dp(36));
         chip.setPadding(dp(12), dp(6), dp(12), dp(6));
@@ -2361,6 +2535,16 @@ public class ConversationActivity extends Activity {
         place.topMargin = dp(5);
         chip.setLayoutParams(place);
         return chip;
+    }
+
+    private int selectedAmong(List<SessionDirectory.Message> replies) {
+        int count = 0;
+        for (SessionDirectory.Message reply : replies) {
+            if (selection.selected(reply.id)) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private void openThread(long parentId, boolean typeNow) {
@@ -2417,9 +2601,14 @@ public class ConversationActivity extends Activity {
         shape.setColor(fromUser ? USER_BUBBLE : CLAUDE_BUBBLE);
         shape.setCornerRadius(dp(16));
         body.setBackground(shape);
-        holder.addView(new BubbleFrame(this, body, fromUser ? USER_MAX_SHARE : CLAUDE_MAX_SHARE),
-            new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        if (!message.deleted()) {
+        BubbleFrame frame = new BubbleFrame(this, body, fromUser ? USER_MAX_SHARE : CLAUDE_MAX_SHARE);
+        if (selection.on() && !message.deleted()) {
+            holder.addView(selectionRow(message, frame, shape, fromUser),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            holder.addView(frame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        if (!message.deleted() && !selection.on()) {
             String plain = message.markdown ? Markdown.plainText(message.text) : message.text;
             Runnable tap = bubbleActions.bind(BubbleActions.key(message), holder, body, shape,
                 () -> copyMessage(plain), null, null, () -> deleteMessage(message));

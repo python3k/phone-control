@@ -119,6 +119,7 @@ public class VoiceService extends Service {
     static final String ACTION_CONFIG = "local.pcphone.CONFIG";
     static final String EXTRA_CONFIG_LINE = "line";
     static final String ACTION_DELETE_MESSAGE = "local.pcphone.DELETE_MESSAGE";
+    static final String ACTION_DELETE_MESSAGES = "local.pcphone.DELETE_MESSAGES";
     static final String ACTION_CLEAR_CHATS = "local.pcphone.CLEAR_CHATS";
     static final String ACTION_RENAME_CONVERSATION = "local.pcphone.RENAME_CONVERSATION";
     static final String ACTION_DELETE_CONVERSATION = "local.pcphone.DELETE_CONVERSATION";
@@ -132,6 +133,7 @@ public class VoiceService extends Service {
     static final String ONLY_THE_USER_CLEARS = "only the user can delete chat messages or clear the chat history, in the app";
     static final String EXTRA_SESSION_ID = "session";
     static final String EXTRA_MESSAGE_ID = "message";
+    static final String EXTRA_MESSAGE_IDS = "messages";
     static final String ACTION_CAPTION_TEXT = "local.pcphone.CAPTION_TEXT";
     static final String EXTRA_TEXT = "text";
     static volatile boolean panelWanted;
@@ -322,8 +324,9 @@ public class VoiceService extends Service {
             sessions.pickOffline(intent.getStringExtra(EXTRA_SESSION_ID));
             publishSessions();
         }
-        if (ACTION_DELETE_MESSAGE.equals(action)) {
-            deleteForUser(intent.getStringExtra(EXTRA_SESSION_ID), intent.getLongExtra(EXTRA_MESSAGE_ID, 0));
+        if (ACTION_DELETE_MESSAGE.equals(action) || ACTION_DELETE_MESSAGES.equals(action)) {
+            deleteForUser(intent.getStringExtra(EXTRA_SESSION_ID), ACTION_DELETE_MESSAGES.equals(action)
+                ? intent.getLongArrayExtra(EXTRA_MESSAGE_IDS) : new long[] {intent.getLongExtra(EXTRA_MESSAGE_ID, 0)});
         }
         if (ACTION_CLEAR_CHATS.equals(action)) {
             sessions.clearHistory(System.currentTimeMillis());
@@ -1314,18 +1317,32 @@ public class VoiceService extends Service {
         sendTo(out, event("error").put("where", "edit").put("message", editRefusal(result, id)).json);
     }
 
-    // Reached only by the conversation page's Delete (this service is not exported), never by a socket command.
-    private void deleteForUser(String sessionId, long messageId) {
-        long undelivered = sessions.undeliveredPhrase(sessionId, messageId);
-        SessionDirectory.DeleteResult result = sessions.deleteByUser(sessionId, messageId, System.currentTimeMillis());
-        AppLog.info("message delete by the user id=" + messageId + ": " + result);
-        if (result != SessionDirectory.DeleteResult.DELETED) {
+    // Reached only by the conversation page's Delete or its confirmed trash (this service is not exported), never by a socket command.
+    private void deleteForUser(String sessionId, long[] messageIds) {
+        if (messageIds == null) {
             return;
         }
-        if (undelivered >= 0) {
-            unreadPhrases.removeIf(phrase -> phrase.id == undelivered && phrase.forSession(sessionId));
+        int deleted = 0;
+        for (long messageId : messageIds) {
+            long undelivered = sessions.undeliveredPhrase(sessionId, messageId);
+            SessionDirectory.DeleteResult result = sessions.deleteByUser(sessionId, messageId, System.currentTimeMillis());
+            if (messageIds.length == 1) {
+                AppLog.info("message delete by the user id=" + messageId + ": " + result);
+            }
+            if (result != SessionDirectory.DeleteResult.DELETED) {
+                continue;
+            }
+            deleted++;
+            if (undelivered >= 0) {
+                unreadPhrases.removeIf(phrase -> phrase.id == undelivered && phrase.forSession(sessionId));
+            }
         }
-        publishSessions();
+        if (messageIds.length != 1) {
+            AppLog.info("messages delete by the user: " + deleted + " of " + messageIds.length + " deleted");
+        }
+        if (deleted > 0) {
+            publishSessions();
+        }
     }
 
     // Reached only by the menu's Rename (this service is not exported), never by a socket command.

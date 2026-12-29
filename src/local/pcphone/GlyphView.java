@@ -9,7 +9,7 @@ import android.view.View;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ADD_3D, FULLSCREEN, FULLSCREEN_EXIT, ERASER, TURN_FIGURE }
+    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ADD_3D, FULLSCREEN, FULLSCREEN_EXIT, ERASER, TURN_FIGURE, SELECT_ALL, CLOSE }
 
     private static final float GRID = 24f;
     private static final float LIT_BULB_RADIUS = 2.1f;
@@ -164,6 +164,10 @@ final class GlyphView extends View {
             drawTranslate(canvas, false);
         } else if (glyph == Glyph.TURN_FIGURE) {
             drawTurnFigure(canvas);
+        } else if (glyph == Glyph.SELECT_ALL) {
+            drawSelectAll(canvas);
+        } else if (glyph == Glyph.CLOSE) {
+            drawClose(canvas);
         }
         canvas.restore();
     }
@@ -191,6 +195,36 @@ final class GlyphView extends View {
             head.close();
             canvas.drawPath(head, fill);
         }
+    }
+
+    // Select all: a ticked box in front of a second box, the corner of which shows behind it.
+    private void drawSelectAll(Canvas canvas) {
+        Paint.Join join = stroke.getStrokeJoin();
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        stroke.setStrokeWidth(2f);
+        Path behind = new Path();
+        behind.moveTo(7f, 5f);
+        behind.quadTo(7f, 3f, 9.5f, 3f);
+        behind.lineTo(18.5f, 3f);
+        behind.quadTo(21f, 3f, 21f, 5.5f);
+        behind.lineTo(21f, 14.5f);
+        behind.quadTo(21f, 17f, 19f, 17f);
+        canvas.drawPath(behind, stroke);
+        rect.set(3f, 7f, 17f, 21f);
+        canvas.drawRoundRect(rect, 2.5f, 2.5f, stroke);
+        stroke.setStrokeWidth(2.2f);
+        Path tick = new Path();
+        tick.moveTo(6.5f, 14.2f);
+        tick.lineTo(9.2f, 16.9f);
+        tick.lineTo(13.8f, 11.6f);
+        canvas.drawPath(tick, stroke);
+        stroke.setStrokeJoin(join);
+    }
+
+    private void drawClose(Canvas canvas) {
+        stroke.setStrokeWidth(2.4f);
+        canvas.drawLine(6f, 6f, 18f, 18f, stroke);
+        canvas.drawLine(18f, 6f, 6f, 18f, stroke);
     }
 
     private void drawBack(Canvas canvas) {

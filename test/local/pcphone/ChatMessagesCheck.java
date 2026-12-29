@@ -285,6 +285,10 @@ public final class ChatMessagesCheck {
         expect("that call sits in onStartCommand, behind the user-only action", true, onlyCall > 0
             && service.lastIndexOf("ACTION_DELETE_MESSAGE.equals(action)", onlyCall) > service.lastIndexOf("public int onStartCommand(", onlyCall)
             && service.lastIndexOf("public int onStartCommand(", onlyCall) > 0 && deleteMethod > onlyCall);
+        int bulk = service.indexOf("ACTION_DELETE_MESSAGES.equals(action)");
+        expect("the bulk delete takes the same user-only path", true, bulk > 0 && bulk < onlyCall
+            && service.lastIndexOf("public int onStartCommand(", bulk) > 0
+            && service.lastIndexOf("ACTION_DELETE_MESSAGE.equals(action)", onlyCall) < bulk);
         int clear = service.indexOf("sessions.clearHistory(");
         expect("the history is cleared only behind the user-only action", true,
             service.lastIndexOf("ACTION_CLEAR_CHATS.equals(action)", clear) > service.lastIndexOf("public int onStartCommand(", clear)

@@ -325,6 +325,13 @@ and earlier versions are gone, also from storage) and can no longer be edited. T
 cost it tokens for nothing). There is no protocol command to delete, and clearing the whole chat history is only in the
 app's settings.
 
+To delete many messages at once, tap the select-all button at the top right of the conversation page. Every message is
+selected (already deleted ones are skipped), the title shows the count ("57 selected") and a red trash button appears.
+Tap messages to keep them (tap again to select them again); a message in the main chat takes its thread replies along,
+a reply in an open thread toggles on its own. Select-all again selects all, or deselects all when all are selected. The
+trash asks "Delete 57 messages?" and deletes them only after Delete, the same soft delete as one message; the chat keeps
+its place. Back or the X leaves without deleting anything.
+
 To rename or delete a whole conversation, swipe in the menu from the left edge and long-press it. **Rename** keeps
 your name, also when the tab renames itself later (leave it empty to go back to the automatic name); the assistant
 sees it in `pcphone sessions`. **Delete** asks once and then removes the conversation with all its messages for good.
