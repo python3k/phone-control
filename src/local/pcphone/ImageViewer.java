@@ -21,7 +21,8 @@ import java.io.File;
 import java.util.List;
 
 // A chat image full screen on black: two fingers pinch to zoom (up to MAX_ZOOM times the fitted size) and move the
-// picture with them at the same time (it follows the pinch's focus), double tap zooms in or back out, Back closes.
+// picture with them at the same time (it follows the pinch's focus), double tap zooms in or back out, Back closes. A
+// single picture also moves with one finger when zoomed in.
 // Decoded again at up to twice the screen's longest side, so zooming stays sharp. A set of views turns with one finger at
 // any zoom: dragging sideways turns around the ring as the finger moves, dragging up or down goes to the views from above
 // or below and back. A turn keeps the zoom and place when the next view has the same pixel size, else it fits again.
@@ -168,6 +169,17 @@ final class ImageViewer {
             drag = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
                 @Override
                 public boolean onDown(MotionEvent event) {
+                    return true;
+                }
+
+                // A single picture (no set to turn through) moves with one finger; keepInView holds it at the fitted size.
+                @Override
+                public boolean onScroll(MotionEvent first, MotionEvent now, float dx, float dy) {
+                    if (bitmap == null || walk != null || now.getPointerCount() > 1) {
+                        return true;
+                    }
+                    matrix.postTranslate(-dx, -dy);
+                    keepInView();
                     return true;
                 }
 

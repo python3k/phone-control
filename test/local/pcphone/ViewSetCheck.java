@@ -161,7 +161,9 @@ public final class ViewSetCheck {
         expect("neighbours decode off the main thread", true, view.contains("ViewSetBitmaps.prefetch("));
         expect("nothing in the bubble keeps the chat from scrolling", false, view.contains("requestDisallowInterceptTouchEvent") || view.contains("ACTION_MOVE"));
         expect("the viewer turns at any zoom", true, viewer.contains("walking = walk != null;") && !viewer.contains("zoom() <= 1.01f"));
-        expect("one finger no longer pans", false, viewer.contains("onScroll(") || viewer.contains("postTranslate(-dx, -dy)"));
+        int scroll = viewer.indexOf("public boolean onScroll(");
+        expect("one finger does not pan a set", true, scroll > 0
+            && viewer.indexOf("walk != null", scroll) > scroll && viewer.indexOf("walk != null", scroll) < viewer.indexOf("postTranslate(-dx, -dy)", scroll));
         expect("the pinch pans by the focus shift", true, viewer.contains("matrix.postTranslate(x - focusX, y - focusY);")
             && viewer.contains("public boolean onScaleBegin("));
         expect("a turn to a view of the same size keeps the zoom", true,

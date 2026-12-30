@@ -164,6 +164,14 @@ public final class ChatImagesCheck {
         expect("images and conversations share one store thread", true,
             service.contains("sessionStore.execute(() -> ChatImageFiles.write(folder, images));"));
         expect("a tap opens the viewer", true, rich.contains("view.setOnClickListener(tapped -> ImageViewer.show(context, hash, block.alt));"));
+        String viewer = source("src/local/pcphone/ImageViewer.java");
+        int scroll = viewer.indexOf("public boolean onScroll(");
+        expect("one finger pans a single picture", true, scroll > 0 && viewer.indexOf("matrix.postTranslate(-dx, -dy);", scroll) > scroll);
+        expect("a set keeps one finger for turning", true, viewer.indexOf("walk != null", scroll) > scroll
+            && viewer.indexOf("walk != null", scroll) < viewer.indexOf("matrix.postTranslate(-dx, -dy);", scroll));
+        expect("the pan is kept in view", true, viewer.indexOf("keepInView();", scroll) > scroll);
+        expect("a single picture has no walk", true, viewer.contains("ZoomView view = new ZoomView(context, null);"));
+        expect("the chat bubble's picture leaves scrolling to the chat", false, source("src/local/pcphone/ChatImageView.java").contains("onTouchEvent"));
         expect("a missing image says so", true, rich.contains("caption(\"image could not be shown\")"));
         expect("the client chunk fits the app's line", true,
             client.contains("const IMAGE_CHUNK_BYTES = 48 * 1024;") && 48 * 1024 / 3 * 4 <= ImageUpload.MAX_LINE);
