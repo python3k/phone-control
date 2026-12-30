@@ -9,6 +9,7 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
@@ -24,9 +25,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 // A chat 3D file full screen on black, drawn from the model on the processor: drag sideways to turn around it, up or
-// down to see it from above or below (ModelTurn), pinch to zoom, twist two fingers to bank it, Back closes. The bank
-// turns the drawn frame about its centre, which for these straight-on (orthographic) frames is the turn about the axis
-// pointing at the viewer. Frames are drawn on a worker thread, the newest wish only: small while the finger moves, as
+// down to see it from above or below (ModelTurn), pinch to zoom in on the point between the fingers and move them to
+// pan, twist two fingers to bank it, double tap to zoom in there or back out, Back closes. The bank turns the drawn
+// frame, which for these straight-on (orthographic) frames is the turn about the axis pointing at the viewer; it turns
+// about the point between the fingers, as the zoom does. One finger turns and tilts at any zoom. Frames are drawn on a worker thread, the newest wish only: small while the finger moves, as
 // large as shown once it stops.
 final class ModelViewer {
 
@@ -65,6 +67,7 @@ final class ModelViewer {
         private final AtomicReference<double[]> pending = new AtomicReference<>();
         private final AtomicBoolean busy = new AtomicBoolean();
         private final ScaleGestureDetector pinch;
+        private final GestureDetector taps;
         private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
         private final Paint words = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Matrix matrix = new Matrix();
@@ -77,6 +80,8 @@ final class ModelViewer {
         private boolean moved;
         private boolean pinched;
         private boolean anchorTwist;
+        private float focusX;
+        private float focusY;
 
         TurnView(Context context, String hash, String label, TextView caption) {
             super(context);
@@ -88,9 +93,35 @@ final class ModelViewer {
             words.setTextAlign(Paint.Align.CENTER);
             pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override
+                public boolean onScaleBegin(ScaleGestureDetector detector) {
+                    focusX = detector.getFocusX();
+                    focusY = detector.getFocusY();
+                    return true;
+                }
+
+                // Zoom about the focus, then pan by how far the focus moved since the last step: pinch and pan in one.
+                @Override
                 public boolean onScale(ScaleGestureDetector detector) {
-                    turn.pinch(detector.getScaleFactor());
-                    invalidate();
+                    float x = detector.getFocusX();
+                    float y = detector.getFocusY();
+                    turn.zoomAt(detector.getScaleFactor(), x, y, getWidth() / 2f, getHeight() / 2f);
+                    turn.pan(x - focusX, y - focusY);
+                    focusX = x;
+                    focusY = y;
+                    keepInView();
+                    return true;
+                }
+            });
+            taps = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
+                @Override
+                public boolean onDoubleTap(MotionEvent event) {
+                    if (turn.zoom > 1.01f) {
+                        turn.resetZoom();
+                    } else {
+                        turn.zoomAt(ModelTurn.DOUBLE_TAP_ZOOM / turn.zoom, event.getX(), event.getY(), getWidth() / 2f, getHeight() / 2f);
+                    }
+                    keepInView();
+                    request(false);
                     return true;
                 }
             });
@@ -122,6 +153,9 @@ final class ModelViewer {
         @Override
         public boolean onTouchEvent(MotionEvent event) {
             pinch.onTouchEvent(event);
+            if (!pinch.isInProgress()) {
+                taps.onTouchEvent(event);
+            }
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     lastX = event.getX();
@@ -168,13 +202,28 @@ final class ModelViewer {
 
         private void twist(MotionEvent event) {
             double angle = ModelTurn.pointerAngle(event.getX(0), event.getY(0), event.getX(1), event.getY(1));
+            float x = (event.getX(0) + event.getX(1)) / 2f;
+            float y = (event.getY(0) + event.getY(1)) / 2f;
             if (anchorTwist) {
                 anchorTwist = false;
                 turn.twistFrom(angle);
-            } else if (turn.twistTo(angle)) {
+            } else if (turn.twistTo(angle, x, y, getWidth() / 2f, getHeight() / 2f)) {
+                keepInView();
                 describe();
-                invalidate();
             }
+        }
+
+        // The frame's shown size at this zoom, for ModelTurn.keepInView; nothing to keep before the first frame.
+        private float fittedScale() {
+            return Math.min(getWidth() / (float) frame.getWidth(), getHeight() / (float) frame.getHeight());
+        }
+
+        private void keepInView() {
+            if (frame != null && getWidth() > 0 && getHeight() > 0) {
+                float scale = fittedScale() * turn.zoom;
+                turn.keepInView(frame.getWidth() * scale, frame.getHeight() * scale, getWidth(), getHeight());
+            }
+            invalidate();
         }
 
         private void describe() {
@@ -229,10 +278,12 @@ final class ModelViewer {
                 canvas.drawText(status, getWidth() / 2f, getHeight() / 2f, words);
                 return;
             }
-            float scale = Math.min(getWidth() / (float) frame.getWidth(), getHeight() / (float) frame.getHeight()) * turn.zoom;
+            float scale = fittedScale() * turn.zoom;
+            turn.keepInView(frame.getWidth() * scale, frame.getHeight() * scale, getWidth(), getHeight());
             matrix.setScale(scale, scale);
             matrix.postTranslate((getWidth() - frame.getWidth() * scale) / 2f, (getHeight() - frame.getHeight() * scale) / 2f);
             matrix.postRotate((float) turn.roll, getWidth() / 2f, getHeight() / 2f);
+            matrix.postTranslate(turn.panX, turn.panY);
             canvas.drawBitmap(frame, matrix, paint);
         }
     }

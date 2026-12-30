@@ -5,6 +5,10 @@ package local.pcphone;
 // zoom (1 to MOST_ZOOM times the fitted size) and roll (degrees clockwise on the screen, about the axis pointing at the
 // viewer, after azimuth and elevation: a two-finger twist banks it). Also how large a frame is drawn: small while the
 // finger moves, so the processor keeps up, and as large as shown (within FULL_MAX_PX) once it stops.
+// The pan (panX, panY, screen pixels) moves the drawn frame after the roll, so a pinch zooms about the point between the
+// fingers and the fingers carry it along, as in the picture viewer (ImageViewer.ZoomView). The turn itself stays about
+// the figure's own vertical axis: MeshRaster turns about the centre of its frame, and the frame keeps no depth to turn
+// about a picked point.
 final class ModelTurn {
 
     static final double MIN_ELEVATION = -80;
@@ -13,11 +17,14 @@ final class ModelTurn {
     static final int MOVING_PX = 400;
     static final int FULL_MAX_PX = 900;
     static final double TWIST_DEAD_ZONE = 3;
+    static final float DOUBLE_TAP_ZOOM = 3f;
 
     double azimuth;
     double elevation;
     float zoom = 1f;
     double roll;
+    float panX;
+    float panY;
     private double lastTwist;
     private double heldTwist;
     private boolean twisting;
@@ -35,6 +42,59 @@ final class ModelTurn {
 
     void pinch(float factor) {
         zoom = ViewSet.clampZoom(zoom * factor, MOST_ZOOM);
+    }
+
+    // A pinch by factor about the focus (fx, fy) on a view centred at (cx, cy): the point under the focus stays where it
+    // is. The frame is drawn at centre + pan + zoom * (its own point), so for an applied zoom change k the point stays
+    // put when pan becomes k * pan + (1 - k) * (focus - centre).
+    void zoomAt(float factor, float fx, float fy, float cx, float cy) {
+        float before = zoom;
+        pinch(factor);
+        float applied = zoom / before;
+        panX = applied * panX + (1 - applied) * (fx - cx);
+        panY = applied * panY + (1 - applied) * (fy - cy);
+    }
+
+    // The fingers moved by dx, dy pixels: the figure goes with them.
+    void pan(float dx, float dy) {
+        panX += dx;
+        panY += dy;
+    }
+
+    // Back to the fitted size, centred (a double tap while zoomed in). The turn and the bank stay.
+    void resetZoom() {
+        zoom = 1f;
+        panX = 0;
+        panY = 0;
+    }
+
+    // The frame banked by degrees about the focus (fx, fy) instead of about its own centre, so the point between the
+    // twisting fingers stays put: pan becomes focus - centre + R(degrees) * (centre + pan - focus).
+    void bankAbout(double degrees, float fx, float fy, float cx, float cy) {
+        double radians = Math.toRadians(degrees);
+        double cos = Math.cos(radians);
+        double sin = Math.sin(radians);
+        double vx = cx + panX - fx;
+        double vy = cy + panY - fy;
+        panX = (float) (fx - cx + vx * cos - vy * sin);
+        panY = (float) (fy - cy + vx * sin + vy * cos);
+    }
+
+    // Keeps the figure on the screen, measured along the frame's own (banked) sides: a side shown smaller than the view
+    // is centred, a larger one may not leave a gap at either edge (as ImageViewer.ZoomView.keepInView). shownWidth and
+    // shownHeight are the frame's size as drawn, zoom included. At the fitted size this means no pan at all.
+    void keepInView(float shownWidth, float shownHeight, int width, int height) {
+        double radians = Math.toRadians(roll);
+        double cos = Math.cos(radians);
+        double sin = Math.sin(radians);
+        double alongX = panX * cos + panY * sin;
+        double alongY = -panX * sin + panY * cos;
+        double limitX = Math.max(0, (shownWidth - width) / 2.0);
+        double limitY = Math.max(0, (shownHeight - height) / 2.0);
+        alongX = Math.max(-limitX, Math.min(limitX, alongX));
+        alongY = Math.max(-limitY, Math.min(limitY, alongY));
+        panX = (float) (alongX * cos - alongY * sin);
+        panY = (float) (alongX * sin + alongY * cos);
     }
 
     // Two fingers are down, the line from the first to the second at pointerAngle (degrees, screen coordinates).
@@ -58,6 +118,16 @@ final class ModelTurn {
             return false;
         }
         roll = wrap(roll + step);
+        return true;
+    }
+
+    // As twistTo, and the bank turns about the focus (fx, fy) of a view centred at (cx, cy).
+    boolean twistTo(double pointerAngle, float fx, float fy, float cx, float cy) {
+        double before = roll;
+        if (!twistTo(pointerAngle)) {
+            return false;
+        }
+        bankAbout(signed(roll - before), fx, fy, cx, cy);
         return true;
     }
 

@@ -167,6 +167,110 @@ public final class ChatModelCheck {
         expect("zoom asks for more pixels", 800, ModelTurn.frameHeight(400, 2f, false));
         expect("never zero", 1, ModelTurn.frameHeight(0, 1f, true));
         twisting();
+        zoomingAtFocus();
+    }
+
+    // Where a point q of the frame (fitted pixels from its centre) is shown on a view centred at (cx, cy), the way
+    // ModelViewer.onDraw places the frame: zoomed, banked about the centre, then panned.
+    private static double[] shown(ModelTurn turn, double qx, double qy, float cx, float cy) {
+        double radians = Math.toRadians(turn.roll);
+        double x = qx * turn.zoom;
+        double y = qy * turn.zoom;
+        return new double[] {cx + turn.panX + x * Math.cos(radians) - y * Math.sin(radians),
+            cy + turn.panY + x * Math.sin(radians) + y * Math.cos(radians)};
+    }
+
+    // The frame point shown at screen point (sx, sy).
+    private static double[] under(ModelTurn turn, float sx, float sy, float cx, float cy) {
+        double radians = Math.toRadians(-turn.roll);
+        double x = sx - cx - turn.panX;
+        double y = sy - cy - turn.panY;
+        return new double[] {(x * Math.cos(radians) - y * Math.sin(radians)) / turn.zoom,
+            (x * Math.sin(radians) + y * Math.cos(radians)) / turn.zoom};
+    }
+
+    private static void zoomingAtFocus() {
+        float cx = 500;
+        float cy = 1000;
+        ModelTurn turn = new ModelTurn();
+        double[] nose = under(turn, 520, 400, cx, cy);
+        turn.zoomAt(2f, 520, 400, cx, cy);
+        double[] at = shown(turn, nose[0], nose[1], cx, cy);
+        expect("the point under the pinch stays put (x)", 520.0, at[0], 1e-3);
+        expect("the point under the pinch stays put (y)", 400.0, at[1], 1e-3);
+        expect("zooming in on a point above the centre pans down", true, turn.panY > 0);
+        turn.zoomAt(1.5f, 300, 1500, cx, cy);
+        double[] point = under(turn, 300, 1500, cx, cy);
+        turn.zoomAt(1.2f, 300, 1500, cx, cy);
+        at = shown(turn, point[0], point[1], cx, cy);
+        expect("a second pinch elsewhere keeps its own point (x)", 300.0, at[0], 1e-3);
+        expect("a second pinch elsewhere keeps its own point (y)", 1500.0, at[1], 1e-3);
+        float panX = turn.panX;
+        float panY = turn.panY;
+        turn.zoomAt(1f, 100, 100, cx, cy);
+        expect("no drift at scale 1 (x)", (double) panX, turn.panX, 1e-6);
+        expect("no drift at scale 1 (y)", (double) panY, turn.panY, 1e-6);
+        turn.zoomAt(100f, 100, 100, cx, cy);
+        expect("zoom stays at the cap", ModelTurn.MOST_ZOOM, turn.zoom);
+        double[] capped = under(turn, 100, 100, cx, cy);
+        float cappedX = turn.panX;
+        turn.zoomAt(100f, 100, 100, cx, cy);
+        expect("past the cap nothing moves", (double) cappedX, turn.panX, 1e-6);
+        double[] still = under(turn, 100, 100, cx, cy);
+        expect("past the cap the point stays", capped[0], still[0], 1e-3);
+
+        ModelTurn banked = new ModelTurn();
+        banked.roll = 30;
+        banked.pan(40, -20);
+        banked.zoom = 1.5f;
+        double[] chin = under(banked, 700, 1300, cx, cy);
+        banked.zoomAt(1.8f, 700, 1300, cx, cy);
+        at = shown(banked, chin[0], chin[1], cx, cy);
+        expect("a banked figure zooms about the pinch too (x)", 700.0, at[0], 1e-3);
+        expect("a banked figure zooms about the pinch too (y)", 1300.0, at[1], 1e-3);
+        double[] spot = under(banked, 650, 900, cx, cy);
+        banked.bankAbout(25, 650, 900, cx, cy);
+        banked.roll += 25;
+        at = shown(banked, spot[0], spot[1], cx, cy);
+        expect("a twist banks about the point between the fingers (x)", 650.0, at[0], 1e-3);
+        expect("a twist banks about the point between the fingers (y)", 900.0, at[1], 1e-3);
+
+        ModelTurn twisted = new ModelTurn();
+        twisted.zoom = 2f;
+        twisted.twistFrom(0);
+        twisted.twistTo(5, 600, 800, cx, cy);
+        double[] twistSpot = under(twisted, 600, 800, cx, cy);
+        twisted.twistTo(25, 600, 800, cx, cy);
+        at = shown(twisted, twistSpot[0], twistSpot[1], cx, cy);
+        expect("twistTo with a focus rolls", 20.0, twisted.roll, 1e-9);
+        expect("twistTo with a focus keeps that point (x)", 600.0, at[0], 1e-3);
+        expect("twistTo with a focus keeps that point (y)", 800.0, at[1], 1e-3);
+
+        ModelTurn kept = new ModelTurn();
+        kept.zoomAt(2f, 0, 0, cx, cy);
+        kept.keepInView(800, 2000, 1000, 2000);
+        expect("a side not wider than the view is centred", 0.0, kept.panX, 1e-6);
+        expect("at the fitted height no vertical pan", 0.0, kept.panY, 1e-6);
+        kept.pan(5000, -5000);
+        kept.keepInView(2000, 4000, 1000, 2000);
+        expect("the pan stops at the right edge", 500.0, kept.panX, 1e-3);
+        expect("the pan stops at the top edge", -1000.0, kept.panY, 1e-3);
+        kept.pan(-100, 100);
+        kept.keepInView(2000, 4000, 1000, 2000);
+        expect("inside the edges the pan is left alone", 400.0, kept.panX, 1e-3);
+        kept.roll = 90;
+        kept.pan(5000, 5000);
+        kept.keepInView(2000, 4000, 1000, 2000);
+        expect("a banked frame is kept along its own sides (x)", 1000.0, kept.panX, 1e-3);
+        expect("a banked frame is kept along its own sides (y)", 500.0, kept.panY, 1e-3);
+        kept.resetZoom();
+        expect("double tap back: fitted size", 1f, kept.zoom);
+        expect("double tap back: centred", true, kept.panX == 0 && kept.panY == 0);
+        expect("double tap back keeps the bank", 90.0, kept.roll);
+        ModelTurn fitted = new ModelTurn();
+        fitted.pan(30, 30);
+        fitted.keepInView(900, 2000, 1000, 2000);
+        expect("at the fitted size the figure cannot be panned away", true, fitted.panX == 0 && fitted.panY == 0);
     }
 
     private static void twisting() {
@@ -223,6 +327,15 @@ public final class ChatModelCheck {
         expect("the 3D bubble has no drag", false, bubble.contains("onTouchEvent"));
         expect("the viewer draws off the main thread", true, viewer.contains("worker.execute(") && viewer.contains("model.draw("));
         expect("the viewer banks the frame by the roll", true, viewer.contains("matrix.postRotate((float) turn.roll, getWidth() / 2f, getHeight() / 2f);"));
+        expect("the viewer pans after the bank", true, viewer.indexOf("matrix.postTranslate(turn.panX, turn.panY);") > viewer.indexOf("matrix.postRotate((float) turn.roll"));
+        expect("the pinch zooms about its focus", true, viewer.contains("turn.zoomAt(detector.getScaleFactor(), x, y, getWidth() / 2f, getHeight() / 2f);"));
+        expect("moving pinching fingers pans", true, viewer.contains("turn.pan(x - focusX, y - focusY);"));
+        expect("the pan is kept on screen when drawn", true, viewer.contains("turn.keepInView(frame.getWidth() * scale, frame.getHeight() * scale, getWidth(), getHeight());"));
+        expect("the twist banks about the fingers", true, viewer.contains("turn.twistTo(angle, x, y, getWidth() / 2f, getHeight() / 2f)"));
+        expect("a double tap zooms in or back", true, viewer.contains("onDoubleTap(") && viewer.contains("turn.resetZoom();"));
+        String pictures = source("src/local/pcphone/ImageViewer.java");
+        expect("the picture viewer zooms about the focus too", true, pictures.contains("zoomBy(detector.getScaleFactor(), x, y);")
+            && pictures.contains("matrix.postTranslate(x - focusX, y - focusY);"));
         expect("two fingers twist while they pinch", true, viewer.contains("pinch.onTouchEvent(event);") && viewer.contains("twist(event);"));
         expect("the viewer draws small frames while moving", true, viewer.contains("request(true);") && viewer.contains("request(false);"));
         expect("client and app 3D limits agree", true, client.contains("const MODEL_BYTES_LIMIT = " + (ChatModels.MAX_BYTES >> 20) + " * 1024 * 1024;")
