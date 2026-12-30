@@ -46,11 +46,13 @@ public final class ViewSetCheck {
             + "![30 degrees from above](f)\n![front](x)\n![back](y)");
         expect("ring by angle, then from above, then from below, then the rest as listed",
             Arrays.asList("a", "b", "c", "d", "e", "f", "g", "x", "y"), sources(set));
-        expect("unparseable captions keep their order", Arrays.asList("z", "y", "x"), sources(ViewSet.parse("![side](z)\n![top](y)\n![](x)")));
+        expect("unparseable captions keep their order", Arrays.asList("z", "y", "x"), sources(ViewSet.parse("![side](z)\n![front](y)\n![](x)")));
+        expect("top alone is the view from above, before the rest", Arrays.asList("y", "z", "x"), sources(ViewSet.parse("![side](z)\n![top](y)\n![](x)")));
         expect("a full turn wraps", Arrays.asList("a", "b"), sources(ViewSet.parse("![370°](b)\n![0°](a)")));
         expect("ties keep their order", Arrays.asList("p", "q"), sources(ViewSet.parse("![10°](p)\n![10 deg](q)")));
         expect("decimals sort", Arrays.asList("a", "b"), sources(ViewSet.parse("![22.5°](b)\n![7.5°](a)")));
-        expect("an angle with more words is no angle and comes after", Arrays.asList("j", "k"), sources(ViewSet.parse("![about 90°](k)\n![45°](j)")));
+        expect("an angle with more words still counts", Arrays.asList("j", "k", "m"), sources(ViewSet.parse("![about 90°](k)\n![side](m)\n![45°](j)")));
+        forgivingCaptions();
     }
 
     private static void markdown() {
@@ -158,7 +160,12 @@ public final class ViewSetCheck {
         expect("the bubble drops views outside the window", true, view.contains("held.keySet().retainAll(window);"));
         expect("neighbours decode off the main thread", true, view.contains("ViewSetBitmaps.prefetch("));
         expect("nothing in the bubble keeps the chat from scrolling", false, view.contains("requestDisallowInterceptTouchEvent") || view.contains("ACTION_MOVE"));
-        expect("the viewer turns only when not zoomed in", true, viewer.contains("walking = walk != null && zoom() <= 1.01f;"));
+        expect("the viewer turns at any zoom", true, viewer.contains("walking = walk != null;") && !viewer.contains("zoom() <= 1.01f"));
+        expect("one finger no longer pans", false, viewer.contains("onScroll(") || viewer.contains("postTranslate(-dx, -dy)"));
+        expect("the pinch pans by the focus shift", true, viewer.contains("matrix.postTranslate(x - focusX, y - focusY);")
+            && viewer.contains("public boolean onScaleBegin("));
+        expect("a turn to a view of the same size keeps the zoom", true,
+            viewer.contains("previous.getWidth() == next.getWidth()") && viewer.contains("previous.getHeight() == next.getHeight()"));
         expect("the viewer goes up and down through the levels", true, viewer.contains("index[0] = set.vertical(index[0], by);"));
         expect("the viewer shows label and place", true, viewer.contains("ViewSet.position(index[0], hashes.size())"));
         expect("the app picks the limits by message", true, service.contains("boolean views = ChatImages.hasViews(rich.text);") && service.contains("upload.take(views)"));
@@ -229,6 +236,23 @@ public final class ViewSetCheck {
             System.out.println("FAILED cannot read " + path + " (run from the repository root): " + e.getMessage());
             return "";
         }
+    }
+
+    // Captions without an angle, or with the angle among other words or a look-alike degree sign, still find their row.
+    private static void forgivingCaptions() {
+        ViewSet set = ViewSet.parse("![0°](a)\n![90°](b)\n![from below](lo)\n![top](hi)\n![0\u02da from above](hi2)\n"
+            + "![bottom](lo2)\n![0° top](hi3)\n![side view, 180\u02da](c)\n![front](x)");
+        expect("captions: from below without an angle is the row below", -1, ViewSet.level(set.views.get(set.indexOfSource("lo"))));
+        expect("captions: top is the row above", 1, ViewSet.level(set.views.get(set.indexOfSource("hi"))));
+        expect("captions: 0˚ from above is the row above", 1, ViewSet.level(set.views.get(set.indexOfSource("hi2"))));
+        expect("captions: bottom is the row below", -1, ViewSet.level(set.views.get(set.indexOfSource("lo2"))));
+        expect("captions: 0° top is the row above", 1, ViewSet.level(set.views.get(set.indexOfSource("hi3"))));
+        expect("captions: an angle among words stays in the ring", 0, ViewSet.level(set.views.get(set.indexOfSource("c"))));
+        expect("captions: ring by angle, above, below, rest", Arrays.asList("a", "b", "c", "hi", "hi2", "hi3", "lo", "lo2", "x"), sources(set));
+        expect("captions: a word without an angle is 0°", 0.0, set.views.get(set.indexOfSource("lo")).angle);
+        expect("captions: the ring can tilt down to from below", set.indexOfSource("lo"), set.vertical(set.indexOfSource("a"), -1));
+        expect("captions: plain words stay other", 0, ViewSet.level(set.views.get(set.indexOfSource("x"))));
+        expect("captions: a word inside another word does not count", 0, ViewSet.level(ViewSet.parse("![stopwatch](s)").views.get(0)));
     }
 
     private static void tiltAndZoom() {

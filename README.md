@@ -252,7 +252,7 @@ pcphone say --image ~/shot.png "The screen now"
   The stored message names it `chat-image:` plus the SHA-256 of its bytes.
 - In the chat an image fills the bubble's width with rounded corners (a very tall one is shown whole, narrower), with
   its caption below in small grey text. It is decoded at most about 1080 pixels wide. Tap it for full screen: pinch
-  to zoom, drag to move, double tap to zoom in or out, Back closes. An image that is missing or cannot be decoded
+  with two fingers to zoom and move them together to move the picture, double tap to zoom in or out, Back closes. An image that is missing or cannot be decoded
   shows the line "image could not be shown".
 - An image in a line of text splits it: the text before, the image, then the text after. The voice never reads an
   image out; it says the details are in the chat.
@@ -279,12 +279,15 @@ title: The robot, all round
   picture: the view's label and its place, for example `5 / 12`.
   A tap on the picture (the mark included) opens the full-screen viewer; a tap elsewhere on the message shows its
   actions (Copy, Reply, ...) as for any message.
-- Full screen, while not zoomed in: drag left or right to turn around the figure, view by view while the finger moves
-  (one sweep across the screen is one full turn, and the ring wraps around); drag down to go to the views from above
-  and up to come back to the ring (and on to the views from below), each time to the view nearest in angle. Pinch or
-  double tap to zoom; zoomed in, a drag moves the picture. The bubble shows the view last seen there. Back closes.
-- Order: views whose label is an angle (`90°`, `90 deg`, `90 degrees`) go round the ring first, by angle, then those
-  `from above`, then those `from below`; views with any other label follow in the order listed.
+- Full screen, at any zoom, one finger turns: drag left or right to turn around the figure, view by view while the
+  finger moves (one sweep across the screen is one full turn, and the ring wraps around); drag down to go to the views
+  from above and up to come back to the ring (and on to the views from below), each time to the view nearest in angle.
+  Two fingers pinch to zoom and move the picture at the same time; double tap zooms in or out. A turn keeps the zoom
+  and place when the next view has the same pixel size. The bubble shows the view last seen there. Back closes.
+- Order: views whose label holds an angle (`90°`, `90˚`, `90 deg`, `90 degrees`, also among other words) go round the
+  ring first, by angle, then those from above, then those from below; views with any other label follow in the order
+  listed. A label with the word `above` or `top` is a view from above, one with `below` or `bottom` a view from below,
+  also without an angle (then it counts as 0°).
 - Inside a `views` block the images are sent like any other image (in other fenced blocks they stay text). A message
   with a set may carry up to 48 images and 24 MB; other messages keep 4 images and 8 MB.
 - `pcphone edit ID` with a new `views` block replaces the set, so a set can grow as more views arrive. The bubble keeps

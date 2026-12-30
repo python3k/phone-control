@@ -20,10 +20,11 @@ import android.widget.Toast;
 import java.io.File;
 import java.util.List;
 
-// A chat image full screen on black: pinch to zoom (up to MAX_ZOOM times the fitted size), drag to move, double tap to
-// zoom in or back out, Back closes. Decoded again at up to twice the screen's longest side, so zooming stays sharp. A set
-// of views turns while not zoomed in: dragging sideways turns around the ring as the finger moves, dragging up or down
-// goes to the views from above or below and back.
+// A chat image full screen on black: two fingers pinch to zoom (up to MAX_ZOOM times the fitted size) and move the
+// picture with them at the same time (it follows the pinch's focus), double tap zooms in or back out, Back closes.
+// Decoded again at up to twice the screen's longest side, so zooming stays sharp. A set of views turns with one finger at
+// any zoom: dragging sideways turns around the ring as the finger moves, dragging up or down goes to the views from above
+// or below and back. A turn keeps the zoom and place when the next view has the same pixel size, else it fits again.
 final class ImageViewer {
 
     private static final float MAX_ZOOM = 8f;
@@ -133,6 +134,8 @@ final class ImageViewer {
         private final ScaleGestureDetector pinch;
         private final GestureDetector drag;
         private float fitScale = 1f;
+        private float focusX;
+        private float focusY;
 
         ZoomView(Context context, Walk walk) {
             super(context);
@@ -140,24 +143,31 @@ final class ImageViewer {
             this.density = context.getResources().getDisplayMetrics().density;
             pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override
+                public boolean onScaleBegin(ScaleGestureDetector detector) {
+                    focusX = detector.getFocusX();
+                    focusY = detector.getFocusY();
+                    return true;
+                }
+
+                // Zoom about the focus, then pan by how far the focus moved since the last step: pinch and pan in one.
+                @Override
                 public boolean onScale(ScaleGestureDetector detector) {
-                    zoomBy(detector.getScaleFactor(), detector.getFocusX(), detector.getFocusY());
+                    if (bitmap == null) {
+                        return true;
+                    }
+                    float x = detector.getFocusX();
+                    float y = detector.getFocusY();
+                    zoomBy(detector.getScaleFactor(), x, y);
+                    matrix.postTranslate(x - focusX, y - focusY);
+                    focusX = x;
+                    focusY = y;
+                    keepInView();
                     return true;
                 }
             });
             drag = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
                 @Override
                 public boolean onDown(MotionEvent event) {
-                    return true;
-                }
-
-                @Override
-                public boolean onScroll(MotionEvent first, MotionEvent now, float dx, float dy) {
-                    if (bitmap == null || walking) {
-                        return true;
-                    }
-                    matrix.postTranslate(-dx, -dy);
-                    keepInView();
                     return true;
                 }
 
@@ -173,8 +183,15 @@ final class ImageViewer {
             });
         }
 
+        // A view of the same pixel size keeps the zoom and place (turning while zoomed in); any other is fitted again.
         void setBitmap(Bitmap next) {
+            Bitmap previous = bitmap;
             bitmap = next;
+            if (previous != null && next != null && previous.getWidth() == next.getWidth()
+                && previous.getHeight() == next.getHeight() && getWidth() > 0 && getHeight() > 0) {
+                keepInView();
+                return;
+            }
             fit();
         }
 
@@ -204,12 +221,12 @@ final class ImageViewer {
             return true;
         }
 
-        // Turning through a set while not zoomed in and one finger is down: one sweep across the screen is one turn
-        // around the ring, LEVEL_SHARE of its height one level up or down.
+        // Turning through a set while one finger is down, at any zoom: one sweep across the screen is one turn around
+        // the ring, LEVEL_SHARE of its height one level up or down. A second finger ends it until all fingers lift.
         private void walk(MotionEvent event) {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    walking = walk != null && zoom() <= 1.01f;
+                    walking = walk != null;
                     downX = event.getX();
                     downY = event.getY();
                     turned = 0;

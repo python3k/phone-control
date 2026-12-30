@@ -3,14 +3,15 @@ package local.pcphone;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 // A set of views of one figure from a fenced block with info string "views": one image per line in image syntax, the
-// caption as its label, and an optional first line "title: TEXT". Views whose caption is an angle ("90°", "90 deg",
-// "0° from above", "0° from below") are ordered around the ring first, then those from above, then from below; views
-// with any other caption follow in the order listed. A block whose entry is a 3D file (chat-model:, see ChatModels)
+// caption as its label, and an optional first line "title: TEXT". A caption is read forgivingly: an angle anywhere in it
+// ("90°", "90˚", "90 deg", "side, 90°") places the view, and the words above or top make it a view from above, below or
+// bottom one from below, also without an angle (then 0°). Views with an angle and neither word go around the ring. The
+// ring comes first by angle, then the views from above, then from below; views with any other caption follow in the
+// order listed. A block whose entry is a 3D file (chat-model:, see ChatModels)
 // shows that figure instead.
 final class ViewSet {
 
@@ -19,8 +20,9 @@ final class ViewSet {
     static final int MAX_BYTES = 24 * 1024 * 1024;
 
     private static final Pattern TITLE = Pattern.compile("(?i)title:\\s*(.*)");
-    private static final Pattern ANGLE = Pattern.compile(
-        "(?i)(-?\\d{1,4}(?:\\.\\d+)?)\\s*(?:°|º|deg|degrees?)\\s*(?:from\\s+(above|below))?");
+    private static final Pattern ANGLE = Pattern.compile("(?i)(-?\\d{1,4}(?:\\.\\d+)?)\\s*(?:°|º|˚|deg)");
+    private static final Pattern FROM_ABOVE = Pattern.compile("(?i)\\b(?:above|top)\\b");
+    private static final Pattern FROM_BELOW = Pattern.compile("(?i)\\b(?:below|bottom)\\b");
     private static final int RING = 0;
     private static final int ABOVE = 1;
     private static final int BELOW = 2;
@@ -222,14 +224,17 @@ final class ViewSet {
 
     private static Entry entry(String source, String label) {
         Matcher angle = ANGLE.matcher(label);
-        if (!angle.matches()) {
+        boolean angled = angle.find();
+        boolean above = FROM_ABOVE.matcher(label).find();
+        boolean below = FROM_BELOW.matcher(label).find();
+        if (!angled && !above && !below) {
             return new Entry(source, label, OTHER, 0);
         }
-        double degrees = Double.parseDouble(angle.group(1)) % 360;
+        double degrees = angled ? Double.parseDouble(angle.group(1)) % 360 : 0;
         if (degrees < 0) {
             degrees += 360;
         }
-        String from = angle.group(2) == null ? "" : angle.group(2).toLowerCase(Locale.ROOT);
-        return new Entry(source, label, from.equals("above") ? ABOVE : from.equals("below") ? BELOW : RING, degrees);
+        int group = above == below ? (angled ? RING : OTHER) : above ? ABOVE : BELOW;
+        return new Entry(source, label, group, degrees);
     }
 }
