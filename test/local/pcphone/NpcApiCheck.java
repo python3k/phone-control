@@ -198,7 +198,7 @@ public final class NpcApiCheck {
     }
 
     @SuppressWarnings("unchecked")
-    private static void animator() {
+    private static void animator() throws IOException {
         GlbRig rig = body();
         List<NpcMotion> motions = new ArrayList<>(Arrays.asList(NpcMotion.REST, turning()));
         NpcAnimator a = new NpcAnimator(rig, motions);
@@ -207,6 +207,16 @@ public final class NpcApiCheck {
         expect("animator: state ok", true, state.ok);
         Map<String, Object> json = (Map<String, Object>) JsonText.parse("{" + state.json + "}");
         expect("animator: state is JSON and names what plays", "rest", String.valueOf(json.get("playing")).toLowerCase(Locale.ROOT));
+        NpcMotion idle = named("Idle");
+        NpcMotion wave = named("wave");
+        expect("start: the clip named idle, not the first", 1, NpcAnimator.startIndex(Arrays.asList(wave, idle, new NpcTestMotion(rig), NpcMotion.REST)));
+        expect("start: without idle, standing still (not the test motion)", 2, NpcAnimator.startIndex(Arrays.asList(wave, new NpcTestMotion(rig), NpcMotion.REST)));
+        NpcAnimator waving = new NpcAnimator(rig, new ArrayList<>(Arrays.asList(new NpcTestMotion(rig), NpcMotion.REST)));
+        waving.step(0.016);
+        expect("start: a file without clips opens standing still", "rest",
+            String.valueOf(((Map<String, Object>) JsonText.parse("{" + waving.run("state").json + "}")).get("playing")).toLowerCase(Locale.ROOT));
+        expect("start: the viewer's tap ring begins after the start motion", true,
+            source("src/local/pcphone/NpcView.java").contains("loaded.next = Math.max(0, start);"));
         expect("animator: unknown clip refused", false, a.run("play nothing").ok);
         expect("animator: unknown verb refused", false, a.run("dance").ok);
         expect("animator: bad number refused", false, a.run("pose head x 0 0").ok);
@@ -344,6 +354,24 @@ public final class NpcApiCheck {
 
     private static String angleZ(NpcPose pose, int node) {
         return String.format(Locale.ROOT, "%.0f", Math.abs(NpcLimits.twistDegrees(pose.rotation(node), new double[] {0, 0, 1})));
+    }
+
+    private static NpcMotion named(String name) {
+        return new NpcMotion() {
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public double duration() {
+                return 1;
+            }
+
+            @Override
+            public void pose(double seconds, NpcPose out) {
+            }
+        };
     }
 
     static void setRotation(NpcPose pose, int node, double[] q) {

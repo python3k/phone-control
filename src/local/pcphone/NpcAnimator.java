@@ -168,9 +168,19 @@ final class NpcAnimator implements NpcPlayer.Driver {
             high = Math.max(high, restWorld[n * 16 + 13]);
         }
         height = high > low ? high - low : 1;
-        if (!motions.isEmpty()) {
-            player.play(motions.get(0), true, 1, 0);
+        int start = startIndex(motions);
+        player.play(start < 0 ? NpcMotion.REST : motions.get(start), true, 1, 0);
+    }
+
+    // What a figure does when it opens, unless asked otherwise (user, 2026-12-31): its clip named idle, else standing
+    // still (REST); the index in motions, -1 when REST is not among them.
+    static int startIndex(List<NpcMotion> motions) {
+        for (int i = 0; i < motions.size(); i++) {
+            if ("idle".equalsIgnoreCase(motions.get(i).name())) {
+                return i;
+            }
         }
+        return motions.indexOf(NpcMotion.REST);
     }
 
     private static int[] chain(GlbRig rig, String[][] names) {

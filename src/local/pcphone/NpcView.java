@@ -31,10 +31,10 @@ import javax.microedition.khronos.egl.EGLDisplay;
 import javax.microedition.khronos.opengles.GL10;
 
 // The full-screen view of a rigged chat 3D file (a GLB with a skin or animations), drawn live on the graphics chip
-// with OpenGL ES 3 (NpcGlRenderer) and animated by NpcPlayer: it plays the file's first animation, or without one the
-// built-in test motion (NpcTestMotion); a single tap goes on to the next (the file's animations, the test motion, the rest
-// pose), crossfading over FADE_SECONDS. The gestures are ModelViewer's (ModelTurn: drag turns and tilts, pinch zooms at
-// the pinch point and pans, two fingers bank, double tap zooms), carried to the GL thread as the view matrix
+// with OpenGL ES 3 (NpcGlRenderer) and animated by NpcPlayer: it starts with the file's idle animation, or without one
+// stands still (NpcAnimator.startIndex); a single tap goes on to the next in the ring (the file's animations, the
+// built-in test motion NpcTestMotion, the rest pose), crossfading over FADE_SECONDS. The gestures are ModelViewer's
+// (ModelTurn: drag turns and tilts, pinch zooms at the pinch point, two fingers pan and bank, double tap zooms), carried to the GL thread as the view matrix
 // (NpcFrame), so they keep working while it plays. It draws continuously while something moves and on demand otherwise.
 // The caption shows the frame rate; the app log gets a line every LOG_EVERY_MS. When the chip, the program or an upload
 // fails, fallback runs on the main thread and the viewer shows the processor's pictures instead.
@@ -185,8 +185,10 @@ final class NpcView extends GLSurfaceView {
             AppLog.info(String.format(Locale.ROOT, "npc gpu loaded vertices=%d triangles=%d nodes=%d palette=%d joints=%d morphs=%d clips=%d buffers_mb=%.1f load_ms=%d",
                 model.mesh.vertexCount(), model.mesh.triangleCount(), model.rig.nodeCount(), model.rig.paletteSize(), model.rig.jointCount,
                 model.rig.morphs.size(), model.rig.clips.size(), mesh.bytes() / 1048576.0, SystemClock.elapsedRealtime() - started));
-            playing = motions.get(0).name();
+            int start = NpcAnimator.startIndex(motions);
+            playing = start < 0 ? NpcMotion.REST.name() : motions.get(start).name();
             loaded = new Loaded(model, mesh, animator, motions, fit, pictures);
+            loaded.next = Math.max(0, start);
             NpcAnimCommand.opened(this, hash, label, animator);
             main.post(() -> {
                 keepInView();
