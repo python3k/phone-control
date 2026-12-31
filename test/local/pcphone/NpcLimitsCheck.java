@@ -17,6 +17,8 @@ import java.util.TreeMap;
 // pelvis folded by a leg drag, the spine bent past its whole range by an arm drag, a straight-leg hip flexion past the
 // hamstrings. Each extreme is shown reachable with no limits on those bones (as before) and cut back now; normal poses,
 // the rest pose and the clips' sampled poses stay within. Plus Pose mode's grab targets without the helper bones.
+// Then (2026-12-31) the foot as a ball joint with its abduction row, and no snapping: a bone a clip holds beyond its
+// limits keeps that excess when grabbed or posed, never more, shrinking as it comes back in.
 public final class NpcLimitsCheck {
 
     private static final Path RILEY = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/ship/riley_full_smile.glb");
@@ -43,11 +45,23 @@ public final class NpcLimitsCheck {
         hamstring(rig, limits);
         normal(rig, limits);
         grabTargets(rig);
+        foot(rig, parse(rig));
+        softBounds(rig, parse(rig));
+        footNoSnap(rig, 8);
+        footNoSnap(rig, 15);
         clips(limits);
+        clipNoSnap();
+        fingers(rig, parse(rig));
+        knee(rig, parse(rig));
+        lockAndSave();
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
             System.exit(1);
         }
+    }
+
+    private static NpcLimits parse(GlbRig rig) throws IOException {
+        return NpcLimits.parse(rig, new String(Files.readAllBytes(TABLE), StandardCharsets.UTF_8));
     }
 
     private static GlbRig load(Path path) throws IOException {
@@ -293,7 +307,7 @@ public final class NpcLimitsCheck {
         NpcPose pose = new NpcPose(rig);
         turnOwn(pose, hip, flexion.axis, 100);
         expect("hamstring: 100 degrees of hip flexion with the knee nearly straight is cut back", true, limits.clamp(pose, hip));
-        double allowed = Math.min(125, 80 + 0.4 * 17.9) - 11.2;
+        double allowed = Math.min(125, 80 + 0.4 * j.kneeBind) - j.flexionBind;
         expect("hamstring: to 80 + 0.4 x knee flexion (anatomical)", String.format(Locale.ROOT, "%.1f", allowed),
             String.format(Locale.ROOT, "%.1f", fromRest(pose, hip)));
         NpcLimits.Direction bend = limits.joint(knee).directions.get(0).max > 90 ? limits.joint(knee).directions.get(0) : limits.joint(knee).directions.get(1);
@@ -388,6 +402,340 @@ public final class NpcLimitsCheck {
                 expect("clip " + clip.name() + ": every limited bone but the foot within 5 degrees", "[]", far.toString());
             }
         }
+    }
+
+    private static String f1(double v) {
+        return String.format(Locale.ROOT, "%.1f", v);
+    }
+
+    // Degrees between two rotations.
+    static double between(double[] a, double[] b) {
+        double[] off = NpcPose.multiply(NpcPose.conjugate(a), b);
+        return Math.toDegrees(2 * Math.atan2(Math.sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]), Math.abs(off[3])));
+    }
+
+    // The foot: a cone of dorsi/plantarflexion and inversion/eversion, and a twist about the shin (abduction 10 out,
+    // adduction 20 in) that was locked at 0 before.
+    private static void foot(GlbRig rig, NpcLimits limits) {
+        for (String side : new String[] {".L", ".R"}) {
+            int foot = rig.node("foot" + side);
+            NpcLimits.Joint j = limits.joint(foot);
+            expect("foot" + side + ": the twist range is abduction 10 out, adduction 20 in", "-20.0 10.0", f1(j.twistMin) + " " + f1(j.twistMax));
+            expect("foot" + side + ": four swing directions (a cone)", 4, j.directions.size());
+            NpcPose pose = new NpcPose(rig);
+            turnOwn(pose, foot, j.along, 8);
+            expect("foot" + side + ": 8 degrees out (the clips) is allowed", false, limits.clamp(pose, foot));
+            turnOwn(pose, foot, j.along, 15);
+            expect("foot" + side + ": 15 out is cut back", true, limits.clamp(pose, foot));
+            expect("foot" + side + ": to 10", "10.0", f1(limits.swingTwist(pose, foot)[3]));
+            turnOwn(pose, foot, j.along, -30);
+            limits.clamp(pose, foot);
+            expect("foot" + side + ": 30 in is cut back to 20", "-20.0", f1(limits.swingTwist(pose, foot)[3]));
+        }
+        int foot = rig.node("foot.L");
+        NpcPose pose = new NpcPose(rig);
+        turnOwn(pose, foot, new double[] {-0.12891, -0.89081, 0.43571}, 30);
+        expect("foot: 30 of inversion is allowed", false, limits.clamp(pose, foot));
+        turnOwn(pose, foot, new double[] {0.12891, 0.89081, -0.43571}, 25);
+        expect("foot: 25 of eversion is cut back", true, limits.clamp(pose, foot));
+    }
+
+    // The allowance itself on one bone: kept, never further out, shrinking as the bone comes back in, both twist sides
+    // and the swing, and a locked bone; a new start sets it again.
+    private static void softBounds(GlbRig rig, NpcLimits limits) {
+        int foot = rig.node("foot.L");
+        double[] along = limits.joint(foot).along;
+        NpcPose pose = new NpcPose(rig);
+        turnOwn(pose, foot, along, 15);
+        limits.soften(pose, foot);
+        expect("soft: a foot taken over at 15 out (range 10) stays", false, limits.clamp(pose, foot));
+        turnOwn(pose, foot, along, 20);
+        limits.clamp(pose, foot);
+        expect("soft: but not further out (20 back to 15)", "15.0", f1(limits.swingTwist(pose, foot)[3]));
+        turnOwn(pose, foot, along, 12);
+        expect("soft: coming back in (12) is fine", false, limits.clamp(pose, foot));
+        turnOwn(pose, foot, along, 15);
+        limits.clamp(pose, foot);
+        expect("soft: the allowance shrank to 12", "12.0", f1(limits.swingTwist(pose, foot)[3]));
+        turnOwn(pose, foot, along, 5);
+        limits.clamp(pose, foot);
+        turnOwn(pose, foot, along, 14);
+        limits.clamp(pose, foot);
+        expect("soft: once within, the range itself counts again (14 back to 10)", "10.0", f1(limits.swingTwist(pose, foot)[3]));
+        turnOwn(pose, foot, along, 15);
+        limits.soften(pose, foot);
+        expect("soft: a new start allows the pose of that moment again", false, limits.clamp(pose, foot));
+        turnOwn(pose, foot, along, -28);
+        limits.soften(pose, foot);
+        turnOwn(pose, foot, along, -35);
+        limits.clamp(pose, foot);
+        expect("soft: the other twist side the same (-35 back to -28)", "-28.0", f1(limits.swingTwist(pose, foot)[3]));
+        // The swing: a sideways elbow (no sideways range) taken over at 20 keeps 20, not 30.
+        int elbow = rig.node("lowerarm01.L");
+        NpcLimits.Joint j = limits.joint(elbow);
+        double[] side = NpcTestMotion.cross(j.directions.get(0).axis, j.along);
+        turnOwn(pose, elbow, side, 20);
+        limits.soften(pose, elbow);
+        expect("soft: a sideways elbow at 20 stays", false, limits.clamp(pose, elbow));
+        turnOwn(pose, elbow, side, 30);
+        limits.clamp(pose, elbow);
+        expect("soft: but not 30", "20.0", f1(fromRest(pose, elbow)));
+        turnOwn(pose, elbow, side, 10);
+        limits.clamp(pose, elbow);
+        turnOwn(pose, elbow, side, 20);
+        limits.clamp(pose, elbow);
+        expect("soft: and once at 10, not back to 20", "10.0", f1(fromRest(pose, elbow)));
+        // A locked bone (no row) a clip turned 6 degrees.
+        int shin = rig.node("lowerleg02.L");
+        turnOwn(pose, shin, new double[] {1, 0, 0}, 6);
+        limits.soften(pose, shin);
+        expect("soft: a locked bone at 6 from rest stays", false, limits.clamp(pose, shin));
+        turnOwn(pose, shin, new double[] {1, 0, 0}, 9);
+        limits.clamp(pose, shin);
+        expect("soft: but not 9", "6.0", f1(fromRest(pose, shin)));
+    }
+
+    // A still "clip" that holds a pose (an idle the animator starts in).
+    private static NpcMotion still(String name, java.util.function.Consumer<NpcPose> poser) {
+        return new NpcMotion() {
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public double duration() {
+                return 0;
+            }
+
+            @Override
+            public void pose(double seconds, NpcPose out) {
+                poser.accept(out);
+            }
+        };
+    }
+
+    // A clip turns the foot out by degrees; grabbing the ankle (and posing the foot) does not snap it, and it never gets
+    // further out than it was.
+    private static void footNoSnap(GlbRig rig, double degrees) throws IOException {
+        NpcLimits limits = parse(rig);
+        int foot = rig.node("foot.L");
+        double[] along = limits.joint(foot).along;
+        NpcAnimator a = new NpcAnimator(rig, new ArrayList<>(Arrays.asList(still("idle", p -> turnOwn(p, foot, along, degrees)))));
+        a.limits(limits);
+        a.step(1 / 30.0);
+        double[] before = a.shown().rotation(foot);
+        double[] ankle = where(a, foot);
+        a.grab(0, foot, ankle);
+        double worst = 0;
+        double out = 0;
+        for (int i = 0; i < 10; i++) {
+            a.drag(0, new double[] {ankle[0] + 0.01 * i, ankle[1] + 0.02 * i, ankle[2] + 0.01 * i});
+            a.step(1 / 30.0);
+            worst = Math.max(worst, between(before, a.shown().rotation(foot)));
+            out = Math.max(out, limits.swingTwist(a.shown(), foot)[3]);
+        }
+        a.release(0);
+        String label = String.format(Locale.ROOT, "no snap: a clip's foot %.0f out, ankle grabbed", degrees);
+        System.out.println(String.format(Locale.ROOT, "%s and dragged: the foot turned %.2f deg, at most %.1f out", label, worst, out));
+        expect(label + ": the foot does not jump", true, worst < 0.1);
+        expect(label + ": nor turns further out", true, out <= degrees + 0.05);
+        a.grab(0, foot, ankle);
+        a.step(1 / 30.0);
+        a.release(0);
+        expect(label + ": released and grabbed again, still no jump", true, between(before, a.shown().rotation(foot)) < 0.1);
+        NpcAnimator b = new NpcAnimator(rig, new ArrayList<>(Arrays.asList(still("idle", p -> turnOwn(p, foot, along, degrees)))));
+        b.limits(parse(rig));
+        b.step(1 / 30.0);
+        expect(label + ": the AI poses the foot back to rest over a second", true, b.run("pose foot.L 0 0 0 fade 1").ok);
+        b.step(1 / 30.0);
+        double first = between(before, b.shown().rotation(foot));
+        expect(label + ": its first frame turns it a little, no jump (" + f1(first) + " deg)", true, first < 1);
+    }
+
+    // get_up holds an upper arm and a thigh far outside the table (twist and swing); grabbing the wrist or the ankle in
+    // that pose does not snap them, and dragging around never takes them further out than they were.
+    private static void clipNoSnap() throws IOException {
+        if (!Files.exists(CLIPS)) {
+            System.out.println("clip no snap: skipped, no " + CLIPS);
+            return;
+        }
+        GlbRig rig = load(CLIPS);
+        NpcLimits strict = parse(rig);
+        GlbClip getUp = null;
+        for (GlbClip clip : rig.clips) {
+            if (clip.name().equals("get_up")) {
+                getUp = clip;
+            }
+        }
+        if (getUp == null) {
+            System.out.println("clip no snap: skipped, no get_up");
+            return;
+        }
+        int upper = rig.node("upperarm01.L");
+        int thigh = rig.node("upperleg01.L");
+        double at = 0;
+        double most = -1;
+        NpcPose pose = new NpcPose(rig);
+        for (int k = 0; k <= 40; k++) {
+            pose.rest();
+            getUp.pose(getUp.duration() * k / 40, pose);
+            double e = excess(strict, pose, upper) + excess(strict, pose, thigh);
+            if (e > most) {
+                most = e;
+                at = getUp.duration() * k / 40;
+            }
+        }
+        final GlbClip clip = getUp;
+        final double time = at;
+        for (Object[] c : new Object[][] {{"wrist.L", upper, "upper arm"}, {"foot.L", thigh, "thigh"}}) {
+            int part = rig.node((String) c[0]);
+            int bone = (Integer) c[1];
+            NpcLimits limits = parse(rig);
+            NpcAnimator a = new NpcAnimator(rig, new ArrayList<>(Arrays.asList(still("idle", p -> clip.pose(time, p)))));
+            a.limits(limits);
+            a.step(1 / 30.0);
+            double[] before = a.shown().rotation(bone);
+            double start = excess(strict, a.shown(), bone);
+            double[] st0 = strict.swingTwist(a.shown(), bone);
+            double[] p0 = where(a, part);
+            a.grab(0, part, p0);
+            a.step(1 / 30.0);
+            double jump = between(before, a.shown().rotation(bone));
+            double grew = 0;
+            double[][] moves = {{0.3, 0, 0}, {-0.3, 0, 0}, {0, 0.3, 0}, {0, -0.3, 0}, {0, 0, 0.3}, {0, 0, -0.3}};
+            for (double[] m : moves) {
+                a.drag(0, new double[] {p0[0] + m[0], p0[1] + m[1], p0[2] + m[2]});
+                for (int i = 0; i < 6; i++) {
+                    a.step(1 / 30.0);
+                    grew = Math.max(grew, excess(strict, a.shown(), bone) - start);
+                }
+            }
+            a.release(0);
+            String label = "no snap: get_up at " + f1(time) + " s, the " + c[2] + " " + f1(start) + " deg outside (twist " + f1(st0[3]) + ")";
+            System.out.println(String.format(Locale.ROOT, "%s: grabbing %s moved it %.2f deg; dragging around took it %.2f deg further out",
+                label, c[0], jump, grew));
+            expect(label + ": it is outside to begin with", true, start > 5);
+            expect(label + ": grabbing " + c[0] + " does not jump it", true, jump < 0.5);
+            expect(label + ": dragging never takes it further out", true, grew < 0.1);
+        }
+    }
+
+    // Fingers 2, 4 and 5 borrow finger 3's hinges carried into their own frames: a sideways curl (about the axis across
+    // finger 3's hinge and the bone, in the world) is cut back; a curl about the carried hinge stays.
+    private static void fingers(GlbRig rig, NpcLimits limits) {
+        NpcPose rest = new NpcPose(rig);
+        for (int f : new int[] {2, 4, 5}) {
+            for (int k = 2; k <= 3; k++) {
+                String name = "finger" + f + "-" + k + ".L";
+                int node = rig.node(name);
+                int model = rig.node("finger3-" + k + ".L");
+                double[] hinge3 = NpcPose.rotate(rest.worldRotation(model), direction(limits, model, new double[] {1, 0, 0}).axis);
+                double[] bone = NpcPose.rotate(rest.worldRotation(node), new double[] {0, 1, 0});
+                double[] sideWorld = NpcTestMotion.unit(NpcTestMotion.cross(hinge3, bone));
+                double[] side = NpcPose.rotate(NpcPose.conjugate(rest.worldRotation(node)), sideWorld);
+                NpcPose pose = new NpcPose(rig);
+                for (int sign = -1; sign <= 1; sign += 2) {
+                    turnOwn(pose, node, side, 40 * sign);
+                    limits.clamp(pose, node);
+                    expect("fingers: " + name + " curled 40 sideways (" + sign + ") is cut back", true, fromRest(pose, node) < 3);
+                }
+                double[] hinge = NpcPose.rotate(NpcPose.conjugate(rest.worldRotation(node)), hinge3);
+                turnOwn(pose, node, direction(limits, node, hinge).axis, 60);
+                expect("fingers: " + name + " curled 60 the way finger 3 bends stays", false, limits.clamp(pose, node));
+            }
+        }
+    }
+
+    // The knee's bind offset from the joint centres (6.6, not 17.9 by the bones): hyperextension stops 2 deg past straight.
+    private static void knee(GlbRig rig, NpcLimits limits) {
+        int knee = rig.node("lowerleg01.L");
+        int hip = rig.node("upperleg01.L");
+        int foot = rig.node("foot.L");
+        NpcLimits.Joint j = limits.joint(knee);
+        NpcLimits.Direction straighten = j.directions.get(0).max < 30 ? j.directions.get(0) : j.directions.get(1);
+        NpcPose pose = new NpcPose(rig);
+        turnOwn(pose, knee, straighten.axis, 30);
+        limits.clamp(pose, knee);
+        float[] w = rig.worlds(pose, new float[rig.nodeCount() * 16]);
+        double[] h = NpcIk.position(w, hip);
+        double[] k = NpcIk.position(w, knee);
+        double[] f = NpcIk.position(w, foot);
+        double[] thigh = NpcTestMotion.unit(NpcIk.minus(k, h));
+        double[] shin = NpcTestMotion.unit(NpcIk.minus(f, k));
+        double bend = Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, NpcIk.dot(thigh, shin)))));
+        double[] forward = NpcPose.rotate(new NpcPose(rig).worldRotation(knee), straighten.axis);
+        // past straight: the shin swung beyond the thigh's line the straightening way (sign by the bend's plane)
+        double sign = Math.signum(NpcIk.dot(NpcTestMotion.cross(thigh, shin), forward));
+        System.out.println(String.format(Locale.ROOT, "knee straightened as far as it goes: %.1f deg between thigh and shin (joint centres)", bend));
+        expect("knee: hyperextension stops within 2-5 degrees past straight", true, bend <= 5);
+        expect("knee: the bind offset is the joint centres' 6.6", "6.6", f1(j.kneeBind == 0 ? limits.joint(hip).kneeBind : j.kneeBind));
+        expect("knee: and the straightening stop is the -2 limit (" + f1(sign * bend) + ")", true, bend >= 1);
+    }
+
+    // lie_down at about 4.1 s holds an upper arm, a thigh and a foot far outside the table: locked there, they keep only
+    // what a body can do; a saved pose from there likewise.
+    private static void lockAndSave() throws IOException {
+        if (!Files.exists(CLIPS)) {
+            System.out.println("lock and save: skipped, no " + CLIPS);
+            return;
+        }
+        GlbRig rig = load(CLIPS);
+        GlbClip lie = null;
+        for (GlbClip clip : rig.clips) {
+            if (clip.name().equals("lie_down")) {
+                lie = clip;
+            }
+        }
+        if (lie == null) {
+            System.out.println("lock and save: skipped, no lie_down");
+            return;
+        }
+        final GlbClip clip = lie;
+        final double time = Math.min(4.1, lie.duration());
+        String[] bones = {"upperarm01.L", "upperleg01.L", "foot.L"};
+        NpcLimits strict = parse(rig);
+        NpcAnimator a = new NpcAnimator(rig, new ArrayList<>(Arrays.asList(still("idle", p -> clip.pose(time, p)))));
+        a.limits(parse(rig));
+        a.step(1 / 30.0);
+        StringBuilder before = new StringBuilder();
+        for (String b : bones) {
+            before.append(' ').append(f1(excess(strict, a.shown(), rig.node(b))));
+        }
+        expect("lock and save: save-pose", true, a.run("save-pose lying").ok);
+        for (String b : bones) {
+            expect("lock: " + b, true, a.run("lock " + b).ok);
+        }
+        a.run("stop fade 0");
+        for (int i = 0; i < 5; i++) {
+            a.step(1 / 30.0);
+        }
+        StringBuilder after = new StringBuilder();
+        for (String b : bones) {
+            after.append(' ').append(f1(excess(strict, a.shown(), rig.node(b))));
+        }
+        System.out.println("lie_down at " + f1(time) + " s, beyond the limits (deg):" + before + "; locked there and stopped:" + after);
+        expect("lock: lie_down's bones were outside", true, excess(strict, stillPose(rig, clip, time), rig.node(bones[0])) > 5);
+        expect("lock: locked from lie_down, then stopped: all within", " 0.0 0.0 0.0", after.toString());
+        NpcAnimator b = new NpcAnimator(rig, new ArrayList<>(Arrays.asList(NpcMotion.REST)));
+        b.limits(parse(rig));
+        b.step(1 / 30.0);
+        a.run("unlock all");
+        expect("save: playing the saved pose", true, a.run("play pose:lying fade 0").ok);
+        for (int i = 0; i < 3; i++) {
+            a.step(1 / 30.0);
+        }
+        StringBuilder saved = new StringBuilder();
+        for (String bone : bones) {
+            saved.append(' ').append(f1(excess(strict, a.shown(), rig.node(bone))));
+        }
+        expect("save: the saved pose from lie_down is within", " 0.0 0.0 0.0", saved.toString());
+    }
+
+    private static NpcPose stillPose(GlbRig rig, GlbClip clip, double time) {
+        NpcPose pose = new NpcPose(rig);
+        clip.pose(time, pose);
+        return pose;
     }
 
     private static void expect(String what, Object want, Object got) {

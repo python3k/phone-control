@@ -14,7 +14,9 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 // AI or the user set: joint poses, locks, look-at (the eyes lead, the neck and head take what lies beyond their reach),
 // reach (NpcIk), expression weights, the automatic blink, then the pose corrective morphs
 // (NpcCorrectives) - each fading in and out over its fade time, the poses and aims kept within the joint limits
-// (NpcLimits). Commands are text lines (run), answered with JSON text; changes to the layers can be undone and redone,
+// (NpcLimits; a bone a clip left outside them keeps that excess when taken over, no more, so nothing snaps; a pose
+// fading out to the clip is not held; locks and saved poses keep only what is within). Commands are text lines (run),
+// answered with JSON text; changes to the layers can be undone and redone,
 // reset clears them (itself undoable) and hands every limb back to the clip. Not thread safe by itself: other threads
 // hand work in through submit, and the GL thread runs it at the start of each step. Positions in commands are in the
 // figure's frame: origin between the feet, +y up, +z the way the figure faces, +x its left, 1 = the figure's height.
@@ -307,7 +309,10 @@ final class NpcAnimator implements NpcPlayer.Driver {
             Layer layer = entry.getValue();
             float[] target = {(float) layer.shown[0], (float) layer.shown[1], (float) layer.shown[2], (float) layer.shown[3]};
             NpcPose.slerp(pose.r, n * 4, target, 0, (float) layer.strength, pose.r, n * 4);
-            limits.clamp(pose, n);
+            // A layer fading out hands the bone back to the clip (trusted): not held within the limits on the way.
+            if (!layer.leaving) {
+                limits.clamp(pose, n);
+            }
         }
         for (Map.Entry<Integer, double[]> entry : locks.entrySet()) {
             for (int i = 0; i < 4; i++) {
@@ -511,8 +516,10 @@ final class NpcAnimator implements NpcPlayer.Driver {
         int[] bones = new int[chain.size()];
         for (int i = 0; i < bones.length; i++) {
             bones[i] = chain.get(i);
+            soften(shown, bones[i]);
             hold(bones[i], shown.rotation(bones[i]));
         }
+        soften(shown, node);
         hold(node, shown.rotation(node));
         grabs.put(finger, new Grab(node, bones, target));
         publishGrabs();
@@ -534,6 +541,16 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     boolean dragging() {
         return !grabs.isEmpty();
+    }
+
+    // The bones something takes over now keep what they lie beyond their limits in this pose, no more (no snap back).
+    private void soften(NpcPose from, int... nodes) {
+        if (nodes == null) {
+            return;
+        }
+        for (int n : nodes) {
+            limits.soften(from, n);
+        }
     }
 
     // A joint pose at full strength at once.
@@ -843,6 +860,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
         double weight = number(w, "weight", 1);
         remember();
+        soften(shown, headChain);
         lookCamera = camera;
         if (look == null) {
             look = new Layer(target, fade);
@@ -891,6 +909,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
         double[] target = euler(node, parse(w[2], "rx"), parse(w[3], "ry"), parse(w[4], "rz"));
         remember();
+        soften(shown, node);
         Layer layer = poses.get(node);
         if (layer == null) {
             layer = new Layer(target, fade);
@@ -932,6 +951,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
         double[] target = glbPoint(new double[] {parse(w[2], "x"), parse(w[3], "y"), parse(w[4], "z")});
         remember();
+        soften(shown, arms[side]);
         if (reach[side] == null) {
             reach[side] = new Layer(target, fade);
         }
@@ -958,7 +978,13 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
         remember();
         if (lock) {
-            locks.put(node, shown.rotation(node));
+            // A lock lasts: it keeps only what a body can do, also when a clip holds the bone outside its limits.
+            NpcPose within = new NpcPose(rig);
+            within.set(shown);
+            if (!limits.fixed(node)) {
+                limits.clampStrict(within, node);
+            }
+            locks.put(node, within.rotation(node));
             locked[node] = true;
         } else {
             locks.remove(node);
@@ -1021,10 +1047,26 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     private void restore(Snapshot s) {
         poses.clear();
+        NpcPose restored = new NpcPose(rig);
+        restored.set(shown);
         for (Map.Entry<Integer, double[]> e : s.poses.entrySet()) {
             Layer layer = new Layer(e.getValue(), DEFAULT_FADE);
             layer.strength = 1;
             poses.put(e.getKey(), layer);
+            for (int i = 0; i < 4; i++) {
+                restored.r[e.getKey() * 4 + i] = (float) e.getValue()[i];
+            }
+        }
+        for (int node : s.poses.keySet()) {
+            soften(restored, node);
+        }
+        if (s.look != null) {
+            soften(shown, headChain);
+        }
+        for (int side = 0; side < 2; side++) {
+            if (s.reach[side] != null) {
+                soften(shown, arms[side]);
+            }
         }
         expressions.clear();
         for (Map.Entry<Integer, double[]> e : s.expressions.entrySet()) {
@@ -1088,6 +1130,13 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
         NpcPose copy = new NpcPose(rig);
         copy.set(shown);
+        // A saved pose is played later as a trusted clip: only what a body can do goes in (bones a clip held outside their
+        // limits are brought within; bones the table locks, such as the root and helper bones, are kept as they are).
+        for (int n = 0; n < rig.nodeCount(); n++) {
+            if (!limits.fixed(n)) {
+                limits.clampStrict(copy, n);
+            }
+        }
         saved.put(POSE_PREFIX + w[1], still(POSE_PREFIX + w[1], copy));
         return ok("\"saved\":" + quote(POSE_PREFIX + w[1]) + ",");
     }

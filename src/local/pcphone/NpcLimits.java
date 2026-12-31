@@ -15,7 +15,8 @@ import java.util.regex.Pattern;
 // The table's axes are in each bone's own rest frame (Blender's pose-bone rotation, which the skeleton test turned:
 // rom_pose.py), so a bone's turn from rest is rel = rest^-1 * local. That turn is split by swing-twist about the bone's
 // twist axis (the axis of its twist or rotation row, such as the forearm's own +Y or the tilted spine's rotation axis;
-// its own +Y without one) into a twist and a swing:
+// a row marked "twist": true names it whatever its direction, such as the foot's abduction about the shin; its own +Y
+// without one) into a twist and a swing (the foot thus a ball joint: a cone of four rows and a twist):
 //  - twist: rows along the twist axis give one signed range (none: no twist);
 //  - swing: each other row gives directions across the twist axis with how far the bone may swing that way from rest
 //    (max - bind along the row's axis; for the second row of a pair, such as extension after flexion, bind - min along
@@ -30,7 +31,8 @@ import java.util.regex.Pattern;
 // Once a table is read, a bone without any row is locked at its rest rotation (helper bones such as lowerleg02, the
 // pelvis bones); without a table (none) every bone is free. The hamstring rule lowers the hip's flexion limit while the
 // knee is straight; the arm-raise rule names how a raise of the upper arm is shared with the shoulder girdle (split).
-// Plain Java, no Android types.
+// A bone that is already outside its limits when something takes it over (soften) is not snapped back: it keeps that
+// excess, never more, shrinking as it comes back in (NpcSoftBounds). Plain Java, no Android types.
 final class NpcLimits {
 
     static final double SWING_EPS_DEG = 1e-3;
@@ -106,6 +108,7 @@ final class NpcLimits {
     private final int[] splitLead;
     private final Map<Integer, int[]> splitNodes = new LinkedHashMap<>();
     private final Map<Integer, double[]> splitShares = new LinkedHashMap<>();
+    private final NpcSoftBounds soft;
     final int rows;
 
     private NpcLimits(GlbRig rig, Joint[] joints, int rows) {
@@ -114,6 +117,7 @@ final class NpcLimits {
         this.rows = rows;
         this.hipOfKnee = new int[joints.length];
         this.splitLead = new int[joints.length];
+        this.soft = new NpcSoftBounds(joints.length);
         Arrays.fill(hipOfKnee, -1);
         Arrays.fill(splitLead, -1);
     }
@@ -167,7 +171,10 @@ final class NpcLimits {
             for (Map.Entry<String, Object> e : ((Map<String, Object>) row.get("axes")).entrySet()) {
                 int node = rig.node(e.getKey());
                 double[] axis = vector(e.getValue());
-                if (node >= 0 && axis != null && Math.abs(axis[1]) > best[node]) {
+                if (node >= 0 && axis != null && namedTwist(row)) {
+                    best[node] = Double.MAX_VALUE;
+                    along[node] = axis;
+                } else if (node >= 0 && axis != null && Math.abs(axis[1]) > best[node]) {
                     best[node] = Math.abs(axis[1]);
                     along[node] = axis[1] > 0 ? axis : negate(axis);
                 }
@@ -263,11 +270,20 @@ final class NpcLimits {
     }
 
     // A row that turns bones about their length: a twist about the own +Y, a rotation (hip, shoulder, spine, neck) or
-    // pronation; not the ankle's inversion, which the table gives as a single-bone swing about an oblique axis.
+    // pronation, or a row marked "twist": true (the foot's abduction); not the ankle's inversion, which the table gives as
+    // a single-bone swing about an oblique axis.
     private static boolean twistRow(Map<String, Object> row) {
+        if (namedTwist(row)) {
+            return true;
+        }
         String motion = String.valueOf(row.get("motion")).toLowerCase(Locale.ROOT);
         String note = String.valueOf(row.get("note")).toLowerCase(Locale.ROOT);
         return note.contains("own y") || motion.contains("rotation") || motion.contains("pronation") || motion.contains("supination");
+    }
+
+    // The row names the bone's twist axis itself ("twist": true), whatever its direction.
+    private static boolean namedTwist(Map<String, Object> row) {
+        return Boolean.TRUE.equals(row.get("twist"));
     }
 
     // b is the second row of a pair started by a: same side, joint and range (flexion, then extension).
@@ -316,9 +332,12 @@ final class NpcLimits {
         return out;
     }
 
-    // Fingers 2, 4 and 5 (fingerN-k.S) without swing rows of their own borrow finger 3's (finger3-k.S).
+    // Fingers 2, 4 and 5 (fingerN-k.S) without swing rows of their own borrow finger 3's (finger3-k.S), carried from
+    // finger 3's rest frame into their own through the rest pose's world turns (each phalanx sits turned differently, so
+    // the same numbers would bend the index finger sideways).
     private static void borrowFingers(GlbRig rig, List<List<Entry>> entries) {
         Pattern finger = Pattern.compile("(?i)finger([245])-(\\d)(\\..*)?");
+        NpcPose rest = new NpcPose(rig);
         for (int n = 0; n < rig.nodeCount(); n++) {
             Matcher m = finger.matcher(rig.names[n]);
             if (!m.matches()) {
@@ -328,16 +347,18 @@ final class NpcLimits {
             if (model < 0) {
                 continue;
             }
+            // model frame -> world -> this finger's frame
+            double[] carry = NpcPose.multiply(NpcPose.conjugate(rest.worldRotation(n)), rest.worldRotation(model));
             boolean hinged = false;
             for (Entry e : entries.get(n)) {
-                hinged |= !e.twist && NpcIk.dot(e.axis, entries.get(model).isEmpty() ? e.axis : entries.get(model).get(0).axis) > 0.5;
+                hinged |= !e.twist && NpcIk.dot(e.axis, entries.get(model).isEmpty() ? e.axis : NpcPose.rotate(carry, entries.get(model).get(0).axis)) > 0.5;
             }
             if (hinged) {
                 continue;
             }
             for (Entry e : entries.get(model)) {
                 if (!e.twist) {
-                    entries.get(n).add(e);
+                    entries.get(n).add(new Entry(NpcPose.rotate(carry, e.axis), e.lo, e.hi, false));
                 }
             }
         }
@@ -519,6 +540,10 @@ final class NpcLimits {
         return new double[] {-v[0], -v[1], -v[2]};
     }
 
+    private static double[] add(double[] a, double[] b) {
+        return new double[] {a[0] + b[0], a[1] + b[1], a[2] + b[2]};
+    }
+
     private static double[] scale(double[] v, double k) {
         return new double[] {v[0] * k, v[1] * k, v[2] * k};
     }
@@ -658,36 +683,107 @@ final class NpcLimits {
         return pa >= pb ? scale(da.axis, Math.min(pa, ma)) : scale(db.axis, Math.min(pb, mb));
     }
 
-    // The bone turned back within its limits (a locked bone back to rest). True when it had to be moved. A knee's hip is
-    // checked again too (the hamstring rule depends on the knee).
+    // The bone turned back within its limits (a locked bone back to rest), or within the excess it was allowed when it
+    // was taken over (soften), which shrinks as it comes back in. True when it had to be moved. A knee's hip is checked
+    // again too (the hamstring rule depends on the knee).
     boolean clamp(NpcPose pose, int node) {
         if (!limits(node)) {
             return false;
         }
-        boolean moved = clampOne(pose, node);
+        boolean moved = clampOne(pose, node, false);
         if (hipOfKnee[node] >= 0) {
-            clampOne(pose, hipOfKnee[node]);
+            clampOne(pose, hipOfKnee[node], false);
         }
         return moved;
     }
 
-    private boolean clampOne(NpcPose pose, int node) {
+    // The bone turned back within the table's limits themselves, whatever it was allowed (soften), and without changing
+    // those allowances: for a lock or a saved pose taken from a clip that lies outside (they last, so they keep only
+    // what a body can do). True when it had to be moved.
+    boolean clampStrict(NpcPose pose, int node) {
+        if (!limits(node)) {
+            return false;
+        }
+        boolean moved = clampOne(pose, node, true);
+        if (hipOfKnee[node] >= 0) {
+            clampOne(pose, hipOfKnee[node], true);
+        }
+        return moved;
+    }
+
+    // Something (a grab, pose, reach or look-at) takes the bone over in this pose: whatever it lies beyond its limits now
+    // stays allowed, no more, and only shrinks from here (NpcSoftBounds); the same for the bones that share its limits
+    // (the shoulder girdle of an upper arm, the hip of a knee).
+    void soften(NpcPose pose, int node) {
+        if (!limits(node)) {
+            return;
+        }
+        int[] group = splitNodes(node);
+        if (group == null) {
+            group = new int[] {node};
+        }
+        for (int n : group) {
+            softenOne(pose, n);
+        }
+        if (hipOfKnee[node] >= 0) {
+            softenOne(pose, hipOfKnee[node]);
+        }
+    }
+
+    private void softenOne(NpcPose pose, int node) {
         Joint joint = joints[node];
         double[] rest = rest(node);
         double[] q = pose.rotation(node);
         if (joint.locked()) {
-            double[] off = NpcPose.multiply(NpcPose.conjugate(rest), q);
-            double sin = Math.sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]);
-            if (Math.toDegrees(2 * Math.atan2(sin, Math.abs(off[3]))) < TOLERANCE_DEG) {
+            soft.start(node, fromRest(rest, q), 0, 0);
+            return;
+        }
+        double[] st = swingTwist(q, rest, joint.along);
+        double[] s = {st[0], st[1], st[2]};
+        soft.start(node, NpcIk.length(NpcIk.minus(s, limitSwing(pose, node, s))), joint.twistMin - st[3], st[3] - joint.twistMax);
+    }
+
+    // Degrees q is turned from rest.
+    private static double fromRest(double[] rest, double[] q) {
+        double[] off = NpcPose.multiply(NpcPose.conjugate(rest), q);
+        double sin = Math.sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]);
+        return Math.toDegrees(2 * Math.atan2(sin, Math.abs(off[3])));
+    }
+
+    private boolean clampOne(NpcPose pose, int node, boolean strict) {
+        Joint joint = joints[node];
+        double[] rest = rest(node);
+        double[] q = pose.rotation(node);
+        if (joint.locked()) {
+            double off = fromRest(rest, q);
+            double allowed = strict ? 0 : soft.allowed(node, NpcSoftBounds.SWING);
+            if (!strict) {
+                soft.settle(node, NpcSoftBounds.SWING, off);
+            }
+            if (off < allowed + TOLERANCE_DEG) {
                 return false;
             }
-            write(pose, node, rest);
+            double[] rel = NpcPose.multiply(NpcPose.conjugate(rest), q);
+            double[] axis = NpcTestMotion.unit(new double[] {rel[0], rel[1], rel[2]});
+            write(pose, node, axis == null || allowed <= 0 ? rest
+                : NpcPose.multiply(rest, NpcPose.axisAngle(rel[3] < 0 ? negate(axis) : axis, Math.toRadians(allowed))));
             return true;
         }
         double[] st = swingTwist(q, rest, joint.along);
         double[] s = {st[0], st[1], st[2]};
-        double twist = Math.max(joint.twistMin, Math.min(joint.twistMax, st[3]));
-        double[] limited = limitSwing(pose, node, s);
+        double low = joint.twistMin - (strict ? 0 : soft.allowed(node, NpcSoftBounds.TWIST_LOW));
+        double high = joint.twistMax + (strict ? 0 : soft.allowed(node, NpcSoftBounds.TWIST_HIGH));
+        double twist = Math.max(low, Math.min(high, st[3]));
+        double[] within = limitSwing(pose, node, s);
+        double[] out = NpcIk.minus(s, within);
+        double beyond = NpcIk.length(out);
+        double allowed = strict ? 0 : soft.allowed(node, NpcSoftBounds.SWING);
+        double[] limited = beyond <= allowed ? s : add(within, scale(out, allowed / beyond));
+        if (!strict) {
+            soft.settle(node, NpcSoftBounds.TWIST_LOW, joint.twistMin - twist);
+            soft.settle(node, NpcSoftBounds.TWIST_HIGH, twist - joint.twistMax);
+            soft.settle(node, NpcSoftBounds.SWING, Math.min(beyond, allowed));
+        }
         if (Math.abs(twist - st[3]) < TOLERANCE_DEG && NpcIk.length(NpcIk.minus(limited, s)) < TOLERANCE_DEG) {
             return false;
         }
