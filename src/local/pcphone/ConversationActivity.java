@@ -114,6 +114,9 @@ public class ConversationActivity extends Activity {
     // "Fix here" and the turn button: this far from the pane's top, below the zoom label (8 dp down, about 20 dp high).
     private static final int FIX_TOP_DP = 36;
     private static final String FIX_TEXT = "\u2713 Fix here";
+    // The undo, redo and reset row: this far above the pane's bottom, its buttons this far apart.
+    private static final int NPC_EDIT_BOTTOM_DP = 10;
+    private static final int NPC_EDIT_GAP_DP = 12;
     private static final long ZOOM_LABEL_MS = 900;
     // How near a figure the midpoint of a two-finger twist may be to turn it (FigureYaw), dp.
     private static final int YAW_MARGIN_DP = 48;
@@ -150,6 +153,11 @@ public class ConversationActivity extends Activity {
     private GlyphView fullscreenIcon;
     private final PaneFullscreen fullscreen = new PaneFullscreen();
     private TextView npcFix;
+    // Undo, redo and reset for the figure being adjusted, in a row at the pane's bottom centre while a figure is placed.
+    private LinearLayout npcEdits;
+    private View npcUndo;
+    private View npcRedo;
+    private View npcReset;
     // A press on the yellow turn handle (DrawingLayer.turnHandleAt): that figure, the press's x and its turn then.
     private long handleTurnId;
     private float handleTurnFromX;
@@ -981,8 +989,9 @@ public class ConversationActivity extends Activity {
         right.setMarginEnd(dp(12));
         cameraPane.addView(buttons, right);
         cameraPane.addView(npcTray(), npcTrayPlace());
-        cameraPane.addView(npcTrayText(), npcTextPlace(false));
+        cameraPane.addView(npcTrayText(), npcTextPlace(false, false));
         cameraPane.addView(npcFixButton(), npcFixPlace());
+        cameraPane.addView(npcEditRow(), npcEditPlace());
         cameraPane.addView(zoomLabel(), zoomLabelPlace());
         cameraPane.addView(arBadge(), arBadgePlace());
         return cameraPane;
@@ -1069,6 +1078,68 @@ public class ConversationActivity extends Activity {
 
     private void showNpcFix() {
         npcFix.setVisibility(NpcStage.shared.placing() ? View.VISIBLE : View.GONE);
+    }
+
+    // Undo and redo arrows and reset (mockup U3's arrows, back at the pane's bottom centre): they act on the figure being
+    // adjusted, the one with the yellow border, outline and placing dot (NpcStage.undo, redo, reset), and are greyed out
+    // when it has nothing to undo, to redo or to reset, or no figure is being adjusted.
+    private View npcEditRow() {
+        npcEdits = new LinearLayout(this);
+        npcEdits.setOrientation(LinearLayout.HORIZONTAL);
+        npcEdits.setGravity(Gravity.CENTER_VERTICAL);
+        npcEdits.setVisibility(View.GONE);
+        npcUndo = npcEditButton(GlyphView.Glyph.UNDO, "Undo the last change of the figure being adjusted", false);
+        npcUndo.setOnClickListener(view -> editFigure(NpcStage.shared.undo(), NpcStage.UNDONE_TEXT));
+        npcRedo = npcEditButton(GlyphView.Glyph.REDO, "Redo the change undone last", true);
+        npcRedo.setOnClickListener(view -> editFigure(NpcStage.shared.redo(), NpcStage.REDONE_TEXT));
+        npcReset = npcEditButton(GlyphView.Glyph.RESET, "Reset the figure being adjusted to how it was placed", true);
+        npcReset.setOnClickListener(view -> editFigure(NpcStage.shared.reset(), NpcStage.RESET_TEXT));
+        return npcEdits;
+    }
+
+    private View npcEditButton(GlyphView.Glyph glyph, String description, boolean gap) {
+        GlyphView icon = new GlyphView(this);
+        icon.setGlyph(glyph);
+        View button = roundButton(icon, description);
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(TOUCH_TARGET_DP));
+        if (gap) {
+            place.setMarginStart(dp(NPC_EDIT_GAP_DP));
+        }
+        npcEdits.addView(button, place);
+        return button;
+    }
+
+    // At the bottom centre, kept clear of the button column on the right and, by the same margin, of the figure list on
+    // the left (as Fix here at the top); the tray's message chip moves up above it while it shows.
+    private FrameLayout.LayoutParams npcEditPlace() {
+        FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        place.gravity = Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM;
+        place.bottomMargin = dp(NPC_EDIT_BOTTOM_DP);
+        place.setMarginStart(dp(12 + PANE_BUTTON_DP + 12));
+        place.setMarginEnd(dp(12 + PANE_BUTTON_DP + 12));
+        return place;
+    }
+
+    // The row shows while a figure is placed; each button is greyed out when it would do nothing.
+    private void showNpcEdits() {
+        NpcStage stage = NpcStage.shared;
+        npcEdits.setVisibility(stage.placedCount() > 0 ? View.VISIBLE : View.GONE);
+        showEditButton(npcUndo, stage.canUndoNow());
+        showEditButton(npcRedo, stage.canRedoNow());
+        showEditButton(npcReset, stage.canResetNow());
+    }
+
+    private void showEditButton(View button, boolean enabled) {
+        button.setEnabled(enabled);
+        button.setAlpha(enabled ? 1f : DISABLED_ALPHA);
+    }
+
+    // "Undone", "Redone" or "Back as it was placed" in the tray's message chip for TRAY_NOTE_MS.
+    private void editFigure(boolean done, String note) {
+        if (done) {
+            cameraDrawing.invalidate();
+            flashTrayNote(note);
+        }
     }
 
     // A small transient label at the pane's top centre while pinching: the zoom, or the figure's height and lean.
@@ -1389,6 +1460,9 @@ public class ConversationActivity extends Activity {
         for (int i = 0; i < paneButtons.getChildCount(); i++) {
             paneButtons.getChildAt(i).animate().rotation(iconsTurned).setDuration(ICON_TURN_MS).start();
         }
+        for (int i = 0; i < npcEdits.getChildCount(); i++) {
+            npcEdits.getChildAt(i).animate().rotation(iconsTurned).setDuration(ICON_TURN_MS).start();
+        }
     }
 
     // Full screen is only a layout change: the same pane, camera feed, AR session and figures, at the whole screen's size.
@@ -1465,12 +1539,12 @@ public class ConversationActivity extends Activity {
         return npcText;
     }
 
-    private FrameLayout.LayoutParams npcTextPlace(boolean besideList) {
+    private FrameLayout.LayoutParams npcTextPlace(boolean besideList, boolean aboveEdits) {
         FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         place.gravity = Gravity.START | Gravity.BOTTOM;
         place.setMarginStart(besideList ? npcListRight() + dp(6) : dp(12));
         place.setMarginEnd(dp(12 + PANE_BUTTON_DP + 12));
-        place.bottomMargin = dp(12);
+        place.bottomMargin = aboveEdits ? dp(NPC_EDIT_BOTTOM_DP + TOUCH_TARGET_DP + 8) : dp(12);
         return place;
     }
 
@@ -1653,7 +1727,8 @@ public class ConversationActivity extends Activity {
         npcText.setText(message);
         npcText.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
         FrameLayout.LayoutParams textPlace = (FrameLayout.LayoutParams) npcText.getLayoutParams();
-        FrameLayout.LayoutParams wanted = npcTextPlace(listed);
+        showNpcEdits();
+        FrameLayout.LayoutParams wanted = npcTextPlace(listed, npcEdits.getVisibility() == View.VISIBLE);
         if (textPlace.getMarginStart() != wanted.getMarginStart() || textPlace.bottomMargin != wanted.bottomMargin) {
             npcText.setLayoutParams(wanted);
         }
