@@ -8,13 +8,18 @@ import android.opengl.GLUtils;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 
 // Draws a rigged GLB (NpcGlMesh) with OpenGL ES 3 on the GL thread of the animated view (NpcView): skinning in the
 // vertex shader from a palette of joint matrices in a float texture (PALETTE_UNIT, four texels per matrix, one row per
 // entry, so 163 joints and more fit without the uniform limits), morph target offsets from a second float texture
 // (MORPH_UNIT) weighted per frame, then MeshRaster's soft two-sided light (MeshLive's, ported to GLSL ES 3.00) and the
-// material's picture (TEXTURE_UNIT, mipmapped). Everything goes up once (upload) and is freed with release or when the
+// material's picture (TEXTURE_UNIT, mipmapped) with the material's alpha as glTF says (OPAQUE ignores it, MASK cuts
+// below alphaCutoff, BLEND groups go in a second pass after the solid ones, back to front by their centres, depth
+// tested but not written; pictures with alpha come unpremultiplied and go up as they are). Everything goes up once (upload) and is freed with release or when the
 // context goes; a failure is thrown as an IllegalStateException with the reason, so the view can fall back to the
 // processor's pictures.
 final class NpcGlRenderer {
@@ -78,15 +83,18 @@ final class NpcGlRenderer {
         + "precision mediump float;\n"
         + "uniform sampler2D u_texture;\n"
         + "uniform float u_textured;\n"
+        + "uniform int u_alphaMode;\n"
+        + "uniform float u_alphaCutoff;\n"
+        + "uniform float u_alpha;\n"
         + "in vec2 v_uv;\n"
         + "in vec3 v_colour;\n"
         + "out vec4 fragColour;\n"
         + "void main() {\n"
-        + "  vec3 colour = v_colour;\n"
-        + "  if (u_textured > 0.5) {\n"
-        + "    colour *= texture(u_texture, v_uv).rgb;\n"
-        + "  }\n"
-        + "  fragColour = vec4(min(colour, vec3(1.0)), 1.0);\n"
+        + "  vec4 texel = u_textured > 0.5 ? texture(u_texture, v_uv) : vec4(1.0);\n"
+        + "  vec3 colour = v_colour * texel.rgb;\n"
+        + "  float alpha = u_alpha * texel.a;\n"
+        + "  if (u_alphaMode == " + GlbModel.ALPHA_MASK + " && alpha < u_alphaCutoff) discard;\n"
+        + "  fragColour = vec4(min(colour, vec3(1.0)), u_alphaMode == " + GlbModel.ALPHA_BLEND + " ? alpha : 1.0);\n"
         + "}\n";
 
     private int program;
@@ -95,6 +103,11 @@ final class NpcGlRenderer {
     private int[] indexBuffers = new int[0];
     private int[] indexCounts = new int[0];
     private int[] groupImages = new int[0];
+    private int[] groupAlphaModes = new int[0];
+    private float[] groupCutoffs = new float[0];
+    private float[] groupAlphas = new float[0];
+    private float[] groupCentres = new float[0];
+    private Integer[] blendOrder = new Integer[0];
     private int[] textures = new int[0];
     private int paletteTexture;
     private int morphTexture;
@@ -108,6 +121,9 @@ final class NpcGlRenderer {
     private int uLight;
     private int uShade;
     private int uTextured;
+    private int uAlphaMode;
+    private int uAlphaCutoff;
+    private int uAlpha;
     private int uMorphCount;
     private int uMorphWeight;
     long textureBytes;
@@ -130,6 +146,9 @@ final class NpcGlRenderer {
         uLight = GLES20.glGetUniformLocation(program, "u_lightDirection");
         uShade = GLES20.glGetUniformLocation(program, "u_shade");
         uTextured = GLES20.glGetUniformLocation(program, "u_textured");
+        uAlphaMode = GLES20.glGetUniformLocation(program, "u_alphaMode");
+        uAlphaCutoff = GLES20.glGetUniformLocation(program, "u_alphaCutoff");
+        uAlpha = GLES20.glGetUniformLocation(program, "u_alpha");
         uMorphCount = GLES20.glGetUniformLocation(program, "u_morphCount");
         uMorphWeight = GLES20.glGetUniformLocation(program, "u_morphWeight");
         clearErrors();
@@ -158,6 +177,10 @@ final class NpcGlRenderer {
         indexBuffers = new int[groups];
         indexCounts = new int[groups];
         groupImages = new int[groups];
+        groupAlphaModes = new int[groups];
+        groupCutoffs = new float[groups];
+        groupAlphas = new float[groups];
+        groupCentres = mesh.groupCentres;
         GLES20.glGenBuffers(groups, indexBuffers, 0);
         bufferBytes = mesh.vertices.capacity();
         for (int g = 0; g < groups; g++) {
@@ -168,7 +191,18 @@ final class NpcGlRenderer {
             bufferBytes += indexCounts[g] * 4L;
             int material = mesh.groupMaterials[g];
             groupImages[g] = material >= 0 && material < model.materials.size() && model.mesh.textured() ? model.materials.get(material).image : -1;
+            GlbModel.Material m = material >= 0 && material < model.materials.size() ? model.materials.get(material) : null;
+            groupAlphaModes[g] = m == null ? GlbModel.ALPHA_OPAQUE : m.alphaMode;
+            groupCutoffs[g] = m == null ? 0.5f : m.alphaCutoff;
+            groupAlphas[g] = m == null ? 1f : m.baseColour[3];
         }
+        List<Integer> blended = new ArrayList<>();
+        for (int g = 0; g < groups; g++) {
+            if (groupAlphaModes[g] == GlbModel.ALPHA_BLEND) {
+                blended.add(g);
+            }
+        }
+        blendOrder = blended.toArray(new Integer[0]);
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
         check("buffers");
         paletteRows = Math.max(1, paletteSize);
@@ -218,7 +252,16 @@ final class NpcGlRenderer {
                 throw new IllegalStateException("picture " + image + " not decoded");
             }
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[image]);
-            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, picture, 0);
+            if (picture.hasAlpha() && !picture.isPremultiplied() && picture.getConfig() == Bitmap.Config.ARGB_8888) {
+                // As decoded, not premultiplied: the bytes are R, G, B, A per texel.
+                ByteBuffer texels = ByteBuffer.allocateDirect(picture.getByteCount()).order(ByteOrder.nativeOrder());
+                picture.copyPixelsToBuffer(texels);
+                texels.position(0);
+                GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, picture.getWidth(), picture.getHeight(), 0, GLES20.GL_RGBA,
+                    GLES20.GL_UNSIGNED_BYTE, texels);
+            } else {
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, picture, 0);
+            }
             textureBytes += 4L * picture.getWidth() * picture.getHeight() * 4 / 3;
             picture.recycle();
             GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
@@ -277,15 +320,49 @@ final class NpcGlRenderer {
         GLES30.glBindVertexArray(vertexArray);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + TEXTURE_UNIT);
         for (int g = 0; g < indexBuffers.length; g++) {
-            int image = groupImages[g];
-            boolean textured = image >= 0 && image < textures.length && textures[image] != 0;
-            GLES20.glUniform1f(uTextured, textured ? 1f : 0f);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textured ? textures[image] : 0);
-            GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, indexBuffers[g]);
-            GLES20.glDrawElements(GLES20.GL_TRIANGLES, indexCounts[g], GLES20.GL_UNSIGNED_INT, 0);
+            if (groupAlphaModes[g] != GlbModel.ALPHA_BLEND) {
+                drawGroup(g);
+            }
+        }
+        if (blendOrder.length > 0) {
+            sortBackToFront(blendOrder, groupCentres, mvp);
+            GLES20.glEnable(GLES20.GL_BLEND);
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+            GLES20.glDepthMask(false);
+            for (int g : blendOrder) {
+                drawGroup(g);
+            }
+            GLES20.glDepthMask(true);
+            GLES20.glDisable(GLES20.GL_BLEND);
         }
         GLES30.glBindVertexArray(0);
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
+    }
+
+    private void drawGroup(int g) {
+        int image = groupImages[g];
+        boolean textured = image >= 0 && image < textures.length && textures[image] != 0;
+        GLES20.glUniform1f(uTextured, textured ? 1f : 0f);
+        GLES20.glUniform1i(uAlphaMode, groupAlphaModes[g]);
+        GLES20.glUniform1f(uAlphaCutoff, groupCutoffs[g]);
+        GLES20.glUniform1f(uAlpha, groupAlphas[g]);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textured ? textures[image] : 0);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, indexBuffers[g]);
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, indexCounts[g], GLES20.GL_UNSIGNED_INT, 0);
+    }
+
+    // The groups ordered farthest first: by the clip-space depth (z / w) of their rest centres through mvp.
+    static void sortBackToFront(Integer[] groups, float[] centres, float[] mvp) {
+        Arrays.sort(groups, (a, b) -> Double.compare(depth(centres, b, mvp), depth(centres, a, mvp)));
+    }
+
+    static double depth(float[] centres, int g, float[] m) {
+        double x = centres[g * 3];
+        double y = centres[g * 3 + 1];
+        double z = centres[g * 3 + 2];
+        double cz = m[2] * x + m[6] * y + m[10] * z + m[14];
+        double cw = m[3] * x + m[7] * y + m[11] * z + m[15];
+        return Math.abs(cw) < 1e-9 ? cz : cz / cw;
     }
 
     void release() {

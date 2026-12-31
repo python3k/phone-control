@@ -758,7 +758,9 @@ final class GlbReader {
                 wrapT = integer(sampler, "wrapT", GlbModel.WRAP_REPEAT);
             }
         }
-        return new GlbModel.Material(image, factor, unlit, wrapS, wrapT);
+        Object cutoff = material.get("alphaCutoff");
+        return new GlbModel.Material(image, factor, unlit, wrapS, wrapT, GlbModel.alphaMode(material.get("alphaMode")),
+            cutoff instanceof Double ? ((Double) cutoff).floatValue() : 0.5f);
     }
 
     private int textureSet(int materialIndex) throws MeshFileException {

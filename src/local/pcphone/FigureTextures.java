@@ -68,6 +68,12 @@ final class FigureTextures {
     // The picture with its longer side at most maxPx: decoded at the largest inSampleSize that keeps it at least that
     // large, then scaled down the rest of the way. Null when it is not a picture BitmapFactory reads.
     static Bitmap decode(byte[] bytes, int maxPx) {
+        return decode(bytes, maxPx, true);
+    }
+
+    // premultiplied false keeps the colour of see-through texels as stored (the GPU viewer blends and cuts by alpha
+    // itself; premultiplied, a texel with alpha 0 turns black, as the eyes' picture did).
+    static Bitmap decode(byte[] bytes, int maxPx, boolean premultiplied) {
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
@@ -77,8 +83,14 @@ final class FigureTextures {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inSampleSize = MeshTexels.sampleSize(bounds.outWidth, bounds.outHeight, maxPx);
         options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        options.inPremultiplied = premultiplied;
         Bitmap decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
-        return decoded == null ? null : scaled(decoded, maxPx);
+        if (decoded == null) {
+            return null;
+        }
+        // Scaling draws through a canvas, which premultiplies: a see-through picture kept as decoded stays as decoded,
+        // at most twice maxPx (inSampleSize already halved it as far as that keeps maxPx).
+        return !premultiplied && decoded.hasAlpha() ? decoded : scaled(decoded, maxPx);
     }
 
     // The bitmap itself when it fits maxPx, else a smaller copy (the original is recycled).

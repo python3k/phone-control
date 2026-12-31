@@ -11,7 +11,8 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 
 // The one owner of an open NPC's animation state, shared by the AI (the protocol's npc lines, NpcAnimCommand) and later
 // the user's touch controls: the player (clips, crossfades, a blend layer) and, on top of it every frame, the layers the
-// AI or the user set: joint poses, locks, look-at, reach (NpcIk), expression weights, then the pose corrective morphs
+// AI or the user set: joint poses, locks, look-at (the eyes lead, the neck and head take what lies beyond their reach),
+// reach (NpcIk), expression weights, the automatic blink, then the pose corrective morphs
 // (NpcCorrectives) - each fading in and out over its fade time, the poses and aims kept within the joint limits
 // (NpcLimits). Commands are text lines (run), answered with JSON text; changes to the layers can be undone and redone,
 // reset clears them (itself undoable) and hands every limb back to the clip. Not thread safe by itself: other threads
@@ -135,9 +136,15 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
     }
     private NpcCorrectives correctives;
+    private final int[] blinkMorphs;
+    private boolean blinkOn = true;
+    private double blinkPhase = -1;
+    private double blinkWait;
+    private java.util.Random random = new java.util.Random();
     private float[] figureToGlb = GlbReader.identity();
     private double[] cameraGlb = {0, 0, 1};
     private final int[] headChain;
+    private final int[] eyes;
     private final int[][] arms = new int[2][];
     private final double[] headFront;
     private String fps = "";
@@ -152,9 +159,22 @@ final class NpcAnimator implements NpcPlayer.Driver {
         this.limits = NpcLimits.none(rig);
         player.driver(this);
         headChain = chain(rig, new String[][] {{"neck01", "mixamorig:neck", "neck"}, {"neck02"}, {"neck03"}, {"head", "mixamorig:head"}});
+        eyes = chain(rig, new String[][] {{"eye.L", "eye.l", "mixamorig:lefteye", "lefteye", "eye_l"}, {"eye.R", "eye.r", "mixamorig:righteye", "righteye", "eye_r"}});
         arms[0] = arm(rig, "l", "left");
         arms[1] = arm(rig, "r", "right");
         headFront = new double[] {0, 0, 1};
+        List<Integer> blinks = new ArrayList<>();
+        for (String name : new String[] {"blink_L", "blink_R"}) {
+            int m = morph(name);
+            if (m >= 0) {
+                blinks.add(m);
+            }
+        }
+        blinkMorphs = new int[blinks.size()];
+        for (int i = 0; i < blinkMorphs.length; i++) {
+            blinkMorphs[i] = blinks.get(i);
+        }
+        blinkWait = nextBlinkWait();
         base = NpcPoseGestures.base(rig);
         trunk = new boolean[rig.nodeCount()];
         for (int n = headChain.length == 0 ? -1 : headChain[headChain.length - 1]; n >= 0 && !base[n]; n = rig.parents[n]) {
@@ -235,6 +255,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
             work.run();
         }
         seconds += dt;
+        advanceBlink(dt);
         advance(poses, dt);
         advance(expressions, dt);
         if (look != null) {
@@ -263,7 +284,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     // Something changes over time: a motion, a fade going on, or a live aim (look-at the camera follows the view).
     boolean moving() {
-        if (player.moving() || !grabs.isEmpty() || look != null || reach[0] != null || reach[1] != null) {
+        if (player.moving() || !grabs.isEmpty() || look != null || reach[0] != null || reach[1] != null || blinkPhase >= 0) {
             return true;
         }
         for (Layer layer : poses.values()) {
@@ -298,7 +319,9 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
         if (look != null && headChain.length > 0) {
             double[] target = lookCamera ? cameraPoint(pose) : look.shown;
-            NpcIk.aim(pose, headChain, frontOf(pose, headChain[headChain.length - 1]), target, look.strength, limits, locked);
+            int head = headChain[headChain.length - 1];
+            NpcIk.aim(pose, headChain, frontOf(pose, head), headTarget(pose, head, target), look.strength, limits, locked);
+            aimEyes(pose, target, look.strength);
         }
         for (int side = 0; side < 2; side++) {
             if (reach[side] != null && arms[side] != null) {
@@ -315,7 +338,158 @@ final class NpcAnimator implements NpcPlayer.Driver {
             Layer layer = entry.getValue();
             pose.weights[m] = (float) (pose.weights[m] + (layer.shown[0] - pose.weights[m]) * layer.strength);
         }
+        blink(pose);
+        for (int m = 0; m < rig.morphLead.length && m < pose.weights.length; m++) {
+            if (rig.morphLead[m] != m) {
+                pose.weights[m] = pose.weights[rig.morphLead[m]];
+            }
+        }
         shown.set(pose);
+    }
+
+    // ---- the eyes lead the look ----
+
+    // How far the eyes turn from their rest before the neck and head take the rest of a look (degrees).
+    static final double EYE_YAW = 30;
+    static final double EYE_PITCH = 25;
+
+    // {yaw, pitch} (degrees) of direction d against a frame's front and up (both unit; right = up x front).
+    static double[] yawPitch(double[] d, double[] front, double[] up) {
+        double[] right = NpcTestMotion.cross(up, front);
+        double f = NpcIk.dot(d, front);
+        double r = NpcIk.dot(d, right);
+        return new double[] {Math.toDegrees(Math.atan2(r, f)), Math.toDegrees(Math.atan2(NpcIk.dot(d, up), Math.hypot(f, r)))};
+    }
+
+    // Where the neck and head aim: the target turned back towards the head's front by as much as the eyes can turn on
+    // their own (the target itself without eyes), so the head takes only what lies beyond the eyes' reach.
+    private double[] headTarget(NpcPose pose, int head, double[] target) {
+        if (eyes.length == 0) {
+            return target;
+        }
+        float[] world = rig.worlds(pose, new float[rig.nodeCount() * 16]);
+        double[] at = NpcIk.position(world, head);
+        double[] towards = NpcIk.minus(target, at);
+        double distance = NpcIk.length(towards);
+        double[] d = NpcTestMotion.unit(towards);
+        if (d == null) {
+            return target;
+        }
+        double[] turn = pose.worldRotation(head);
+        double[] restTurn = new NpcPose(rig).worldRotation(head);
+        double[] front = NpcTestMotion.unit(NpcPose.rotate(turn, NpcPose.rotate(NpcPose.conjugate(restTurn), glbDirection(headFront))));
+        double[] up = NpcTestMotion.unit(NpcPose.rotate(turn, NpcPose.rotate(NpcPose.conjugate(restTurn), glbDirection(new double[] {0, 1, 0}))));
+        double[] yp = yawPitch(d, front, up);
+        double full = Math.hypot(yp[0], yp[1]);
+        double beyond = Math.hypot(Math.max(0, Math.abs(yp[0]) - EYE_YAW), Math.max(0, Math.abs(yp[1]) - EYE_PITCH));
+        double[] spin = NpcIk.fromTo(front, d);
+        if (full < 1e-6 || spin == null) {
+            return target;
+        }
+        double[] aimed = NpcPose.rotate(NpcPose.axisAngle(new double[] {spin[0], spin[1], spin[2]}, spin[3] * Math.min(1, beyond / full)), front);
+        return new double[] {at[0] + aimed[0] * distance, at[1] + aimed[1] * distance, at[2] + aimed[2] * distance};
+    }
+
+    // Each eye turned towards the target within EYE_YAW and EYE_PITCH of its rest (as seen from its parent), blended in
+    // by weight. A locked eye stays.
+    private void aimEyes(NpcPose pose, double[] target, double weight) {
+        float[] world = rig.worlds(pose, new float[rig.nodeCount() * 16]);
+        NpcPose rest = new NpcPose(rig);
+        for (int eye : eyes) {
+            int parent = rig.parents[eye];
+            if (locked[eye] || parent < 0) {
+                continue;
+            }
+            double[] d = NpcTestMotion.unit(NpcIk.minus(target, NpcIk.position(world, eye)));
+            if (d == null) {
+                continue;
+            }
+            double[] restParent = NpcPose.conjugate(rest.worldRotation(parent));
+            double[] front = NpcTestMotion.unit(NpcPose.rotate(restParent, glbDirection(headFront)));
+            double[] up = NpcTestMotion.unit(NpcPose.rotate(restParent, glbDirection(new double[] {0, 1, 0})));
+            double[] local = NpcPose.rotate(NpcPose.conjugate(pose.worldRotation(parent)), d);
+            double[] yp = yawPitch(local, front, up);
+            double yaw = Math.toRadians(Math.max(-EYE_YAW, Math.min(EYE_YAW, yp[0])));
+            double pitch = Math.toRadians(Math.max(-EYE_PITCH, Math.min(EYE_PITCH, yp[1])));
+            double[] right = NpcTestMotion.cross(up, front);
+            double[] dir = new double[3];
+            for (int k = 0; k < 3; k++) {
+                dir[k] = Math.cos(pitch) * (Math.cos(yaw) * front[k] + Math.sin(yaw) * right[k]) + Math.sin(pitch) * up[k];
+            }
+            double[] restEye = {rig.restR[eye * 4], rig.restR[eye * 4 + 1], rig.restR[eye * 4 + 2], rig.restR[eye * 4 + 3]};
+            double[] turn = NpcIk.fromTo(front, dir);
+            double[] aimed = turn == null ? restEye : NpcPose.multiply(NpcPose.axisAngle(new double[] {turn[0], turn[1], turn[2]}, turn[3]), restEye);
+            float[] wanted = {(float) aimed[0], (float) aimed[1], (float) aimed[2], (float) aimed[3]};
+            NpcPose.slerp(pose.r, eye * 4, wanted, 0, (float) weight, pose.r, eye * 4);
+        }
+    }
+
+    // ---- the automatic blink ----
+
+    // Every BLINK_MIN_S to BLINK_MAX_S at random the lids close over BLINK_CLOSE_S and open over BLINK_OPEN_S, now and
+    // then twice in a row, through the morphs blink_L and blink_R when the file has them; not while an expression sets
+    // one of them, nor after npc blink off.
+    static final double BLINK_MIN_S = 2;
+    static final double BLINK_MAX_S = 6;
+    static final double BLINK_CLOSE_S = 0.1;
+    static final double BLINK_OPEN_S = 0.15;
+    static final double DOUBLE_BLINK_CHANCE = 0.15;
+    static final double DOUBLE_BLINK_GAP_S = 0.12;
+
+    private void advanceBlink(double dt) {
+        if (blinkMorphs.length == 0) {
+            return;
+        }
+        if (blinkPhase >= 0) {
+            blinkPhase += dt;
+            if (blinkPhase >= BLINK_CLOSE_S + BLINK_OPEN_S) {
+                blinkPhase = -1;
+                blinkWait = random.nextDouble() < DOUBLE_BLINK_CHANCE ? DOUBLE_BLINK_GAP_S : nextBlinkWait();
+            }
+        } else if (blinkOn) {
+            blinkWait -= dt;
+            if (blinkWait <= 0) {
+                blinkPhase = 0;
+            }
+        }
+    }
+
+    private double nextBlinkWait() {
+        return BLINK_MIN_S + random.nextDouble() * (BLINK_MAX_S - BLINK_MIN_S);
+    }
+
+    // How far the lids are closed by the blink now, 0 to 1.
+    double blinkWeight() {
+        if (blinkPhase < 0 || !blinkOn) {
+            return 0;
+        }
+        return blinkPhase < BLINK_CLOSE_S ? blinkPhase / BLINK_CLOSE_S : Math.max(0, 1 - (blinkPhase - BLINK_CLOSE_S) / BLINK_OPEN_S);
+    }
+
+    private void blink(NpcPose pose) {
+        double w = blinkWeight();
+        if (w <= 0) {
+            return;
+        }
+        for (int m : blinkMorphs) {
+            if (expressions.containsKey(m)) {
+                return;
+            }
+        }
+        for (int m : blinkMorphs) {
+            pose.weights[m] = (float) Math.max(pose.weights[m], w);
+        }
+    }
+
+    // Seconds until the next blink starts (for a view that stops drawing while nothing moves), -1 for none to come.
+    double secondsToBlink() {
+        return blinkOn && blinkMorphs.length > 0 && blinkPhase < 0 ? Math.max(0, blinkWait) : -1;
+    }
+
+    // For tests: the blink's dice.
+    void random(java.util.Random random) {
+        this.random = random;
+        blinkWait = nextBlinkWait();
     }
 
     // ---- the user's drags ----
@@ -536,6 +710,12 @@ final class NpcAnimator implements NpcPlayer.Driver {
                     return pose(w);
                 case "reach":
                     return reach(w);
+                case "blink":
+                    if (w.length < 2 || (!"on".equals(w[1]) && !"off".equals(w[1]))) {
+                        return error("say npc blink on or npc blink off");
+                    }
+                    blinkOn = "on".equals(w[1]);
+                    return ok("");
                 case "lock":
                     return lock(w, true);
                 case "unlock":
@@ -560,7 +740,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     static final String USAGE = "say npc state, clips, expressions, joints [TEXT], play CLIP [loop|once] [speed S] [fade SEC], stop [fade SEC], "
         + "pause, resume, blend CLIP W|off, expression NAME W|off [fade SEC], look-at camera|X Y Z|off [weight W] [fade SEC], "
-        + "pose JOINT RX RY RZ|off|clear [fade SEC], reach left|right X Y Z|off [fade SEC], lock JOINT, unlock JOINT|all, reset, undo, redo, "
+        + "pose JOINT RX RY RZ|off|clear [fade SEC], reach left|right X Y Z|off [fade SEC], blink on|off, lock JOINT, unlock JOINT|all, reset, undo, redo, "
         + "save-pose NAME";
 
     private Result play(String[] w) {
@@ -1022,8 +1202,10 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     private String morphNames() {
         StringBuilder out = new StringBuilder();
-        for (GlbRig.Morph morph : rig.morphs) {
-            out.append(out.length() == 0 ? "" : ", ").append(morph.name);
+        for (int m = 0; m < rig.morphs.size(); m++) {
+            if (rig.morphLead[m] == m) {
+                out.append(out.length() == 0 ? "" : ", ").append(rig.morphs.get(m).name);
+            }
         }
         return out.length() == 0 ? "(none in this file)" : out.toString();
     }
@@ -1132,7 +1314,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
             first = false;
         }
         out.append("],\"limits_rows\":").append(limits.rows).append(",\"correctives\":").append(correctives == null ? 0 : correctives.count())
-            .append(",\"fps\":").append(quote(fps));
+            .append(",\"fps\":").append(quote(fps)).append(",\"blink\":").append(blinkOn).append(",\"blink_morphs\":").append(blinkMorphs.length);
         return out.toString();
     }
 
@@ -1150,7 +1332,10 @@ final class NpcAnimator implements NpcPlayer.Driver {
     String expressionsJson() {
         StringBuilder out = new StringBuilder("[");
         for (int m = 0; m < rig.morphs.size(); m++) {
-            out.append(m == 0 ? "" : ",").append("{\"name\":").append(quote(rig.morphs.get(m).name)).append(",\"weight\":").append(round(shown.weights[m]))
+            if (rig.morphLead[m] != m) {
+                continue;
+            }
+            out.append(out.length() == 1 ? "" : ",").append("{\"name\":").append(quote(rig.morphs.get(m).name)).append(",\"weight\":").append(round(shown.weights[m]))
                 .append(",\"driven\":").append(correctives != null && correctives.drives(m)).append('}');
         }
         return out.append(']').toString();

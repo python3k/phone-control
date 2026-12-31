@@ -23,7 +23,7 @@ final class NpcGlMesh {
     static final int WEIGHTS_OFFSET = 36;
     static final int VERTEX_OFFSET = 40;
     static final int MORPH_TEXTURE_WIDTH = 1024;
-    static final int MAX_MORPHS = 32;
+    static final int MAX_MORPHS = 64;
 
     final ByteBuffer vertices;
     final int vertexCount;
@@ -34,9 +34,12 @@ final class NpcGlMesh {
     // Per morph (up to MAX_MORPHS): start vertex, end vertex, first texel.
     final int[] morphRanges;
     final int morphCount;
+    // Per group: the centre of its vertices at rest (x, y, z), to draw see-through groups back to front.
+    final float[] groupCentres;
 
     private NpcGlMesh(ByteBuffer vertices, int vertexCount, IntBuffer[] groupIndices, int[] groupMaterials, FloatBuffer morphTexels,
-                      int morphRows, int[] morphRanges, int morphCount) {
+                      int morphRows, int[] morphRanges, int morphCount, float[] groupCentres) {
+        this.groupCentres = groupCentres;
         this.vertices = vertices;
         this.vertexCount = vertexCount;
         this.groupIndices = groupIndices;
@@ -77,8 +80,14 @@ final class NpcGlMesh {
         int groups = Math.max(1, mesh.groupCount());
         IntBuffer[] indices = new IntBuffer[groups];
         int[] materials = new int[groups];
+        float[] centres = new float[groups * 3];
         for (int g = 0; g < groups; g++) {
             int[] triangles = mesh.groupCount() == 0 ? mesh.triangles : mesh.groupTriangles(g);
+            for (int corner : triangles) {
+                for (int k = 0; k < 3; k++) {
+                    centres[g * 3 + k] += mesh.positions[corner * 3 + k] / Math.max(1, triangles.length);
+                }
+            }
             ByteBuffer bytes = ByteBuffer.allocateDirect(triangles.length * 4).order(ByteOrder.nativeOrder());
             IntBuffer list = bytes.asIntBuffer();
             list.put(triangles);
@@ -105,7 +114,7 @@ final class NpcGlMesh {
             }
         }
         deltas.position(0);
-        return new NpcGlMesh(v, count, indices, materials, deltas, rows, ranges, morphs);
+        return new NpcGlMesh(v, count, indices, materials, deltas, rows, ranges, morphs, centres);
     }
 
     // Four weights (summing to 1) as bytes that sum to exactly 255: rounded, the remainder given to the largest.

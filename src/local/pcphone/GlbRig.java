@@ -51,6 +51,9 @@ final class GlbRig {
     final int[] nodeMorphStart;
     final int[] nodeMorphCount;
     final List<GlbClip> clips;
+    // Per morph: the first morph of the same name (case aside) on any mesh, itself for the first; one weight by name
+    // drives every mesh that has that target (the eyelashes blink with the lids).
+    final int[] morphLead;
 
     GlbRig(String[] names, int[] parents, float[] restT, float[] restR, float[] restS, float[][] fixed, int[] paletteNodes,
            float[] paletteInverse, boolean[] rigid, int jointCount, short[] vertexJoints, float[] vertexWeights, float[] normals,
@@ -73,6 +76,16 @@ final class GlbRig {
         this.nodeMorphStart = nodeMorphStart;
         this.nodeMorphCount = nodeMorphCount;
         this.clips = clips;
+        this.morphLead = new int[morphs.size()];
+        for (int m = 0; m < morphLead.length; m++) {
+            morphLead[m] = m;
+            for (int k = 0; k < m; k++) {
+                if (morphs.get(k).name.equalsIgnoreCase(morphs.get(m).name)) {
+                    morphLead[m] = k;
+                    break;
+                }
+            }
+        }
         if (rigid != null) {
             float[] world = worlds(new NpcPose(this), new float[nodeCount() * 16]);
             for (int e = 0; e < paletteNodes.length; e++) {

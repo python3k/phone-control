@@ -180,7 +180,7 @@ final class NpcView extends GLSurfaceView {
             Bitmap[] pictures = new Bitmap[model.images.size()];
             int maxPx = Math.min(FigureTextureSettings.maxPx, 4096);
             for (int i = 0; i < pictures.length; i++) {
-                pictures[i] = FigureTextures.decode(model.images.get(i).bytes, maxPx);
+                pictures[i] = FigureTextures.decode(model.images.get(i).bytes, maxPx, false);
             }
             AppLog.info(String.format(Locale.ROOT, "npc gpu loaded vertices=%d triangles=%d nodes=%d palette=%d joints=%d morphs=%d clips=%d buffers_mb=%.1f load_ms=%d",
                 model.mesh.vertexCount(), model.mesh.triangleCount(), model.rig.nodeCount(), model.rig.paletteSize(), model.rig.jointCount,
@@ -226,6 +226,8 @@ final class NpcView extends GLSurfaceView {
     }
 
     // Draws continuously again (a command came in, or something started to move).
+    private final Runnable blinkWake = this::wake;
+
     void wake() {
         setRenderMode(RENDERMODE_CONTINUOUSLY);
         requestRender();
@@ -376,6 +378,12 @@ final class NpcView extends GLSurfaceView {
             }
             if (!model.animator.moving()) {
                 setRenderMode(RENDERMODE_WHEN_DIRTY);
+                // Still, but a blink is due: draw again then.
+                double blinkIn = model.animator.secondsToBlink();
+                removeCallbacks(blinkWake);
+                if (blinkIn >= 0) {
+                    postDelayed(blinkWake, (long) (blinkIn * 1000) + 10);
+                }
             }
         }
 
@@ -388,7 +396,7 @@ final class NpcView extends GLSurfaceView {
                         model.pictures[image] = null;
                         return ready;
                     }
-                    return FigureTextures.decode(model.model.images.get(image).bytes, Math.min(FigureTextureSettings.maxPx, 4096));
+                    return FigureTextures.decode(model.model.images.get(image).bytes, Math.min(FigureTextureSettings.maxPx, 4096), false);
                 }
 
                 @Override

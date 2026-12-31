@@ -9,7 +9,7 @@ import java.util.Map;
 // skeleton test's corrective_drivers.json): {drivers: [{morph, input, curve_deg_to_weight [[deg, weight], ...]}]}, the
 // curve linear and clamped at its ends. Inputs:
 //   swing_about_axis {bone, axis_local [x, y, z], bind_offset_deg}: bind_offset + the twist about the axis of the bone's
-//     rotation relative to its rest (rel = local * rest^-1, NpcLimits' convention);
+//     rotation relative to its rest in its own rest frame (rel = rest^-1 * local, as Blender's pose bones and NpcLimits);
 //   angle_between_axes {a: [bone, "+Y"], b: [bone, "-Y"]}: the angle in the model between two bones' own axes.
 // Drivers naming a morph or bone the figure does not have are left out (skipped counts them). Plain Java.
 final class NpcCorrectives implements NpcPlayer.Driver {
@@ -200,7 +200,7 @@ final class NpcCorrectives implements NpcPlayer.Driver {
             GlbRig rig = pose.rig;
             int n = driver.bone;
             double[] rest = {rig.restR[n * 4], rig.restR[n * 4 + 1], rig.restR[n * 4 + 2], rig.restR[n * 4 + 3]};
-            double[] rel = NpcPose.multiply(pose.rotation(n), NpcPose.conjugate(rest));
+            double[] rel = NpcPose.multiply(NpcPose.conjugate(rest), pose.rotation(n));
             return driver.bind + NpcLimits.twistDegrees(rel, driver.axis);
         }
         double[] a = direction(world, driver.bone, driver.axisA);
