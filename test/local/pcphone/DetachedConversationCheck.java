@@ -20,6 +20,7 @@ public final class DetachedConversationCheck {
         linkingTiesOnlyLaterMessages();
         linkIsRefusedWhenItCannotApply();
         renameAndDeleteWork();
+        anAcceptedSuggestionGivesWayToTheTabTitle();
         menuHasTheButtonAtTheTop();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
@@ -145,6 +146,76 @@ public final class DetachedConversationCheck {
         expect("deleted", SessionDirectory.ConversationDeleteResult.DELETED, directory.deleteConversationByUser("detached-d", 2));
         expect("gone", false, directory.known("detached-d"));
         expect("offline target falls back to the notes", SessionDirectory.OFFLINE_NOTES, directory.offlineTarget());
+    }
+
+    private static void anAcceptedSuggestionGivesWayToTheTabTitle() {
+        SessionDirectory accepted = new SessionDirectory(LEASE);
+        accepted.connectionOpened("tab-p", "PCPHONE", true, 1);
+        expect("the suggestion is shown while detached", "Conversation 1",
+            accepted.startDetached("detached-a", "Conversation 1", true, 2));
+        expect("marked as a suggestion", true, find(accepted.newestFirst(3), "detached-a").suggestedName);
+        SessionDirectory reloadedDetached = SessionDirectory.decode(accepted.encode(), LEASE);
+        SessionDirectory.Session stillDetached = find(reloadedDetached.newestFirst(3), "detached-a");
+        expect("a detached unlinked one still shows the suggestion after a restart", "Conversation 1", stillDetached.name);
+        expect("the mark survives a restart", true, stillDetached.suggestedName);
+        expect("linked", SessionDirectory.LinkResult.LINKED, reloadedDetached.linkByUser("detached-a", "tab-p", 4));
+        SessionDirectory.Session tab = find(reloadedDetached.newestFirst(5), "tab-p");
+        expect("an accepted suggestion gives way to the tab title", "PCPHONE", tab.name);
+        expect("not counted as the user's name", false, tab.userNamed);
+        expect("notifications use the tab title", "PCPHONE", reloadedDetached.nameOf("tab-p"));
+        reloadedDetached.connectionOpened("tab-p", "PCPHONE 2", true, 6);
+        expect("a later tab title still follows", "PCPHONE 2", reloadedDetached.nameOf("tab-p"));
+
+        SessionDirectory emptied = new SessionDirectory(LEASE);
+        emptied.connectionOpened("tab-q", "PCPHONE", true, 1);
+        emptied.startDetached("detached-e", "", 2);
+        emptied.linkByUser("detached-e", "tab-q", 3);
+        expect("an empty name is a suggestion too", "PCPHONE", emptied.nameOf("tab-q"));
+
+        SessionDirectory typed = new SessionDirectory(LEASE);
+        typed.connectionOpened("tab-t", "PCPHONE", true, 1);
+        typed.startDetached("detached-t", "Kitchen ideas", false, 2);
+        typed.linkByUser("detached-t", "tab-t", 3);
+        expect("a typed name is kept", "Kitchen ideas", typed.nameOf("tab-t"));
+        typed.connectionOpened("tab-t", "PCPHONE 2", true, 4);
+        expect("a typed name beats a later tab title", "Kitchen ideas", typed.nameOf("tab-t"));
+
+        SessionDirectory renamed = new SessionDirectory(LEASE);
+        renamed.connectionOpened("tab-r", "PCPHONE", true, 1);
+        renamed.startDetached("detached-r", "Conversation 1", true, 2);
+        expect("renamed", "Groceries", renamed.renameByUser("detached-r", "Groceries"));
+        expect("renaming clears the mark", false, find(renamed.newestFirst(3), "detached-r").suggestedName);
+        renamed.linkByUser("detached-r", "tab-r", 3);
+        expect("a renamed one keeps its name after the link", "Groceries", renamed.nameOf("tab-r"));
+        SessionDirectory renamedToSuggestion = new SessionDirectory(LEASE);
+        renamedToSuggestion.connectionOpened("tab-s", "PCPHONE", true, 1);
+        renamedToSuggestion.startDetached("detached-s", "Conversation 1", true, 2);
+        renamedToSuggestion.renameByUser("detached-s", "Conversation 7");
+        renamedToSuggestion.linkByUser("detached-s", "tab-s", 3);
+        expect("a name the user renamed to is kept, whatever it looks like", "Conversation 7",
+            renamedToSuggestion.nameOf("tab-s"));
+        SessionDirectory linkedThenRenamed = SessionDirectory.decode(reloadedDetached.encode(), LEASE);
+        linkedThenRenamed.renameByUser("tab-p", "Conversation 1");
+        expect("a tab renamed by the user later keeps that name", "Conversation 1", linkedThenRenamed.nameOf("tab-p"));
+
+        String oldFile = "S\ttab-o\tConversation 1\t5\nR\tPCPHONE\nL\t1\n"
+            + "S\ttab-k\tKitchen ideas\t5\nR\tPCPHONE\nL\t1\n"
+            + "S\ttab-u\tConversation 2\t5\nR\tbeta\n"
+            + "S\tdetached-x\tConversation 3\t5\n";
+        SessionDirectory old = SessionDirectory.decode(oldFile, LEASE);
+        expect("an old file's linked Conversation 1 shows the tab title", "PCPHONE", old.nameOf("tab-o"));
+        expect("and is no longer the user's name", false, find(old.newestFirst(6), "tab-o").userNamed);
+        expect("an old file's typed name is kept", "Kitchen ideas", old.nameOf("tab-k"));
+        expect("an old file's unlinked tab keeps its name", "Conversation 2", old.nameOf("tab-u"));
+        expect("an old file's detached one keeps its name", "Conversation 3", old.nameOf("detached-x"));
+        expect("the saved file stays readable by the same rule", "PCPHONE",
+            SessionDirectory.decode(old.encode(), LEASE).nameOf("tab-o"));
+
+        String page = read("src/local/pcphone/ConversationActivity.java");
+        expect("the page reports an unchanged suggestion", true,
+            page.contains(".putExtra(VoiceService.EXTRA_SUGGESTED, cleaned.isEmpty() || cleaned.equals(suggestion))"));
+        expect("the service passes it on", true, read("src/local/pcphone/VoiceService.java")
+            .contains("sessions.startDetached(sessionId, wanted, acceptedSuggestion, System.currentTimeMillis())"));
     }
 
     private static void menuHasTheButtonAtTheTop() {

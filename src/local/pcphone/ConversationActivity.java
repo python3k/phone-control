@@ -2270,7 +2270,10 @@ public class ConversationActivity extends Activity {
         pill.setColor(BUTTON_RED);
         pill.setCornerRadius(dp(24));
         button.setBackground(pill);
-        button.setOnClickListener(view -> NewConversationSheet.show(this, suggestedConversationName(), this::startDetached));
+        button.setOnClickListener(view -> {
+            String suggestion = suggestedConversationName();
+            NewConversationSheet.show(this, suggestion, name -> startDetached(name, suggestion));
+        });
         LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
         place.setMargins(dp(16), dp(4), dp(16), dp(8));
         button.setLayoutParams(place);
@@ -2285,8 +2288,10 @@ public class ConversationActivity extends Activity {
         return SessionDirectory.suggestedName(names);
     }
 
-    // The page picks the id, so the new conversation shows as soon as the service has it.
-    private void startDetached(String name) {
+    // The page picks the id, so the new conversation shows as soon as the service has it. A name left as the suggestion
+    // is marked so: the user did not choose it, and a tab it is linked to keeps its own title.
+    private void startDetached(String name, String suggestion) {
+        String cleaned = SessionDirectory.cleanName(name);
         String id = SessionDirectory.DETACHED_PREFIX + java.util.UUID.randomUUID().toString().substring(0, 8);
         startingDetachedId = id;
         viewedId = id;
@@ -2294,7 +2299,8 @@ public class ConversationActivity extends Activity {
         startForegroundService(new Intent(this, VoiceService.class)
             .setAction(VoiceService.ACTION_NEW_CONVERSATION)
             .putExtra(VoiceService.EXTRA_SESSION_ID, id)
-            .putExtra(VoiceService.EXTRA_NAME, name));
+            .putExtra(VoiceService.EXTRA_NAME, name)
+            .putExtra(VoiceService.EXTRA_SUGGESTED, cleaned.isEmpty() || cleaned.equals(suggestion)));
         slideMenu(false);
     }
 

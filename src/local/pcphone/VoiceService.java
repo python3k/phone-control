@@ -136,6 +136,7 @@ public class VoiceService extends Service {
     static final String EXTRA_TAB_ID = "tab";
     static final String EXTRA_THREAD = "thread";
     static final String EXTRA_NAME = "name";
+    static final String EXTRA_SUGGESTED = "suggested";
     static final String ONLY_THE_USER_CLEARS = "only the user can delete chat messages or clear the chat history, in the app";
     static final String EXTRA_SESSION_ID = "session";
     static final String EXTRA_MESSAGE_ID = "message";
@@ -357,7 +358,8 @@ public class VoiceService extends Service {
             deleteConversationForUser(intent.getStringExtra(EXTRA_SESSION_ID));
         }
         if (ACTION_NEW_CONVERSATION.equals(action)) {
-            startDetachedForUser(intent.getStringExtra(EXTRA_SESSION_ID), intent.getStringExtra(EXTRA_NAME));
+            startDetachedForUser(intent.getStringExtra(EXTRA_SESSION_ID), intent.getStringExtra(EXTRA_NAME),
+                intent.getBooleanExtra(EXTRA_SUGGESTED, false));
         }
         if (ACTION_LINK_CONVERSATION.equals(action)) {
             linkForUser(intent.getStringExtra(EXTRA_SESSION_ID), intent.getStringExtra(EXTRA_TAB_ID));
@@ -1377,8 +1379,8 @@ public class VoiceService extends Service {
     }
 
     // Reached only by the menu's New conversation, never by a socket command.
-    private void startDetachedForUser(String sessionId, String wanted) {
-        String name = sessions.startDetached(sessionId, wanted, System.currentTimeMillis());
+    private void startDetachedForUser(String sessionId, String wanted, boolean acceptedSuggestion) {
+        String name = sessions.startDetached(sessionId, wanted, acceptedSuggestion, System.currentTimeMillis());
         AppLog.info("new detached conversation by the user id=" + sessionId + (name == null ? ": refused" : ""));
         if (name == null) {
             return;

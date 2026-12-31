@@ -118,6 +118,9 @@ final class SessionDirectory {
         String name;
         String automaticName;
         boolean userNamed;
+        // A detached conversation still under the menu's suggested name ("Conversation N"), accepted unchanged: the user
+        // never chose it, so a tab it is linked to keeps its own title.
+        boolean suggestedName;
         long lastSeenMs;
         int openConnections;
         boolean green;
@@ -199,14 +202,27 @@ final class SessionDirectory {
     // Only the menu's New conversation calls this (never the local protocol). The page picks the id so it can show the
     // conversation at once; a name already in use gets a number. Returns the name given, null when the id is refused.
     String startDetached(String id, String wanted, long now) {
+        return startDetached(id, wanted, false, now);
+    }
+
+    // acceptedSuggestion: the page's prefilled suggestion was started unchanged. Such a name (or an empty one, which
+    // takes the suggestion) is remembered as not given by the user.
+    String startDetached(String id, String wanted, boolean acceptedSuggestion, long now) {
         if (id == null || !id.startsWith(DETACHED_PREFIX) || sessions.containsKey(id)) {
             return null;
         }
         String name = cleanName(wanted);
+        boolean suggested = acceptedSuggestion || name.isEmpty();
         name = uniqueName(name.isEmpty() ? suggestedName(names()) : name, names());
-        sessionFor(id, name, now);
+        sessionFor(id, name, now).suggestedName = suggested;
         offlinePick = id;
         return name;
+    }
+
+    // Conversations saved before the suggestion was remembered: a linked tab under exactly "Conversation N" got that
+    // name from an accepted suggestion.
+    static boolean looksSuggested(String name) {
+        return name != null && name.matches(SUGGESTED_NAME + " \\d+");
     }
 
     private List<String> names() {
@@ -274,7 +290,7 @@ final class SessionDirectory {
         to.messages.clear();
         to.messages.addAll(merged);
         dropOverTheCap(to.messages);
-        if (!to.userNamed) {
+        if (!to.userNamed && !from.suggestedName) {
             to.name = from.name;
             to.userNamed = !from.name.equals(to.automaticName);
         }
@@ -596,6 +612,7 @@ final class SessionDirectory {
         }
         String name = cleanName(wanted);
         session.userNamed = !name.isEmpty();
+        session.suggestedName = false;
         session.name = name.isEmpty() ? session.automaticName : name;
         return session.name;
     }
@@ -752,6 +769,7 @@ final class SessionDirectory {
             Session copy = new Session(session.id, session.name, session.lastSeenMs);
             copy.automaticName = session.automaticName;
             copy.userNamed = session.userNamed;
+            copy.suggestedName = session.suggestedName;
             copy.openConnections = session.openConnections;
             copy.green = green(session.id, now);
             copy.selected = session.id.equals(selectedId);
@@ -784,6 +802,9 @@ final class SessionDirectory {
             }
             if (session.linked) {
                 text.append("L\t1\n");
+            }
+            if (session.suggestedName) {
+                text.append("G\t1\n");
             }
             for (Message message : session.messages) {
                 text.append("M\t").append(message.atMs).append('\t').append(escape(message.from)).append('\t')
@@ -833,6 +854,8 @@ final class SessionDirectory {
                     current.userNamed = true;
                 } else if (fields[0].equals("L") && fields.length == 2 && current != null) {
                     current.linked = true;
+                } else if (fields[0].equals("G") && fields.length == 2 && current != null) {
+                    current.suggestedName = true;
                 } else if (fields[0].equals("M") && (fields.length == 8 || fields.length == 9) && current != null) {
                     current.messages.add(new Message(0, Long.parseLong(fields[1]), unescape(fields[2]), unescape(fields[7]),
                         fields[3].equals("1"), Long.parseLong(fields[6]), fields[4].equals("1"), fields[5].equals("1"),
@@ -867,7 +890,21 @@ final class SessionDirectory {
         }
         directory.numberUnnumberedMessages();
         directory.forgetOldPhraseIds();
+        directory.dropSuggestedNamesOfLinkedTabs();
         return directory;
+    }
+
+    // A linked tab never keeps a suggested name: it shows its own title (older builds stored the suggestion as the user's).
+    private void dropSuggestedNamesOfLinkedTabs() {
+        for (Session session : sessions.values()) {
+            if (session.linked && !detached(session.id) && session.userNamed && looksSuggested(session.name)) {
+                session.name = session.automaticName;
+                session.userNamed = false;
+            }
+            if (!detached(session.id)) {
+                session.suggestedName = false;
+            }
+        }
     }
 
     // A phrase id from an earlier run means nothing now: a later acknowledgement must not mark that message delivered.
