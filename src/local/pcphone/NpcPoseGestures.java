@@ -196,22 +196,23 @@ final class NpcPoseGestures {
     }
 
     // The part under (x, y), the near side first: of the joints and bones within the hit radius (a bone counts as its
-    // nearer end), the one nearest the viewer at that spot, leaving out those hidden behind the torso; -1 if none.
+    // nearer end) not hidden behind the torso, those within NEAR_SIDE of the nearest one's depth, and of them the one
+    // nearest the finger on screen (so the elbow under the finger beats a wrist beside it that is only a little nearer);
+    // -1 if none.
     int hit(float x, float y) {
         NpcScreen s = screen;
         if (s == null) {
             return -1;
         }
-        int best = -1;
-        double bestDepth = Double.MAX_VALUE;
+        List<double[]> found = new ArrayList<>();
         for (int n = 0; n < rig.nodeCount(); n++) {
             if (!grabbable[n]) {
                 continue;
             }
             float[] p = s.node(n);
-            if (Math.hypot(p[0] - x, p[1] - y) < hitPx && p[2] < bestDepth && !hidden(s, n, p[0], p[1], p[2])) {
-                bestDepth = p[2];
-                best = n;
+            double d = Math.hypot(p[0] - x, p[1] - y);
+            if (d < hitPx && !hidden(s, n, p[0], p[1], p[2])) {
+                found.add(new double[] {n, d, p[2]});
             }
             int parent = rig.parents[n];
             if (parent >= 0 && grabbable[parent]) {
@@ -225,14 +226,66 @@ final class NpcPoseGestures {
                     float sy = (float) (q[1] + t * vy);
                     float depth = (float) (q[2] + t * (p[2] - q[2]));
                     int end = t >= 0.5 ? n : parent;
-                    if (Math.hypot(sx - x, sy - y) < hitPx && depth < bestDepth - 1e-6 && !hidden(s, end, sx, sy, depth)) {
-                        bestDepth = depth;
-                        best = end;
+                    double ds = Math.hypot(sx - x, sy - y);
+                    if (ds < hitPx && !hidden(s, end, sx, sy, depth)) {
+                        found.add(new double[] {end, ds, depth});
                     }
                 }
             }
         }
+        return pick(s, found);
+    }
+
+    // How far behind the nearest candidate (in the figure's units, a share of the trunk's length) a part still counts as
+    // the near side.
+    static final double NEAR_SIDE = 0.25;
+
+    // Candidates {node, pixels from the finger, depth}: within the near-side tolerance of the nearest, the one nearest
+    // on screen; -1 for none.
+    private int pick(NpcScreen s, List<double[]> found) {
+        if (found.isEmpty()) {
+            return -1;
+        }
+        double nearest = Double.MAX_VALUE;
+        for (double[] one : found) {
+            nearest = Math.min(nearest, one[2]);
+        }
+        double tolerance = nearSide(s);
+        int best = -1;
+        double bestDistance = Double.MAX_VALUE;
+        for (double[] one : found) {
+            if (one[2] <= nearest + tolerance && one[1] < bestDistance - 1e-6) {
+                bestDistance = one[1];
+                best = (int) one[0];
+            }
+        }
         return best;
+    }
+
+    // NEAR_SIDE of the trunk's length (or of the skeleton's height without a torso) as a depth difference.
+    private double nearSide(NpcScreen s) {
+        double length = torsoLength(s);
+        if (length <= 0) {
+            double low = Double.MAX_VALUE;
+            double high = -Double.MAX_VALUE;
+            for (int n = 0; n < rig.nodeCount(); n++) {
+                low = Math.min(low, s.world[n * 16 + 13]);
+                high = Math.max(high, s.world[n * 16 + 13]);
+            }
+            length = Math.max(1e-6, high - low) / 4;
+        }
+        double[] toward = s.towardsViewer();
+        float[] a = s.screen(0, 0, 0);
+        float[] b = s.screen(toward[0], toward[1], toward[2]);
+        return Math.abs(a[2] - b[2]) * NEAR_SIDE * length;
+    }
+
+    private double torsoLength(NpcScreen s) {
+        double length = 0;
+        for (int[] bone : torso) {
+            length += NpcIk.length(NpcIk.minus(NpcIk.position(s.world, bone[1]), NpcIk.position(s.world, bone[0])));
+        }
+        return length;
     }
 
     // The torso as capsules round its bones (the trunk below the neck), radius TORSO_RADIUS of the trunk's length.
@@ -259,10 +312,7 @@ final class NpcPoseGestures {
         if (torso.length == 0 || trunk[node]) {
             return false;
         }
-        double length = 0;
-        for (int[] bone : torso) {
-            length += NpcIk.length(NpcIk.minus(NpcIk.position(s.world, bone[1]), NpcIk.position(s.world, bone[0])));
-        }
+        double length = torsoLength(s);
         double perPixel = s.unitsPerPixel();
         double radiusPx = TORSO_RADIUS * length / perPixel;
         double[] toward = s.towardsViewer();
@@ -340,8 +390,7 @@ final class NpcPoseGestures {
         }
         float midX = (a.x + b.x) / 2;
         float midY = (a.y + b.y) / 2;
-        int best = -1;
-        double bestDistance = Double.MAX_VALUE;
+        List<double[]> found = new ArrayList<>();
         for (int n = 0; n < rig.nodeCount(); n++) {
             if (!grabbable[n]) {
                 continue;
@@ -349,12 +398,11 @@ final class NpcPoseGestures {
             float[] p = s.node(n);
             double t = ((p[0] - a.x) * vx + (p[1] - a.y) * vy) / length;
             double off = Math.hypot(a.x + t * vx - p[0], a.y + t * vy - p[1]);
-            double fromMiddle = Math.hypot(p[0] - midX, p[1] - midY);
-            if (t > 0.1 && t < 0.9 && off < hitPx && fromMiddle < bestDistance) {
-                bestDistance = fromMiddle;
-                best = n;
+            if (t > 0.1 && t < 0.9 && off < hitPx && !hidden(s, n, p[0], p[1], p[2])) {
+                found.add(new double[] {n, Math.hypot(p[0] - midX, p[1] - midY), p[2]});
             }
         }
+        int best = pick(s, found);
         if (best < 0) {
             actions.hint("Put a body part between your two fingers to pull it nearer or push it away");
             return;

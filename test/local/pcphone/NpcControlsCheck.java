@@ -25,6 +25,7 @@ public final class NpcControlsCheck {
         screen();
         gestures();
         nearSide();
+        sideView();
         drags();
         riley();
         sources();
@@ -200,6 +201,69 @@ public final class NpcControlsCheck {
         g.frame(around);
         float[] nowBack = around.node(6);
         expect("near side: seen from behind, the other hand is the near one", 6, g.hit(nowBack[0] - 10, nowBack[1] + 10));
+    }
+
+    // root and spine; two arms at the sides (x +-0.2), each upper arm, elbow and a short hand (0.08) slightly forward.
+    static GlbRig sides() {
+        String[] names = {"root", "spine", "head", "upperarm.L", "elbow.L", "hand.L", "upperarm.R", "elbow.R", "hand.R"};
+        int[] parents = {-1, 0, 1, 1, 3, 4, 1, 6, 7};
+        float[] t = {0, 1, 0, 0, 0.3f, 0, 0, 0.3f, 0, 0.2f, -0.05f, 0, 0, -0.25f, 0, 0, -0.08f, 0.02f, -0.2f, -0.05f, 0, 0, -0.25f, 0, 0, -0.08f, 0.02f};
+        int count = names.length;
+        float[] r = new float[count * 4];
+        float[] sc = new float[count * 3];
+        float[] inverse = new float[count * 16];
+        int[] palette = new int[count];
+        for (int n = 0; n < count; n++) {
+            r[n * 4 + 3] = 1;
+            sc[n * 3] = 1;
+            sc[n * 3 + 1] = 1;
+            sc[n * 3 + 2] = 1;
+            palette[n] = n;
+            for (int i = 0; i < 16; i += 5) {
+                inverse[n * 16 + i] = 1;
+            }
+        }
+        int[] none = new int[count];
+        Arrays.fill(none, -1);
+        return new GlbRig(names, parents, t, r, sc, new float[count][], palette, inverse, null, count, new short[4], new float[] {1, 0, 0, 0},
+            null, java.util.Collections.<GlbRig.Morph>emptyList(), new float[0], none, new int[count], java.util.Collections.<GlbClip>emptyList());
+    }
+
+    private static void sideView() {
+        GlbRig rig = sides();
+        NpcPose front = new NpcPose(rig);
+        NpcScreen s = flat(rig, front);
+        Log log = new Log();
+        NpcPoseGestures g = new NpcPoseGestures(rig, 1, log);
+        g.frame(s);
+        float[] elbow = s.node(7);
+        float[] hand = s.node(8);
+        expect("tolerance: the hand is 40 px from the elbow and a little nearer", "40 true",
+            String.format(Locale.ROOT, "%.0f", Math.hypot(hand[0] - elbow[0], hand[1] - elbow[1])) + " " + (hand[2] < elbow[2]));
+        expect("tolerance: the elbow under the finger wins", 7, g.hit(elbow[0], elbow[1]));
+        NpcPose side = new NpcPose(rig);
+        NpcApiCheck.setRotation(side, 0, NpcPose.axisAngle(new double[] {0, 1, 0}, Math.PI / 2));
+        NpcScreen sv = flat(rig, side);
+        g.frame(sv);
+        float[] nearElbow = sv.node(7);
+        float[] farElbow = sv.node(4);
+        expect("side view: the far arm lies under the near one", true, Math.hypot(nearElbow[0] - farElbow[0], nearElbow[1] - farElbow[1]) < 2 && farElbow[2] > nearElbow[2]);
+        expect("side view: the far arm is behind the torso", true, g.hidden(sv, 4, farElbow[0], farElbow[1], farElbow[2]));
+        expect("side view: the near elbow is caught", 7, g.hit(nearElbow[0], nearElbow[1]));
+        float[] nearHand = sv.node(8);
+        g.down(0, nearHand[0], nearHand[1], 0);
+        g.down(1, nearElbow[0], nearElbow[1], 10);
+        g.move(1, nearElbow[0] + 40, nearElbow[1], 30);
+        g.move(0, nearHand[0] + 40, nearHand[1], 40);
+        expect("side view: two fingers on one arm are one drag", "[grab 0 8, drag 0]", log.calls.toString());
+        g.up(1, 50);
+        g.up(0, 60);
+        log.calls.clear();
+        g.down(0, nearElbow[0] - 100, nearElbow[1], 100);
+        g.down(1, nearElbow[0] + 100, nearElbow[1], 110);
+        expect("side view: a pinch takes the near elbow, not the hidden far one", "[grab 1000 7]", log.calls.toString());
+        g.up(0, 150);
+        g.up(1, 160);
     }
 
     private static double[] where(NpcAnimator a, int node) {
