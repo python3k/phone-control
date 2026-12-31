@@ -25,6 +25,8 @@ final class ModelTurn {
     double roll;
     float panX;
     float panY;
+    private float panMidX;
+    private float panMidY;
     private double lastTwist;
     private double heldTwist;
     private boolean twisting;
@@ -61,6 +63,20 @@ final class ModelTurn {
         panY += dy;
     }
 
+    // Two fingers came down or one lifted (midX, midY: between the first two): the pan follows from here.
+    void panFrom(float midX, float midY) {
+        panMidX = midX;
+        panMidY = midY;
+    }
+
+    // Two fingers moved, the point between them now at (midX, midY): the figure goes with them, whether or not the
+    // fingers also pinch or twist (a parallel slide pans; the pinch detector alone never starts for it).
+    void panTo(float midX, float midY) {
+        pan(midX - panMidX, midY - panMidY);
+        panMidX = midX;
+        panMidY = midY;
+    }
+
     // Back to the fitted size, centred (a double tap while zoomed in). The turn and the bank stay.
     void resetZoom() {
         zoom = 1f;
@@ -80,17 +96,18 @@ final class ModelTurn {
         panY = (float) (fy - cy + vx * sin + vy * cos);
     }
 
-    // Keeps the figure on the screen, measured along the frame's own (banked) sides: a side shown smaller than the view
-    // is centred, a larger one may not leave a gap at either edge (as ImageViewer.ZoomView.keepInView). shownWidth and
-    // shownHeight are the frame's size as drawn, zoom included. At the fitted size this means no pan at all.
+    // Keeps the figure on the screen, measured along the frame's own (banked) sides: its centre may go up to the view's
+    // edge (so two fingers can move a figure that fits, user 2026-12-31), and a side larger than the view may in
+    // addition go as far as leaves no gap at either edge (as ImageViewer.ZoomView.keepInView). shownWidth and
+    // shownHeight are the frame's size as drawn, zoom included.
     void keepInView(float shownWidth, float shownHeight, int width, int height) {
         double radians = Math.toRadians(roll);
         double cos = Math.cos(radians);
         double sin = Math.sin(radians);
         double alongX = panX * cos + panY * sin;
         double alongY = -panX * sin + panY * cos;
-        double limitX = Math.max(0, (shownWidth - width) / 2.0);
-        double limitY = Math.max(0, (shownHeight - height) / 2.0);
+        double limitX = Math.max(width / 2.0, (shownWidth - width) / 2.0);
+        double limitY = Math.max(height / 2.0, (shownHeight - height) / 2.0);
         alongX = Math.max(-limitX, Math.min(limitX, alongX));
         alongY = Math.max(-limitY, Math.min(limitY, alongY));
         panX = (float) (alongX * cos - alongY * sin);

@@ -248,16 +248,17 @@ public final class ChatModelCheck {
 
         ModelTurn kept = new ModelTurn();
         kept.zoomAt(2f, 0, 0, cx, cy);
+        kept.pan(-5000, 5000);
         kept.keepInView(800, 2000, 1000, 2000);
-        expect("a side not wider than the view is centred", 0.0, kept.panX, 1e-6);
-        expect("at the fitted height no vertical pan", 0.0, kept.panY, 1e-6);
+        expect("a side not wider than the view: the centre stops at the left edge", -500.0, kept.panX, 1e-6);
+        expect("at the fitted height the centre stops at the bottom edge", 1000.0, kept.panY, 1e-6);
         kept.pan(5000, -5000);
-        kept.keepInView(2000, 4000, 1000, 2000);
-        expect("the pan stops at the right edge", 500.0, kept.panX, 1e-3);
-        expect("the pan stops at the top edge", -1000.0, kept.panY, 1e-3);
+        kept.keepInView(3000, 6000, 1000, 2000);
+        expect("the pan of a larger frame stops where it leaves no gap (right)", 1000.0, kept.panX, 1e-3);
+        expect("the pan of a larger frame stops where it leaves no gap (top)", -2000.0, kept.panY, 1e-3);
         kept.pan(-100, 100);
-        kept.keepInView(2000, 4000, 1000, 2000);
-        expect("inside the edges the pan is left alone", 400.0, kept.panX, 1e-3);
+        kept.keepInView(3000, 6000, 1000, 2000);
+        expect("inside the edges the pan is left alone", 900.0, kept.panX, 1e-3);
         kept.roll = 90;
         kept.pan(5000, 5000);
         kept.keepInView(2000, 4000, 1000, 2000);
@@ -268,9 +269,23 @@ public final class ChatModelCheck {
         expect("double tap back: centred", true, kept.panX == 0 && kept.panY == 0);
         expect("double tap back keeps the bank", 90.0, kept.roll);
         ModelTurn fitted = new ModelTurn();
-        fitted.pan(30, 30);
+        fitted.panFrom(400, 1000);
+        fitted.panTo(430, 1040);
+        fitted.panTo(460, 1080);
         fitted.keepInView(900, 2000, 1000, 2000);
-        expect("at the fitted size the figure cannot be panned away", true, fitted.panX == 0 && fitted.panY == 0);
+        expect("a parallel two-finger slide pans a fitted figure", "60.0 80.0", fitted.panX + " " + fitted.panY);
+        fitted.panTo(5000, -5000);
+        fitted.keepInView(900, 2000, 1000, 2000);
+        expect("the figure's centre stays on the screen", "500.0 -1000.0", fitted.panX + " " + fitted.panY);
+        ModelTurn both = new ModelTurn();
+        both.twistFrom(0);
+        both.panFrom(500, 1000);
+        both.zoomAt(1.5f, 500, 1000, cx, cy);
+        both.twistTo(5, 500, 1000, cx, cy);
+        both.twistTo(25, 500, 1000, cx, cy);
+        both.panTo(520, 1000);
+        expect("pinch, twist and pan together: zoomed", 1.5f, both.zoom);
+        expect("pinch, twist and pan together: banked", 20.0, both.roll, 1e-9);
     }
 
     private static void twisting() {
@@ -329,7 +344,10 @@ public final class ChatModelCheck {
         expect("the viewer banks the frame by the roll", true, viewer.contains("matrix.postRotate((float) turn.roll, getWidth() / 2f, getHeight() / 2f);"));
         expect("the viewer pans after the bank", true, viewer.indexOf("matrix.postTranslate(turn.panX, turn.panY);") > viewer.indexOf("matrix.postRotate((float) turn.roll"));
         expect("the pinch zooms about its focus", true, viewer.contains("turn.zoomAt(detector.getScaleFactor(), x, y, getWidth() / 2f, getHeight() / 2f);"));
-        expect("moving pinching fingers pans", true, viewer.contains("turn.pan(x - focusX, y - focusY);"));
+        expect("two moving fingers pan, pinching or not", true, viewer.contains("turn.panTo(x, y);") && !viewer.contains("turn.pan(x - focusX"));
+        expect("the live 3D view pans the same way", true, source("src/local/pcphone/NpcView.java").contains("turn.panTo(x, y);"));
+        expect("Pose mode takes the fingers itself (no pan there)", true,
+            source("src/local/pcphone/NpcControls.java").contains("if (!posing) {\n            return false;\n        }"));
         expect("the pan is kept on screen when drawn", true, viewer.contains("turn.keepInView(frame.getWidth() * scale, frame.getHeight() * scale, getWidth(), getHeight());"));
         expect("the twist banks about the fingers", true, viewer.contains("turn.twistTo(angle, x, y, getWidth() / 2f, getHeight() / 2f)"));
         expect("a double tap zooms in or back", true, viewer.contains("onDoubleTap(") && viewer.contains("turn.resetZoom();"));

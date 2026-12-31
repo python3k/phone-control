@@ -163,8 +163,6 @@ final class ModelViewer {
         private boolean moved;
         private boolean pinched;
         private boolean anchorTwist;
-        private float focusX;
-        private float focusY;
 
         TurnView(Context context, String hash, String label, TextView caption) {
             super(context);
@@ -177,20 +175,15 @@ final class ModelViewer {
             pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override
                 public boolean onScaleBegin(ScaleGestureDetector detector) {
-                    focusX = detector.getFocusX();
-                    focusY = detector.getFocusY();
                     return true;
                 }
 
-                // Zoom about the focus, then pan by how far the focus moved since the last step: pinch and pan in one.
+                // Zoom about the focus; the pan follows the fingers' midpoint on every move (onTouchEvent, ModelTurn.panTo).
                 @Override
                 public boolean onScale(ScaleGestureDetector detector) {
                     float x = detector.getFocusX();
                     float y = detector.getFocusY();
                     turn.zoomAt(detector.getScaleFactor(), x, y, getWidth() / 2f, getHeight() / 2f);
-                    turn.pan(x - focusX, y - focusY);
-                    focusX = x;
-                    focusY = y;
                     keepInView();
                     return true;
                 }
@@ -290,7 +283,10 @@ final class ModelViewer {
             if (anchorTwist) {
                 anchorTwist = false;
                 turn.twistFrom(angle);
-            } else if (turn.twistTo(angle, x, y, getWidth() / 2f, getHeight() / 2f)) {
+                turn.panFrom(x, y);
+            } else {
+                turn.twistTo(angle, x, y, getWidth() / 2f, getHeight() / 2f);
+                turn.panTo(x, y);
                 keepInView();
                 describe();
             }

@@ -82,8 +82,6 @@ final class NpcView extends GLSurfaceView {
     private boolean moved;
     private boolean pinched;
     private boolean anchorTwist;
-    private float focusX;
-    private float focusY;
 
     // What the worker read: the model, its packing, the player, the framing and the first decoded pictures.
     private static final class Loaded {
@@ -120,8 +118,6 @@ final class NpcView extends GLSurfaceView {
         pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override
             public boolean onScaleBegin(ScaleGestureDetector detector) {
-                focusX = detector.getFocusX();
-                focusY = detector.getFocusY();
                 return true;
             }
 
@@ -130,9 +126,6 @@ final class NpcView extends GLSurfaceView {
                 float x = detector.getFocusX();
                 float y = detector.getFocusY();
                 turn.zoomAt(detector.getScaleFactor(), x, y, getWidth() / 2f, getHeight() / 2f);
-                turn.pan(x - focusX, y - focusY);
-                focusX = x;
-                focusY = y;
                 changed();
                 return true;
             }
@@ -502,7 +495,10 @@ final class NpcView extends GLSurfaceView {
         if (anchorTwist) {
             anchorTwist = false;
             turn.twistFrom(angle);
-        } else if (turn.twistTo(angle, x, y, getWidth() / 2f, getHeight() / 2f)) {
+            turn.panFrom(x, y);
+        } else {
+            turn.twistTo(angle, x, y, getWidth() / 2f, getHeight() / 2f);
+            turn.panTo(x, y);
             changed();
         }
     }
