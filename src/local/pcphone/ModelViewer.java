@@ -127,6 +127,11 @@ final class ModelViewer {
                     public void wake() {
                         live[0].wake();
                     }
+
+                    @Override
+                    public void resetView() {
+                        live[0].resetView();
+                    }
                 });
                 frame.addView(controls[0], 1, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
                 live[0].frameListener = controls[0]::onFrame;

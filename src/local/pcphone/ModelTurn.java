@@ -77,6 +77,16 @@ final class ModelTurn {
         panMidY = midY;
     }
 
+    // Back to the first view: upright, from the front, level, fitted size, centred (the NPC view's reset in Camera mode).
+    void reset() {
+        azimuth = 0;
+        elevation = 0;
+        roll = 0;
+        resetZoom();
+        twisting = false;
+        heldTwist = 0;
+    }
+
     // Back to the fitted size, centred (a double tap while zoomed in). The turn and the bank stay.
     void resetZoom() {
         zoom = 1f;

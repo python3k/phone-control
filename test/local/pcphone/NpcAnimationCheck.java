@@ -376,8 +376,15 @@ public final class NpcAnimationCheck {
         expect("32-bit indices", true, renderer.contains("GLES20.GL_UNSIGNED_INT, 0)"));
         expect("an OpenGL ES 3 context", true, view.contains("setEGLContextClientVersion(3)"));
         expect("pinch zooms at the pinch point, two fingers pan", true, view.contains("turn.zoomAt(detector.getScaleFactor(), x, y") && view.contains("turn.panTo(x, y);"));
-        expect("drag turns, two fingers bank, double tap zooms", true, view.contains("turn.drag(dx, dy") && view.contains("turn.twistTo(angle, x, y")
-            && view.contains("ModelTurn.DOUBLE_TAP_ZOOM"));
+        expect("drag turns, two fingers bank, double tap does not zoom (it is the controls' reset)", true, view.contains("turn.drag(dx, dy")
+            && view.contains("turn.twistTo(angle, x, y") && !view.contains("ModelTurn.DOUBLE_TAP_ZOOM") && view.contains("turn.reset();"));
+        String controls = source("src/local/pcphone/NpcControls.java");
+        expect("Reset button and double tap are two triggers of one reset", true, controls.contains("\"Reset\", this::reset)")
+            && controls.contains("public boolean onDoubleTap(MotionEvent event) {\n                reset();"));
+        expect("reset: the pose in Pose mode, the view in Camera mode", true, controls.contains("if (posing) {\n            command(\"reset\", RESET_POSE);")
+            && controls.contains("host.resetView();"));
+        expect("the button's description follows the mode", true, NpcControls.resetHint(true).startsWith("Reset pose")
+            && NpcControls.resetHint(false).startsWith("Reset view"));
         expect("the view matrix from the turn state each frame", true, view.contains("NpcFrame.view(model.fit.reach, view, width, height)"));
         expect("continuous while moving, on demand otherwise", true, view.contains("setRenderMode(RENDERMODE_WHEN_DIRTY)") && view.contains("setRenderMode(RENDERMODE_CONTINUOUSLY)"));
         expect("fps in the log", true, view.contains("\"npc gpu fps=%.1f"));

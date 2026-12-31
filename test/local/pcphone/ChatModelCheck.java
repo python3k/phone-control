@@ -162,6 +162,15 @@ public final class ChatModelCheck {
         expect("wrap", 10.0, ModelTurn.wrap(370));
         expect("wrap negative", 350.0, ModelTurn.wrap(-10));
         overThePoles();
+        ModelTurn back = new ModelTurn();
+        back.drag(300, 700, 1000, 2000);
+        back.zoomAt(2f, 100, 100, 500, 1000);
+        back.twistFrom(0);
+        back.twistTo(20);
+        back.twistTo(60);
+        back.reset();
+        expect("reset view: front, level, upright, fitted, centred", true, back.azimuth == 0 && back.elevation == 0 && back.roll == 0 && back.zoom == 1f
+            && back.panX == 0 && back.panY == 0);
         turn.pinch(10f);
         expect("zoom at most the cap", ModelTurn.MOST_ZOOM, turn.zoom);
         turn.pinch(0.01f);

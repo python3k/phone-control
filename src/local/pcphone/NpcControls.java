@@ -13,6 +13,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.util.TypedValue;
+import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -57,6 +58,9 @@ final class NpcControls extends FrameLayout {
 
         // Draw continuously again.
         void wake();
+
+        // The view back to its first angle: upright, from the front, level, fitted size, centred.
+        void resetView();
     }
 
     private final Host host;
@@ -69,6 +73,11 @@ final class NpcControls extends FrameLayout {
     private final Marks marks;
     private final Button camera;
     private final Button pose;
+    private final Button resetButton;
+    private final LinearLayout bar;
+    // The one-finger double tap anywhere on the figure (not on the rail or the prompt bar): the same as Reset.
+    private final GestureDetector doubleTaps;
+    private boolean tapsOnControls;
     private boolean posing;
     private NpcPoseGestures gestures;
     private final Runnable hideToast;
@@ -109,11 +118,19 @@ final class NpcControls extends FrameLayout {
         rail.addView(camera);
         rail.addView(pose);
         rail.addView(new Button(context, GlyphView.Glyph.UNDO, "Undo", () -> command("undo", "Undone")));
-        rail.addView(new Button(context, GlyphView.Glyph.RESET, "Reset", () -> command("reset", "Body back to the rest pose, locks removed")));
+        resetButton = new Button(context, GlyphView.Glyph.RESET, "Reset", this::reset);
+        rail.addView(resetButton);
         rail.addView(new Button(context, GlyphView.Glyph.SAVE, "Save", () -> command("save-pose auto", null)));
         placeRail();
 
-        LinearLayout bar = new LinearLayout(context);
+        doubleTaps = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDoubleTap(MotionEvent event) {
+                reset();
+                return true;
+            }
+        });
+        bar = new LinearLayout(context);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(0xF21B1B1B);
@@ -177,6 +194,44 @@ final class NpcControls extends FrameLayout {
         addView(rail, at);
     }
 
+    // Reset, the same for the button and a double tap (two triggers of one action, user 2026-12-31: either can be
+    // removed later): in Camera mode the view goes back to its first angle, in Pose mode the body to the rest pose with
+    // the locks removed.
+    void reset() {
+        if (posing) {
+            command("reset", RESET_POSE);
+        } else {
+            host.resetView();
+            show(RESET_VIEW);
+        }
+    }
+
+    static final String RESET_POSE = "Body back to the rest pose, locks removed";
+    static final String RESET_VIEW = "View back to the start: upright, from the front";
+
+    // What Reset (and a double tap) does in this mode, for the button's description.
+    static String resetHint(boolean posing) {
+        return posing ? "Reset pose (also a double tap)" : "Reset view (also a double tap)";
+    }
+
+    // Every touch passes here first: a double tap on the figure (not on the rail or the prompt bar) resets, in either
+    // mode; the touch then goes on as before (Pose mode to the gestures, Camera mode to the view underneath).
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            tapsOnControls = inside(rail, event) || inside(bar, event);
+        }
+        if (!tapsOnControls) {
+            doubleTaps.onTouchEvent(event);
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    private static boolean inside(View view, MotionEvent event) {
+        return view.getVisibility() == View.VISIBLE && event.getX() >= view.getLeft() && event.getX() < view.getRight()
+            && event.getY() >= view.getTop() && event.getY() < view.getBottom();
+    }
+
     private void mode(boolean wantPose) {
         if (posing && !wantPose && gestures != null) {
             gestures.cancel();
@@ -185,6 +240,7 @@ final class NpcControls extends FrameLayout {
         camera.on(!wantPose);
         pose.on(wantPose);
         tag.setText(wantPose ? "Pose" : "Camera");
+        resetButton.setContentDescription(resetHint(wantPose));
         tag.setTextColor(wantPose ? Color.BLACK : 0xFFEEEEEE);
         tag.setBackground(round(wantPose ? POSE_ORANGE : 0xFF2A2A2A, px(12), 0));
         marks.invalidate();

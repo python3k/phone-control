@@ -34,7 +34,7 @@ import javax.microedition.khronos.opengles.GL10;
 // with OpenGL ES 3 (NpcGlRenderer) and animated by NpcPlayer: it starts with the file's idle animation, or without one
 // stands still (NpcAnimator.startIndex); a single tap goes on to the next in the ring (the file's animations, the
 // built-in test motion NpcTestMotion, the rest pose), crossfading over FADE_SECONDS. The gestures are ModelViewer's
-// (ModelTurn: drag turns and tilts, pinch zooms at the pinch point, two fingers pan and bank, double tap zooms), carried to the GL thread as the view matrix
+// (ModelTurn: drag turns and tilts, pinch zooms at the pinch point, two fingers pan and bank; a double tap is NpcControls' reset), carried to the GL thread as the view matrix
 // (NpcFrame), so they keep working while it plays. It draws continuously while something moves and on demand otherwise.
 // The caption shows the frame rate; the app log gets a line every LOG_EVERY_MS. When the chip, the program or an upload
 // fails, fallback runs on the main thread and the viewer shows the processor's pictures instead.
@@ -131,14 +131,9 @@ final class NpcView extends GLSurfaceView {
             }
         });
         taps = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
+            // A double tap is the controls' reset (NpcControls.reset), not a zoom: the pinch zooms.
             @Override
             public boolean onDoubleTap(MotionEvent event) {
-                if (turn.zoom > 1.01f) {
-                    turn.resetZoom();
-                } else {
-                    turn.zoomAt(ModelTurn.DOUBLE_TAP_ZOOM / turn.zoom, event.getX(), event.getY(), getWidth() / 2f, getHeight() / 2f);
-                }
-                changed();
                 return true;
             }
 
@@ -231,6 +226,12 @@ final class NpcView extends GLSurfaceView {
 
     // Draws continuously again (a command came in, or something started to move).
     private final Runnable blinkWake = this::wake;
+
+    // Back to the first view (NpcControls.reset in Camera mode): upright, from the front, level, fitted, centred.
+    void resetView() {
+        turn.reset();
+        changed();
+    }
 
     void wake() {
         setRenderMode(RENDERMODE_CONTINUOUSLY);
