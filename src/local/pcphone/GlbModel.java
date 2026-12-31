@@ -43,12 +43,19 @@ final class GlbModel {
     final Mesh mesh;
     final List<Material> materials;
     final List<Image> images;
-    // Skins, animations or morph targets the file has; only the static pose is shown.
+    // Skins, animations or morph targets the file has; the processor's views and the AR figure show the rest pose only.
     final boolean motionIgnored;
+    // What moves (nodes, skins, morph targets, animations) for the animated GPU view; null for a still file.
+    final GlbRig rig;
     // Primitives drawn as points or lines, left out.
     final int primitivesSkipped;
 
     GlbModel(Mesh mesh, List<Material> materials, List<Image> images, boolean motionIgnored, int primitivesSkipped) {
+        this(mesh, materials, images, motionIgnored, primitivesSkipped, null);
+    }
+
+    GlbModel(Mesh mesh, List<Material> materials, List<Image> images, boolean motionIgnored, int primitivesSkipped, GlbRig rig) {
+        this.rig = rig;
         this.mesh = mesh;
         this.materials = materials;
         this.images = images;

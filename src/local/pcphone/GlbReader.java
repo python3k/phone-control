@@ -20,8 +20,10 @@ import java.util.Set;
 // triangles, as for OBJ and PLY. Each material gives its base colour factor (folded into the vertex colours), its
 // base colour texture (an embedded JPEG or PNG) and whether it is unlit (KHR_materials_unlit, as the texture bake
 // writes). Refused with a message for the user: compressed meshes (Draco, meshopt), external files (.bin, pictures),
-// sparse accessors, other required extensions and pictures that are not JPEG or PNG. Skins, animations and morph
-// targets are left out: the static pose is shown.
+// sparse accessors, other required extensions and pictures that are not JPEG or PNG. The mesh is the rest pose (a
+// skinned primitive in its bind pose, without its node's transform, as glTF says). A file with skins or animations
+// also gives a GlbRig: nodes, palette, joints and weights per vertex, its NORMALs, morph targets and animations, for the
+// animated GPU view (NpcView); the processor's views show the rest pose.
 final class GlbReader {
 
     static final int MAGIC = 0x46546C67;
@@ -85,6 +87,26 @@ final class GlbReader {
             throw broken("no JSON chunk");
         }
         return new GlbReader(json, bin, maxVertices, maxTriangles).model();
+    }
+
+    // Whether a GLB file has skins or animations, from its JSON chunk only (the binary part is not read).
+    static boolean moves(java.io.File file) throws IOException {
+        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.BufferedInputStream(new java.io.FileInputStream(file)))) {
+            byte[] head = new byte[20];
+            in.readFully(head);
+            ByteBuffer header = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN);
+            if (header.getInt(0) != MAGIC || header.getInt(16) != JSON_CHUNK) {
+                return false;
+            }
+            long length = header.getInt(12) & 0xFFFFFFFFL;
+            if (length > 16L << 20) {
+                return false;
+            }
+            byte[] text = new byte[(int) length];
+            in.readFully(text);
+            Map<String, Object> json = parseJson(new String(text, StandardCharsets.UTF_8));
+            return !list(json, "skins").isEmpty() || !list(json, "animations").isEmpty();
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -151,6 +173,7 @@ final class GlbReader {
         float[] uvs = anyTexture ? new float[(int) vertices * 2] : new float[0];
         int[] corners = new int[(int) triangles * 3];
         List<int[]> groups = new ArrayList<>();
+        RigBuilder rig = motion && !list(json, "nodes").isEmpty() ? new RigBuilder((int) vertices) : null;
         int vertexAt = 0;
         int cornerAt = 0;
         for (Instance instance : instances) {
@@ -162,11 +185,15 @@ final class GlbReader {
                 int materialIndex = integer(one, "material", -1);
                 GlbModel.Material material = materialIndex >= 0 ? materials.get(materialIndex) : null;
                 Accessor position = accessor(attribute(one, "POSITION", true));
+                boolean skinned = skinned(instance, one);
+                float[] m = skinned ? identity() : instance.matrix;
+                if (rig != null) {
+                    rig.primitive(instance, one, skinned, m, vertexAt, position.count);
+                }
                 for (int v = 0; v < position.count; v++) {
                     float x = position.get(v, 0);
                     float y = position.get(v, 1);
                     float z = position.get(v, 2);
-                    float[] m = instance.matrix;
                     int out = (vertexAt + v) * 3;
                     positions[out] = m[0] * x + m[4] * y + m[8] * z + m[12];
                     positions[out + 1] = m[1] * x + m[5] * y + m[9] * z + m[13];
@@ -235,7 +262,294 @@ final class GlbReader {
             groupMaterials[g] = groups.get(g)[1];
         }
         Mesh mesh = new Mesh(positions, colours, corners, uvs, groupStarts, groupMaterials);
-        return new GlbModel(mesh, materials, images, motion, skipped);
+        return new GlbModel(mesh, materials, images, motion, skipped, rig == null ? null : rig.build());
+    }
+
+    // A primitive bound to its node's skin: the node has one and the primitive has JOINTS_0 and WEIGHTS_0.
+    private boolean skinned(Instance instance, Map<String, Object> primitive) {
+        Map<String, Object> attributes = map(primitive.get("attributes"));
+        return instance.skin >= 0 && attributes.containsKey("JOINTS_0") && attributes.containsKey("WEIGHTS_0");
+    }
+
+    // Gathers GlbRig while the primitives are read: vertex joints and weights (a primitive that is not skinned is bound
+    // wholly to its node's own palette entry), normals, morph targets; then the nodes, skins and animations.
+    private final class RigBuilder {
+        final List<Object> nodes = list(json, "nodes");
+        final List<Object> skins = list(json, "skins");
+        final int[] skinOffset = new int[skins.size()];
+        final int jointCount;
+        final List<Integer> paletteNodes = new ArrayList<>();
+        final List<float[]> inverses = new ArrayList<>();
+        final List<Boolean> rigid = new ArrayList<>();
+        final Map<Integer, Integer> rigidEntry = new java.util.HashMap<>();
+        final short[] joints;
+        final float[] weights;
+        final float[] normals;
+        boolean allNormals = true;
+        final List<String> morphNames = new ArrayList<>();
+        final List<List<Object[]>> morphPieces = new ArrayList<>();
+        final List<Float> morphDefaults = new ArrayList<>();
+        final int[] nodeMorphStart;
+        final int[] nodeMorphCount;
+
+        RigBuilder(int vertices) throws MeshFileException {
+            joints = new short[vertices * 4];
+            weights = new float[vertices * 4];
+            normals = new float[vertices * 3];
+            nodeMorphStart = new int[nodes.size()];
+            nodeMorphCount = new int[nodes.size()];
+            Arrays.fill(nodeMorphStart, -1);
+            int total = 0;
+            for (int s = 0; s < skins.size(); s++) {
+                Map<String, Object> skin = map(skins.get(s));
+                List<Object> skinJoints = list(skin, "joints");
+                skinOffset[s] = total;
+                Accessor inverse = skin.containsKey("inverseBindMatrices") ? accessor(integer(skin, "inverseBindMatrices", -1)) : null;
+                if (inverse != null && (inverse.components != 16 || inverse.count < skinJoints.size())) {
+                    throw broken("skin " + s + " has " + (inverse.components != 16 ? "inverse bind matrices that are not MAT4" : "too few inverse bind matrices"));
+                }
+                for (int j = 0; j < skinJoints.size(); j++) {
+                    int node = number(skinJoints.get(j));
+                    at(nodes, node, "node");
+                    float[] m = identity();
+                    if (inverse != null) {
+                        for (int i = 0; i < 16; i++) {
+                            m[i] = inverse.get(j, i);
+                        }
+                    }
+                    paletteNodes.add(node);
+                    inverses.add(m);
+                    rigid.add(false);
+                }
+                total += skinJoints.size();
+            }
+            jointCount = total;
+        }
+
+        void primitive(Instance instance, Map<String, Object> primitive, boolean skinned, float[] m, int first, int count) throws MeshFileException {
+            Map<String, Object> attributes = map(primitive.get("attributes"));
+            if (skinned) {
+                Accessor j = accessor(integer(attributes, "JOINTS_0", -1));
+                Accessor w = accessor(integer(attributes, "WEIGHTS_0", -1));
+                if (j.components != 4 || w.components != 4 || j.count < count || w.count < count) {
+                    throw broken("JOINTS_0 or WEIGHTS_0 is not VEC4 for every vertex");
+                }
+                int size = list(map(skins.get(instance.skin)), "joints").size();
+                for (int v = 0; v < count; v++) {
+                    float sum = 0;
+                    for (int k = 0; k < 4; k++) {
+                        sum += Math.max(0, w.get(v, k));
+                    }
+                    for (int k = 0; k < 4; k++) {
+                        float weight = sum > 0 ? Math.max(0, w.get(v, k)) / sum : (k == 0 ? 1 : 0);
+                        int joint = (int) j.get(v, k);
+                        if (joint < 0 || joint >= size) {
+                            if (weight > 0) {
+                                throw broken("a vertex names joint " + joint + " of " + size);
+                            }
+                            joint = 0;
+                        }
+                        joints[(first + v) * 4 + k] = (short) (skinOffset[instance.skin] + joint);
+                        weights[(first + v) * 4 + k] = weight;
+                    }
+                }
+            } else {
+                Integer entry = rigidEntry.get(instance.node);
+                if (entry == null) {
+                    entry = paletteNodes.size();
+                    rigidEntry.put(instance.node, entry);
+                    paletteNodes.add(instance.node);
+                    inverses.add(identity());
+                    rigid.add(true);
+                }
+                for (int v = 0; v < count; v++) {
+                    joints[(first + v) * 4] = (short) (int) entry;
+                    weights[(first + v) * 4] = 1;
+                }
+            }
+            if (attributes.containsKey("NORMAL")) {
+                Accessor n = accessor(integer(attributes, "NORMAL", -1));
+                for (int v = 0; v < Math.min(count, n.count); v++) {
+                    float x = n.get(v, 0);
+                    float y = n.get(v, 1);
+                    float z = n.get(v, 2);
+                    float nx = m[0] * x + m[4] * y + m[8] * z;
+                    float ny = m[1] * x + m[5] * y + m[9] * z;
+                    float nz = m[2] * x + m[6] * y + m[10] * z;
+                    float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+                    if (length > 0) {
+                        normals[(first + v) * 3] = nx / length;
+                        normals[(first + v) * 3 + 1] = ny / length;
+                        normals[(first + v) * 3 + 2] = nz / length;
+                    }
+                }
+            } else {
+                allNormals = false;
+            }
+            List<Object> targets = list(primitive, "targets");
+            if (targets.isEmpty() || instance.node < 0) {
+                return;
+            }
+            if (nodeMorphStart[instance.node] < 0) {
+                Map<String, Object> mesh = map(list(json, "meshes").get(instance.mesh));
+                List<Object> names = list(map(mesh.get("extras")), "targetNames");
+                float[] defaults = floats(map(nodes.get(instance.node)), "weights", floats(mesh, "weights", new float[0]));
+                nodeMorphStart[instance.node] = morphNames.size();
+                nodeMorphCount[instance.node] = targets.size();
+                String meshName = mesh.get("name") == null ? "mesh" + instance.mesh : String.valueOf(mesh.get("name"));
+                for (int t = 0; t < targets.size(); t++) {
+                    morphNames.add(t < names.size() ? String.valueOf(names.get(t)) : meshName + "." + t);
+                    morphPieces.add(new ArrayList<>());
+                    morphDefaults.add(t < defaults.length ? defaults[t] : 0f);
+                }
+            }
+            int base = nodeMorphStart[instance.node];
+            for (int t = 0; t < Math.min(targets.size(), nodeMorphCount[instance.node]); t++) {
+                Map<String, Object> target = map(targets.get(t));
+                if (!target.containsKey("POSITION")) {
+                    continue;
+                }
+                Accessor d = accessor(integer(target, "POSITION", -1));
+                float[] deltas = new float[count * 3];
+                for (int v = 0; v < Math.min(count, d.count); v++) {
+                    float x = d.get(v, 0);
+                    float y = d.get(v, 1);
+                    float z = d.get(v, 2);
+                    deltas[v * 3] = m[0] * x + m[4] * y + m[8] * z;
+                    deltas[v * 3 + 1] = m[1] * x + m[5] * y + m[9] * z;
+                    deltas[v * 3 + 2] = m[2] * x + m[6] * y + m[10] * z;
+                }
+                morphPieces.get(base + t).add(new Object[] {first, deltas});
+            }
+        }
+
+        GlbRig build() throws MeshFileException {
+            int count = nodes.size();
+            String[] names = new String[count];
+            int[] parents = new int[count];
+            Arrays.fill(parents, -1);
+            float[] t = new float[count * 3];
+            float[] r = new float[count * 4];
+            float[] s = new float[count * 3];
+            float[][] fixed = new float[count][];
+            for (int n = 0; n < count; n++) {
+                Map<String, Object> node = map(nodes.get(n));
+                names[n] = node.get("name") == null ? "node" + n : String.valueOf(node.get("name"));
+                for (Object child : list(node, "children")) {
+                    int c = number(child);
+                    at(nodes, c, "node");
+                    parents[c] = n;
+                }
+                if (!list(node, "matrix").isEmpty()) {
+                    fixed[n] = local(node);
+                }
+                float[] tn = floats(node, "translation", new float[] {0, 0, 0});
+                float[] rn = floats(node, "rotation", new float[] {0, 0, 0, 1});
+                float[] sn = floats(node, "scale", new float[] {1, 1, 1});
+                if (tn.length != 3 || rn.length != 4 || sn.length != 3) {
+                    throw broken("node " + n + " has a transform of the wrong size");
+                }
+                System.arraycopy(tn, 0, t, n * 3, 3);
+                System.arraycopy(rn, 0, r, n * 4, 4);
+                NpcPose.normalize(r, n * 4);
+                System.arraycopy(sn, 0, s, n * 3, 3);
+            }
+            int entries = paletteNodes.size();
+            int[] palette = new int[entries];
+            float[] inverse = new float[entries * 16];
+            boolean[] rigidEntries = new boolean[entries];
+            for (int e = 0; e < entries; e++) {
+                palette[e] = paletteNodes.get(e);
+                System.arraycopy(inverses.get(e), 0, inverse, e * 16, 16);
+                rigidEntries[e] = rigid.get(e);
+            }
+            List<GlbRig.Morph> morphs = new ArrayList<>();
+            float[] defaults = new float[morphNames.size()];
+            for (int i = 0; i < morphNames.size(); i++) {
+                defaults[i] = morphDefaults.get(i);
+                int start = Integer.MAX_VALUE;
+                int end = 0;
+                for (Object[] piece : morphPieces.get(i)) {
+                    start = Math.min(start, (Integer) piece[0]);
+                    end = Math.max(end, (Integer) piece[0] + ((float[]) piece[1]).length / 3);
+                }
+                if (end <= start) {
+                    start = 0;
+                    end = 0;
+                }
+                float[] deltas = new float[(end - start) * 3];
+                for (Object[] piece : morphPieces.get(i)) {
+                    float[] d = (float[]) piece[1];
+                    System.arraycopy(d, 0, deltas, ((Integer) piece[0] - start) * 3, d.length);
+                }
+                morphs.add(new GlbRig.Morph(morphNames.get(i), start, end, deltas));
+            }
+            return new GlbRig(names, parents, t, r, s, fixed, palette, inverse, rigidEntries, jointCount, joints, weights,
+                allNormals ? normals : null, morphs, defaults, nodeMorphStart, nodeMorphCount, clips(count));
+        }
+
+        private List<GlbClip> clips(int nodeCount) throws MeshFileException {
+            List<GlbClip> clips = new ArrayList<>();
+            List<Object> animations = list(json, "animations");
+            for (int a = 0; a < animations.size(); a++) {
+                Map<String, Object> animation = map(animations.get(a));
+                List<Object> samplers = list(animation, "samplers");
+                List<GlbClip.Channel> channels = new ArrayList<>();
+                for (Object item : list(animation, "channels")) {
+                    Map<String, Object> channel = map(item);
+                    Map<String, Object> target = map(channel.get("target"));
+                    int path = path(target.get("path") == null ? "" : String.valueOf(target.get("path")));
+                    int node = integer(target, "node", -1);
+                    if (path < 0 || node < 0 || node >= nodeCount) {
+                        continue;
+                    }
+                    Map<String, Object> sampler = map(at(samplers, integer(channel, "sampler", -1), "sampler"));
+                    String how = sampler.get("interpolation") == null ? "LINEAR" : String.valueOf(sampler.get("interpolation"));
+                    int interpolation = "STEP".equals(how) ? GlbClip.STEP : "CUBICSPLINE".equals(how) ? GlbClip.CUBICSPLINE : GlbClip.LINEAR;
+                    Accessor input = accessor(integer(sampler, "input", -1));
+                    Accessor output = accessor(integer(sampler, "output", -1));
+                    float[] times = new float[input.count];
+                    for (int k = 0; k < times.length; k++) {
+                        times[k] = input.get(k, 0);
+                    }
+                    float[] values = new float[output.count * output.components];
+                    for (int k = 0; k < output.count; k++) {
+                        for (int c = 0; c < output.components; c++) {
+                            values[k * output.components + c] = output.get(k, c);
+                        }
+                    }
+                    int per = interpolation == GlbClip.CUBICSPLINE ? 3 : 1;
+                    int width = path == GlbClip.ROTATION ? 4 : path == GlbClip.WEIGHTS ? (times.length == 0 ? 0 : values.length / (times.length * per)) : 3;
+                    if (times.length == 0 || values.length < times.length * per * width || (path != GlbClip.WEIGHTS && output.components != width)) {
+                        throw broken("animation " + a + " has a sampler whose values do not match its times");
+                    }
+                    for (int k = 1; k < times.length; k++) {
+                        if (times[k] < times[k - 1]) {
+                            throw broken("animation " + a + " has key times that go back");
+                        }
+                    }
+                    channels.add(new GlbClip.Channel(node, path, interpolation, width, times, values));
+                }
+                String name = animation.get("name") == null ? "animation" + a : String.valueOf(animation.get("name"));
+                clips.add(new GlbClip(name, channels));
+            }
+            return clips;
+        }
+    }
+
+    private static int path(String name) {
+        switch (name) {
+            case "translation":
+                return GlbClip.TRANSLATION;
+            case "rotation":
+                return GlbClip.ROTATION;
+            case "scale":
+                return GlbClip.SCALE;
+            case "weights":
+                return GlbClip.WEIGHTS;
+            default:
+                return -1;
+        }
     }
 
     private void checkExtensions() throws MeshFileException {
@@ -286,10 +600,18 @@ final class GlbReader {
     private static final class Instance {
         final int mesh;
         final float[] matrix;
+        final int node;
+        final int skin;
 
         Instance(int mesh, float[] matrix) {
+            this(mesh, matrix, -1, -1);
+        }
+
+        Instance(int mesh, float[] matrix, int node, int skin) {
             this.mesh = mesh;
             this.matrix = matrix;
+            this.node = node;
+            this.skin = skin;
         }
     }
 
@@ -345,7 +667,7 @@ final class GlbReader {
         Map<String, Object> node = map(nodes.get(index));
         float[] world = multiply(parent, local(node));
         if (node.containsKey("mesh")) {
-            found.add(new Instance(integer(node, "mesh", -1), world));
+            found.add(new Instance(integer(node, "mesh", -1), world, index, integer(node, "skin", -1)));
         }
         for (Object child : list(node, "children")) {
             visit(nodes, number(child), world, visited, found);
@@ -611,6 +933,8 @@ final class GlbReader {
                 return 3;
             case "VEC4":
                 return 4;
+            case "MAT4":
+                return 16;
             default:
                 return 0;
         }

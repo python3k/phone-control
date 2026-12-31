@@ -29,7 +29,8 @@ import java.util.concurrent.atomic.AtomicReference;
 // pan, twist two fingers to bank it, double tap to zoom in there or back out, Back closes. The bank turns the drawn
 // frame, which for these straight-on (orthographic) frames is the turn about the axis pointing at the viewer; it turns
 // about the point between the fingers, as the zoom does. One finger turns and tilts at any zoom. Frames are drawn on a worker thread, the newest wish only: small while the finger moves, as
-// large as shown once it stops.
+// large as shown once it stops. A rigged GLB (a skin or animations) is drawn live and animated on the graphics chip
+// instead (NpcView), with the same gestures; the processor's frames are the fallback.
 final class ModelViewer {
 
     private ModelViewer() {
@@ -48,13 +49,49 @@ final class ModelViewer {
         caption.setShadowLayer(4f, 0f, 0f, Color.BLACK);
         int padding = Math.round(16 * context.getResources().getDisplayMetrics().density);
         caption.setPadding(padding, padding, padding, padding);
-        TurnView view = new TurnView(context, hash, label, caption);
-        view.setContentDescription(label.isEmpty() ? "3D view" : label);
-        frame.addView(view, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         frame.addView(caption, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         dialog.setContentView(frame);
-        dialog.setOnDismissListener(closed -> view.close());
+        Runnable[] closer = {() -> { }};
+        dialog.setOnDismissListener(closed -> closer[0].run());
         dialog.show();
+        Runnable still = () -> {
+            TurnView view = new TurnView(context, hash, label, caption);
+            view.setContentDescription(label.isEmpty() ? "3D view" : label);
+            frame.addView(view, 0, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            closer[0] = view::close;
+        };
+        if (!NpcView.supported(context)) {
+            still.run();
+            return;
+        }
+        // A rigged GLB plays live on the graphics chip (NpcView); anything else, or a failure there, is drawn by the processor.
+        Context app = context.getApplicationContext();
+        Handler main = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            boolean rigged = NpcView.rigged(app, hash);
+            main.post(() -> {
+                if (!dialog.isShowing()) {
+                    return;
+                }
+                if (!rigged) {
+                    still.run();
+                    return;
+                }
+                NpcView[] live = new NpcView[1];
+                live[0] = new NpcView(context, hash, label, caption, () -> {
+                    if (live[0].getParent() != null) {
+                        live[0].close();
+                        frame.removeView(live[0]);
+                        if (dialog.isShowing()) {
+                            still.run();
+                        }
+                    }
+                });
+                live[0].setContentDescription(label.isEmpty() ? "3D view" : label);
+                frame.addView(live[0], 0, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+                closer[0] = live[0]::close;
+            });
+        }, "npc-sniff").start();
     }
 
     private static final class TurnView extends View {
