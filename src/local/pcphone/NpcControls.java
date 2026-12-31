@@ -1,0 +1,477 @@
+package local.pcphone;
+
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+
+// The user's controls over an NPC, laid over whatever view draws it (Host: the full-screen view now, the AR camera view
+// later; mockup npc-controls.html, option N1_SIDE_RAIL, LAYOUT switches to N2 the bottom toolbar): mode buttons Camera
+// and Pose (the active one filled and named in the tag at the top left), Undo, Reset and Save pose, a prompt bar at the
+// bottom that sends what the user types to the connected AI session as a typed turn tagged "[npc] " (or says no AI is
+// connected), and the lock icons on locked body parts, following them as the view turns. In Camera mode touches go to
+// the view underneath (turn, tilt, zoom, pan); in Pose mode NpcPoseGestures reads them and the NPC's animator moves the
+// body. Every change goes through the animator and the npc commands (NpcAnimCommand.local), so the AI and the user
+// steer one state and every client hears of it.
+final class NpcControls extends FrameLayout {
+
+    enum Layout { SIDE_RAIL, BOTTOM_TOOLBAR }
+
+    // The user's pick between the mockup's options (N1 recommended; not chosen yet on 2026-12-31).
+    static final Layout LAYOUT = Layout.SIDE_RAIL;
+
+    static final int ACCENT = 0xFF7C9CFF;
+    static final int POSE_ORANGE = 0xFFFF8A65;
+    static final int BUTTON = 0xCC2A2A2A;
+    static final int LOCK_YELLOW = 0xFFFFD54F;
+    static final float BUTTON_DP = 52;
+    static final long TICK_MS = 50;
+
+    // What the controls need from the view that draws the NPC.
+    interface Host {
+        // The NPC's animator, null while it loads.
+        NpcAnimator animator();
+
+        // The newest frame drawn, null before the first.
+        NpcScreen screen();
+
+        // Draw continuously again.
+        void wake();
+    }
+
+    private final Host host;
+    private final float dp;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final TextView tag;
+    private final LinearLayout rail;
+    private final EditText prompt;
+    private final TextView toast;
+    private final Marks marks;
+    private final Button camera;
+    private final Button pose;
+    private boolean posing;
+    private NpcPoseGestures gestures;
+    private final Runnable hideToast;
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            if (gestures != null && gestures.busy()) {
+                gestures.tick(SystemClock.uptimeMillis());
+                main.postDelayed(this, TICK_MS);
+            }
+        }
+    };
+    private final Runnable connection = new Runnable() {
+        @Override
+        public void run() {
+            prompt.setHint(VoiceService.claudeConnectedNow ? "Tell her what to do" : "No AI connected");
+            main.postDelayed(this, 2000);
+        }
+    };
+
+    NpcControls(Context context, Host host) {
+        super(context);
+        this.host = host;
+        this.dp = context.getResources().getDisplayMetrics().density;
+        marks = new Marks(context);
+        addView(marks, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        tag = new TextView(context);
+        tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tag.setPadding(px(10), px(4), px(10), px(4));
+        LayoutParams tagAt = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
+        tagAt.setMargins(px(10), px(56), 0, 0);
+        addView(tag, tagAt);
+
+        rail = new LinearLayout(context);
+        camera = new Button(context, GlyphView.Glyph.VIDEO_CAMERA, "Camera", () -> mode(false));
+        pose = new Button(context, GlyphView.Glyph.POSE, "Pose", () -> mode(true));
+        rail.addView(camera);
+        rail.addView(pose);
+        rail.addView(new Button(context, GlyphView.Glyph.UNDO, "Undo", () -> command("undo", "Undone")));
+        rail.addView(new Button(context, GlyphView.Glyph.RESET, "Reset", () -> command("reset", "Body back to the rest pose, locks removed")));
+        rail.addView(new Button(context, GlyphView.Glyph.SAVE, "Save", () -> command("save-pose auto", null)));
+        placeRail();
+
+        LinearLayout bar = new LinearLayout(context);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(0xF21B1B1B);
+        bar.setPadding(px(10), px(10), px(10), px(18));
+        prompt = new EditText(context);
+        prompt.setSingleLine(true);
+        prompt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        prompt.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        prompt.setTextColor(0xFFEEEEEE);
+        prompt.setHintTextColor(0xFF9AAAAA);
+        prompt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        prompt.setPadding(px(16), 0, px(16), 0);
+        prompt.setBackground(round(0xFF111111, px(24), 0xFF444444));
+        prompt.setOnEditorActionListener((view, action, event) -> {
+            send();
+            return true;
+        });
+        bar.addView(prompt, new LinearLayout.LayoutParams(0, px(48), 1));
+        GlyphView sendIcon = new GlyphView(context);
+        sendIcon.setGlyph(GlyphView.Glyph.SEND);
+        sendIcon.setColour(Color.BLACK);
+        sendIcon.setPadding(px(12), px(12), px(12), px(12));
+        sendIcon.setBackground(round(ACCENT, px(24), 0));
+        sendIcon.setContentDescription("Send to the AI");
+        sendIcon.setOnClickListener(view -> send());
+        LinearLayout.LayoutParams sendAt = new LinearLayout.LayoutParams(px(48), px(48));
+        sendAt.setMargins(px(8), 0, 0, 0);
+        bar.addView(sendIcon, sendAt);
+        addView(bar, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+        toast = new TextView(context);
+        toast.setTextColor(Color.WHITE);
+        toast.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        toast.setPadding(px(16), px(10), px(16), px(10));
+        toast.setBackground(round(0xFF323232, px(8), 0));
+        toast.setGravity(Gravity.CENTER);
+        toast.setVisibility(View.GONE);
+        LayoutParams toastAt = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        toastAt.setMargins(px(16), 0, px(16), px(150));
+        addView(toast, toastAt);
+        hideToast = () -> toast.setVisibility(View.GONE);
+        mode(false);
+        main.post(connection);
+    }
+
+    private void placeRail() {
+        LayoutParams at;
+        if (LAYOUT == Layout.SIDE_RAIL) {
+            rail.setOrientation(LinearLayout.VERTICAL);
+            rail.setBackground(null);
+            rail.setPadding(0, 0, 0, 0);
+            at = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL);
+            at.setMargins(0, 0, px(8), 0);
+        } else {
+            rail.setOrientation(LinearLayout.HORIZONTAL);
+            rail.setBackground(round(0xCC1E1E1E, px(28), 0));
+            rail.setPadding(px(6), px(6), px(6), px(6));
+            at = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            at.setMargins(0, 0, 0, px(84));
+        }
+        addView(rail, at);
+    }
+
+    private void mode(boolean wantPose) {
+        if (posing && !wantPose && gestures != null) {
+            gestures.cancel();
+        }
+        posing = wantPose;
+        camera.on(!wantPose);
+        pose.on(wantPose);
+        tag.setText(wantPose ? "Pose" : "Camera");
+        tag.setTextColor(wantPose ? Color.BLACK : 0xFFEEEEEE);
+        tag.setBackground(round(wantPose ? POSE_ORANGE : 0xFF2A2A2A, px(12), 0));
+        marks.invalidate();
+        if (wantPose && host.animator() == null) {
+            show("Still loading the 3D file");
+        }
+    }
+
+    // A new frame was drawn (the host calls this on the main thread).
+    void onFrame() {
+        if (gestures != null) {
+            gestures.frame(host.screen());
+        }
+        marks.invalidate();
+    }
+
+    void close() {
+        main.removeCallbacksAndMessages(null);
+    }
+
+    private void command(String line, String done) {
+        if (host.animator() == null) {
+            show("Still loading the 3D file");
+            return;
+        }
+        NpcAnimCommand.local(getContext(), line, answer -> {
+            if (!answer.optBoolean("ok")) {
+                String error = answer.optString("error");
+                show(error.startsWith("nothing to") ? "Nothing to " + error.substring("nothing to ".length()) : error);
+            } else if (line.startsWith("save-pose")) {
+                show("Pose saved as \"" + answer.optString("saved") + "\" (the AI can play it)");
+            } else if (done != null) {
+                show(done);
+            }
+            marks.invalidate();
+        });
+        host.wake();
+    }
+
+    private void send() {
+        String text = prompt.getText().toString().trim();
+        if (text.isEmpty()) {
+            return;
+        }
+        if (!VoiceService.claudeConnectedNow) {
+            show("No AI connected: start a Claude session to steer her by words");
+            return;
+        }
+        getContext().startForegroundService(new Intent(getContext(), VoiceService.class)
+            .setAction(VoiceService.ACTION_SEND_NPC_PROMPT).putExtra(VoiceService.EXTRA_TEXT, text));
+        prompt.setText("");
+        InputMethodManager keyboard = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (keyboard != null) {
+            keyboard.hideSoftInputFromWindow(prompt.getWindowToken(), 0);
+        }
+        show("Sent to the AI: \u201c" + text + "\u201d");
+    }
+
+    private void show(String text) {
+        toast.setText(text);
+        toast.setVisibility(View.VISIBLE);
+        main.removeCallbacks(hideToast);
+        main.postDelayed(hideToast, 2200);
+    }
+
+    // ---- Pose mode ----
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        if (!posing) {
+            return false;
+        }
+        NpcAnimator animator = host.animator();
+        if (animator == null) {
+            return true;
+        }
+        if (gestures == null) {
+            gestures = new NpcPoseGestures(animator.rig, dp, new Moves(animator));
+        }
+        gestures.frame(host.screen());
+        long now = SystemClock.uptimeMillis();
+        int index = event.getActionIndex();
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN:
+                gestures.down(event.getPointerId(index), event.getX(index), event.getY(index), now);
+                main.removeCallbacks(tick);
+                main.postDelayed(tick, TICK_MS);
+                break;
+            case MotionEvent.ACTION_MOVE:
+                for (int i = 0; i < event.getPointerCount(); i++) {
+                    gestures.move(event.getPointerId(i), event.getX(i), event.getY(i), now);
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP:
+                gestures.up(event.getPointerId(index), now);
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                gestures.cancel();
+                break;
+            default:
+                break;
+        }
+        return true;
+    }
+
+    // What the fingers do, handed to the animator on its thread.
+    private final class Moves implements NpcPoseGestures.Actions {
+        private final NpcAnimator animator;
+
+        Moves(NpcAnimator animator) {
+            this.animator = animator;
+        }
+
+        @Override
+        public void grab(int finger, int node, double[] target) {
+            for (int locked : animator.lockedNow) {
+                if (locked == node) {
+                    show(animator.rig.names[node] + " is locked; hold it still to unlock it");
+                    return;
+                }
+            }
+            animator.submit(() -> animator.grab(finger, node, target));
+            host.wake();
+        }
+
+        @Override
+        public void drag(int finger, double[] target) {
+            animator.submit(() -> animator.drag(finger, target));
+            host.wake();
+        }
+
+        @Override
+        public void release(int finger) {
+            animator.submit(() -> animator.release(finger));
+            host.wake();
+            NpcAnimCommand.announce();
+        }
+
+        @Override
+        public void toggleLock(int node) {
+            boolean locked = false;
+            for (int n : animator.lockedNow) {
+                locked |= n == node;
+            }
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
+            String name = animator.rig.names[node];
+            command((locked ? "unlock " : "lock ") + name, (locked ? "Unlocked " : "Locked ") + name);
+        }
+
+        @Override
+        public void hint(String text) {
+            show(text);
+        }
+    }
+
+    // ---- drawing ----
+
+    // The lock icons on locked parts, and in Pose mode a dot on every part that can be dragged and a ring on the dragged ones.
+    private final class Marks extends View {
+        private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint white = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint yellow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint dark = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF box = new RectF();
+        private boolean[] grabbable;
+
+        Marks(Context context) {
+            super(context);
+            dot.setColor(0x88FF8A65);
+            ring.setColor(POSE_ORANGE);
+            ring.setStyle(Paint.Style.STROKE);
+            ring.setStrokeWidth(2.5f * dp);
+            white.setColor(Color.WHITE);
+            white.setStyle(Paint.Style.STROKE);
+            white.setStrokeCap(Paint.Cap.ROUND);
+            yellow.setColor(LOCK_YELLOW);
+            dark.setColor(0xFF141414);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            NpcAnimator animator = host.animator();
+            NpcScreen screen = host.screen();
+            if (animator == null || screen == null) {
+                return;
+            }
+            if (posing) {
+                if (grabbable == null) {
+                    grabbable = NpcPoseGestures.grabbable(animator.rig);
+                }
+                for (int n = 0; n < grabbable.length; n++) {
+                    if (grabbable[n]) {
+                        float[] p = screen.node(n);
+                        canvas.drawCircle(p[0], p[1], 3.5f * dp, dot);
+                    }
+                }
+                for (int n : animator.grabbedNow) {
+                    float[] p = screen.node(n);
+                    canvas.drawCircle(p[0], p[1], 14 * dp, ring);
+                }
+            }
+            for (int n : animator.lockedNow) {
+                float[] p = screen.node(n);
+                lock(canvas, p[0], p[1] - 18 * dp, 22 * dp);
+            }
+        }
+
+        // The lock icon (draw-icons preview lock_real4x.png): a white shackle and a yellow body with a dark keyhole, on a
+        // dark edge so it reads on any colour, size px wide, centred on (x, y).
+        private void lock(Canvas canvas, float x, float y, float size) {
+            float unit = size / 24f;
+            canvas.save();
+            canvas.translate(x - 12 * unit, y - 12 * unit);
+            canvas.scale(unit, unit);
+            Paint edge = new Paint(white);
+            edge.setColor(0xFF141414);
+            edge.setStrokeWidth(5f);
+            drawShackle(canvas, edge);
+            box.set(3.8f, 9.8f, 20.2f, 22.2f);
+            canvas.drawRoundRect(box, 3.6f, 3.6f, dark);
+            white.setStrokeWidth(2.6f);
+            drawShackle(canvas, white);
+            box.set(5f, 11f, 19f, 21f);
+            canvas.drawRoundRect(box, 2.5f, 2.5f, yellow);
+            canvas.drawCircle(12f, 15.2f, 1.7f, dark);
+            box.set(11.2f, 15.2f, 12.8f, 18.6f);
+            canvas.drawRoundRect(box, 0.6f, 0.6f, dark);
+            canvas.restore();
+        }
+
+        private void drawShackle(Canvas canvas, Paint paint) {
+            Path shackle = new Path();
+            shackle.moveTo(7.4f, 12f);
+            shackle.lineTo(7.4f, 9.5f);
+            shackle.arcTo(new RectF(7.4f, 4.9f, 16.6f, 14.1f), 180f, 180f, false);
+            shackle.lineTo(16.6f, 12f);
+            canvas.drawPath(shackle, paint);
+        }
+    }
+
+    // A round rail button: its icon over its label, filled with the accent colour when on.
+    private final class Button extends LinearLayout {
+        private final GlyphView icon;
+        private final TextView label;
+
+        Button(Context context, GlyphView.Glyph glyph, String text, Runnable action) {
+            super(context);
+            setOrientation(VERTICAL);
+            setGravity(Gravity.CENTER);
+            icon = new GlyphView(context);
+            icon.setGlyph(glyph);
+            addView(icon, new LayoutParams(px(22), px(22)));
+            label = new TextView(context);
+            label.setText(text);
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+            label.setGravity(Gravity.CENTER);
+            addView(label, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+            setContentDescription(text);
+            setOnClickListener(view -> action.run());
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(px(BUTTON_DP), px(BUTTON_DP));
+            size.setMargins(px(5), px(5), px(5), px(5));
+            setLayoutParams(size);
+            on(false);
+        }
+
+        void on(boolean on) {
+            setBackground(round(on ? ACCENT : BUTTON, px(BUTTON_DP / 2), 0));
+            icon.setColour(on ? Color.BLACK : 0xFFEEEEEE);
+            icon.setBackdrop(on ? ACCENT : BUTTON);
+            label.setTextColor(on ? Color.BLACK : 0xFFEEEEEE);
+        }
+    }
+
+    private static GradientDrawable round(int colour, float radius, int border) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(colour);
+        shape.setCornerRadius(radius);
+        if (border != 0) {
+            shape.setStroke(2, border);
+        }
+        return shape;
+    }
+
+    private int px(float value) {
+        return Math.round(value * dp);
+    }
+}

@@ -106,6 +106,28 @@ final class NpcAnimator implements NpcPlayer.Driver {
     private final NpcPose shown;
     private final boolean[] locked;
     private NpcLimits limits;
+    // The user's drags (NpcPoseGestures through the view): finger -> the part it pulls, where to, and the bones that turn.
+    private final Map<Integer, Grab> grabs = new LinkedHashMap<>();
+    private final boolean[] base;
+    private final boolean[] trunk;
+    // For other threads (the lock icons): the locked nodes, and the dragged ones, as of the last change.
+    volatile int[] lockedNow = new int[0];
+    volatile int[] grabbedNow = new int[0];
+
+    static final int DRAG_PASSES = 6;
+    static final double TRUNK_STIFFNESS = 0.25;
+
+    private static final class Grab {
+        final int node;
+        final int[] chain;
+        double[] target;
+
+        Grab(int node, int[] chain, double[] target) {
+            this.node = node;
+            this.chain = chain;
+            this.target = target;
+        }
+    }
     private NpcCorrectives correctives;
     private float[] figureToGlb = GlbReader.identity();
     private double[] cameraGlb = {0, 0, 1};
@@ -127,6 +149,11 @@ final class NpcAnimator implements NpcPlayer.Driver {
         arms[0] = arm(rig, "l", "left");
         arms[1] = arm(rig, "r", "right");
         headFront = new double[] {0, 0, 1};
+        base = NpcPoseGestures.base(rig);
+        trunk = new boolean[rig.nodeCount()];
+        for (int n = headChain.length == 0 ? -1 : headChain[headChain.length - 1]; n >= 0 && !base[n]; n = rig.parents[n]) {
+            trunk[n] = true;
+        }
         if (!motions.isEmpty()) {
             player.play(motions.get(0), true, 1, 0);
         }
@@ -212,7 +239,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     // Something changes over time: a motion, a fade going on, or a live aim (look-at the camera follows the view).
     boolean moving() {
-        if (player.moving() || look != null || reach[0] != null || reach[1] != null) {
+        if (player.moving() || !grabs.isEmpty() || look != null || reach[0] != null || reach[1] != null) {
             return true;
         }
         for (Layer layer : poses.values()) {
@@ -242,6 +269,9 @@ final class NpcAnimator implements NpcPlayer.Driver {
                 pose.r[entry.getKey() * 4 + i] = (float) entry.getValue()[i];
             }
         }
+        if (!grabs.isEmpty()) {
+            solveGrabs(pose, world);
+        }
         if (look != null && headChain.length > 0) {
             double[] target = lookCamera ? cameraPoint(pose) : look.shown;
             NpcIk.aim(pose, headChain, frontOf(pose, headChain[headChain.length - 1]), target, look.strength, limits, locked);
@@ -262,6 +292,108 @@ final class NpcAnimator implements NpcPlayer.Driver {
             pose.weights[m] = (float) (pose.weights[m] + (layer.shown[0] - pose.weights[m]) * layer.strength);
         }
         shown.set(pose);
+    }
+
+    // ---- the user's drags ----
+
+    // A finger takes hold of a part to pull it to target (glTF). The bones from its parent up to the skeleton's base or
+    // the first locked one turn to follow; the part and that chain stop following the clip (they become joint poses,
+    // which Reset hands back). The first finger of a gesture makes one undo step. False for a locked or fixed part.
+    boolean grab(int finger, int node, double[] target) {
+        if (node < 0 || node >= rig.nodeCount() || base[node] || locked[node]) {
+            return false;
+        }
+        if (grabs.isEmpty()) {
+            remember();
+        }
+        List<Integer> chain = new ArrayList<>();
+        for (int n = rig.parents[node]; n >= 0 && !base[n] && !locked[n]; n = rig.parents[n]) {
+            chain.add(n);
+        }
+        int[] bones = new int[chain.size()];
+        for (int i = 0; i < bones.length; i++) {
+            bones[i] = chain.get(i);
+            hold(bones[i], shown.rotation(bones[i]));
+        }
+        hold(node, shown.rotation(node));
+        grabs.put(finger, new Grab(node, bones, target));
+        publishGrabs();
+        return true;
+    }
+
+    void drag(int finger, double[] target) {
+        Grab grab = grabs.get(finger);
+        if (grab != null) {
+            grab.target = target;
+        }
+    }
+
+    void release(int finger) {
+        if (grabs.remove(finger) != null) {
+            publishGrabs();
+        }
+    }
+
+    boolean dragging() {
+        return !grabs.isEmpty();
+    }
+
+    // A joint pose at full strength at once.
+    private void hold(int node, double[] q) {
+        Layer layer = poses.get(node);
+        if (layer == null) {
+            layer = new Layer(q, 0);
+            poses.put(node, layer);
+        }
+        layer.target = q.clone();
+        layer.shown = q.clone();
+        layer.strength = 1;
+        layer.goal = 1;
+        layer.leaving = false;
+        layer.fade = 0;
+    }
+
+    // Cyclic coordinate descent over every grab's chain, nearest bone first, the trunk stiffer than the limbs so the
+    // limb moves first and the spine bends only when pulled further; each turn kept within the joint limits. The result
+    // is kept as joint poses, so it stays when the finger lets go.
+    private void solveGrabs(NpcPose pose, float[] world) {
+        for (int pass = 0; pass < DRAG_PASSES; pass++) {
+            for (Grab grab : grabs.values()) {
+                for (int bone : grab.chain) {
+                    rig.worldsAlong(pose, grab.node, world);
+                    double[] joint = NpcIk.position(world, bone);
+                    double[] turn = NpcIk.fromTo(NpcIk.minus(NpcIk.position(world, grab.node), joint), NpcIk.minus(grab.target, joint));
+                    if (turn == null) {
+                        continue;
+                    }
+                    pose.turnInWorld(bone, new double[] {turn[0], turn[1], turn[2]}, turn[3] * (trunk[bone] ? TRUNK_STIFFNESS : 1));
+                    limits.clamp(pose, bone);
+                }
+            }
+        }
+        for (Grab grab : grabs.values()) {
+            for (int bone : grab.chain) {
+                hold(bone, pose.rotation(bone));
+            }
+        }
+    }
+
+    private void publishLocks() {
+        int[] out = new int[locks.size()];
+        int i = 0;
+        for (int node : locks.keySet()) {
+            out[i++] = node;
+        }
+        lockedNow = out;
+    }
+
+    private void publishGrabs() {
+        int[] out = new int[grabs.size()];
+        int i = 0;
+        for (Grab grab : grabs.values()) {
+            out[i++] = grab.node;
+        }
+        grabbedNow = out;
     }
 
     // The head's front in its own frame: the figure's front (+z of the figure frame) through its rest world turn.
@@ -572,6 +704,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
             remember();
             locks.clear();
             java.util.Arrays.fill(locked, false);
+            publishLocks();
             return ok("");
         }
         int node = joint(w[1]);
@@ -586,6 +719,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
             locks.remove(node);
             locked[node] = false;
         }
+        publishLocks();
         return ok("");
     }
 
@@ -610,6 +744,9 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
         locks.clear();
         java.util.Arrays.fill(locked, false);
+        grabs.clear();
+        publishLocks();
+        publishGrabs();
     }
 
     private Snapshot snapshot() {
@@ -656,6 +793,9 @@ final class NpcAnimator implements NpcPlayer.Driver {
             locks.put(e.getKey(), e.getValue());
             locked[e.getKey()] = true;
         }
+        grabs.clear();
+        publishLocks();
+        publishGrabs();
         look = null;
         if (s.look != null) {
             look = new Layer(s.look, DEFAULT_FADE);
@@ -692,7 +832,14 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     private Result savePose(String[] w) {
         if (w.length < 2 || !w[1].matches("[A-Za-z0-9_-]{1,40}")) {
-            return error("say npc save-pose NAME (letters, digits, - and _; then npc play pose:NAME)");
+            return error("say npc save-pose NAME (letters, digits, - and _; then npc play pose:NAME), or npc save-pose auto");
+        }
+        if (w[1].equals("auto")) {
+            int number = saved.size() + 1;
+            while (saved.containsKey(POSE_PREFIX + "pose-" + number)) {
+                number++;
+            }
+            w = new String[] {w[0], "pose-" + number};
         }
         NpcPose copy = new NpcPose(rig);
         copy.set(shown);
@@ -887,6 +1034,12 @@ final class NpcAnimator implements NpcPlayer.Driver {
         first = true;
         for (int node : locks.keySet()) {
             out.append(first ? "" : ",").append(quote(rig.names[node]));
+            first = false;
+        }
+        out.append("],\"grabbed\":[");
+        first = true;
+        for (Grab grab : grabs.values()) {
+            out.append(first ? "" : ",").append(quote(rig.names[grab.node]));
             first = false;
         }
         out.append("],\"look_at\":");

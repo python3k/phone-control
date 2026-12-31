@@ -49,6 +49,9 @@ final class ModelViewer {
             return;
         }
         Dialog dialog = new Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN);
+        }
         FrameLayout frame = new FrameLayout(context);
         TextView caption = new TextView(context);
         caption.setTextColor(Color.WHITE);
@@ -91,10 +94,15 @@ final class ModelViewer {
                     return;
                 }
                 NpcView[] live = new NpcView[1];
+                NpcControls[] controls = new NpcControls[1];
                 live[0] = new NpcView(context, hash, label, caption, () -> {
                     if (live[0].getParent() != null) {
                         live[0].close();
                         frame.removeView(live[0]);
+                        live[0].frameListener = null;
+                        controls[0].close();
+                        frame.removeView(controls[0]);
+                        caption.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
                         if (dialog.isShowing()) {
                             still.run();
                         }
@@ -102,7 +110,31 @@ final class ModelViewer {
                 });
                 live[0].setContentDescription(label.isEmpty() ? "3D view" : label);
                 frame.addView(live[0], 0, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-                closer[0] = live[0]::close;
+                // The user's controls (mode rail, Undo, Reset, Save, prompt bar, Pose mode) over the live view; the
+                // caption moves to the top to leave the bottom to the prompt bar.
+                controls[0] = new NpcControls(context, new NpcControls.Host() {
+                    @Override
+                    public NpcAnimator animator() {
+                        return live[0].animator();
+                    }
+
+                    @Override
+                    public NpcScreen screen() {
+                        return live[0].screenNow;
+                    }
+
+                    @Override
+                    public void wake() {
+                        live[0].wake();
+                    }
+                });
+                frame.addView(controls[0], 1, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+                live[0].frameListener = controls[0]::onFrame;
+                caption.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+                closer[0] = () -> {
+                    controls[0].close();
+                    live[0].close();
+                };
                 NpcAnimCommand.closer(dialog::dismiss);
             });
         }, "npc-sniff").start();

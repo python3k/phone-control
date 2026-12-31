@@ -405,6 +405,17 @@ final class NpcAnimCommand {
         }
     }
 
+    // From the view's own controls: one npc line (without "npc") answered to done on the main thread, broadcast and
+    // kept as the protocol's lines are.
+    static void local(Context context, String line, Consumer<JSONObject> done) {
+        new NpcAnimCommand(context, done).run("npc " + line);
+    }
+
+    // Tells every client the state now (after a drag by the user).
+    static void announce() {
+        MAIN.post(NpcAnimCommand::broadcastState);
+    }
+
     private static void broadcastState() {
         NpcAnimator now = animator;
         if (now == null) {

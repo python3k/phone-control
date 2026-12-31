@@ -125,6 +125,32 @@ final class GlbRig {
         return world;
     }
 
+    // The world matrices of node and its ancestors only (root first), into world: enough for a chain's positions while one
+    // of its bones turns, far cheaper than every node.
+    void worldsAlong(NpcPose pose, int node, float[] world) {
+        int depth = 0;
+        for (int n = node; n >= 0; n = parents[n]) {
+            depth++;
+        }
+        int[] path = new int[depth];
+        for (int n = node, i = depth - 1; n >= 0; n = parents[n], i--) {
+            path[i] = n;
+        }
+        float[] local = new float[16];
+        for (int n : path) {
+            if (fixed[n] != null) {
+                System.arraycopy(fixed[n], 0, local, 0, 16);
+            } else {
+                trs(pose.t, pose.r, pose.s, n, local);
+            }
+            if (parents[n] < 0) {
+                System.arraycopy(local, 0, world, n * 16, 16);
+            } else {
+                multiply(world, parents[n] * 16, local, 0, world, n * 16);
+            }
+        }
+    }
+
     // The palette for the pose (16 numbers per entry, column-major) into out; world is scratch of 16 per node.
     float[] palette(NpcPose pose, float[] world, float[] out) {
         worlds(pose, world);

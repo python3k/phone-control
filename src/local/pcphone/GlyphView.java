@@ -9,7 +9,7 @@ import android.view.View;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ADD_3D, FULLSCREEN, FULLSCREEN_EXIT, ERASER, TURN_FIGURE, SELECT_ALL, CLOSE, UNDO, REDO, RESET }
+    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ADD_3D, FULLSCREEN, FULLSCREEN_EXIT, ERASER, TURN_FIGURE, SELECT_ALL, CLOSE, VIDEO_CAMERA, POSE, SAVE, SEND, UNDO, REDO, RESET }
 
     private static final float GRID = 24f;
     private static final float LIT_BULB_RADIUS = 2.1f;
@@ -174,6 +174,14 @@ final class GlyphView extends View {
             drawUndo(canvas, true);
         } else if (glyph == Glyph.RESET) {
             drawReset(canvas);
+        } else if (glyph == Glyph.VIDEO_CAMERA) {
+            drawVideoCamera(canvas);
+        } else if (glyph == Glyph.POSE) {
+            drawPose(canvas);
+        } else if (glyph == Glyph.SAVE) {
+            drawSave(canvas);
+        } else if (glyph == Glyph.SEND) {
+            drawSend(canvas);
         }
         canvas.restore();
     }
@@ -201,6 +209,56 @@ final class GlyphView extends View {
         canvas.drawPath(head, fill);
         stroke.setStrokeCap(cap);
         canvas.restore();
+    }
+
+    // The NPC view's Camera mode (turn, tilt, zoom the view): a video camera, a rounded body with its lens cone on the right.
+    private void drawVideoCamera(Canvas canvas) {
+        stroke.setStrokeWidth(2.2f);
+        rect.set(3f, 7f, 15.5f, 17f);
+        canvas.drawRoundRect(rect, 2f, 2f, stroke);
+        Path lens = new Path();
+        lens.moveTo(15f, 12f);
+        lens.lineTo(21.5f, 7.5f);
+        lens.lineTo(21.5f, 16.5f);
+        lens.close();
+        canvas.drawPath(lens, fill);
+    }
+
+    // The NPC view's Pose mode (move her limbs): a stick figure with one arm raised.
+    private void drawPose(Canvas canvas) {
+        Paint.Cap cap = stroke.getStrokeCap();
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        canvas.drawCircle(12f, 4.6f, 2.6f, fill);
+        stroke.setStrokeWidth(2.6f);
+        canvas.drawLine(12f, 8.6f, 12f, 14.2f, stroke);
+        stroke.setStrokeWidth(2.2f);
+        canvas.drawLine(12f, 9.4f, 5.8f, 4.8f, stroke);
+        canvas.drawLine(12f, 9.4f, 18f, 13f, stroke);
+        stroke.setStrokeWidth(2.4f);
+        canvas.drawLine(12f, 14.2f, 8f, 21f, stroke);
+        canvas.drawLine(12f, 14.2f, 16.2f, 21f, stroke);
+        stroke.setStrokeCap(cap);
+    }
+
+    // Save pose: a floppy disk, outline with its shutter at the top and the hub below.
+    private void drawSave(Canvas canvas) {
+        stroke.setStrokeWidth(2.2f);
+        rect.set(3.5f, 3.5f, 20.5f, 20.5f);
+        canvas.drawRoundRect(rect, 2.5f, 2.5f, stroke);
+        rect.set(7.5f, 3.5f, 15.5f, 9.2f);
+        canvas.drawRoundRect(rect, 0.8f, 0.8f, fill);
+        canvas.drawCircle(12f, 15f, 2.8f, fill);
+    }
+
+    // Send: a filled arrowhead pointing right with a notch at its back.
+    private void drawSend(Canvas canvas) {
+        Path arrow = new Path();
+        arrow.moveTo(3f, 3.5f);
+        arrow.lineTo(21.5f, 12f);
+        arrow.lineTo(3f, 20.5f);
+        arrow.lineTo(8.5f, 12f);
+        arrow.close();
+        canvas.drawPath(arrow, fill);
     }
 
     // Reset (back to how the figure was placed): one circle arrow running anticlockwise from the top almost all the way

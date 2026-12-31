@@ -73,6 +73,10 @@ final class NpcView extends GLSurfaceView {
     private volatile String fps = "";
     private volatile String playing = "";
     private volatile boolean failed;
+    // For the user's controls (NpcControls): the newest frame drawn, and who to tell on the main thread.
+    volatile NpcScreen screenNow;
+    volatile Runnable frameListener;
+    private final java.util.concurrent.atomic.AtomicBoolean framePosted = new java.util.concurrent.atomic.AtomicBoolean();
     private float lastX;
     private float lastY;
     private boolean moved;
@@ -220,6 +224,12 @@ final class NpcView extends GLSurfaceView {
         now.player.play(now.motions.get(now.next), true, 1, FADE_SECONDS);
     }
 
+    // The open NPC's animator, null while it loads.
+    NpcAnimator animator() {
+        Loaded now = loaded;
+        return now == null ? null : now.animator;
+    }
+
     // Draws continuously again (a command came in, or something started to move).
     void wake() {
         setRenderMode(RENDERMODE_CONTINUOUSLY);
@@ -335,6 +345,17 @@ final class NpcView extends GLSurfaceView {
                 model.fit.matrix[8], model.fit.matrix[9], model.fit.matrix[10]
             };
             gl.draw(player.palette(), player.morphWeights(), mvp, times3(lightTurn, fitTurn), !model.model.unlit());
+            Runnable listener = frameListener;
+            if (listener != null) {
+                GlbRig rig = model.model.rig;
+                screenNow = new NpcScreen(mvp, width, height, rig.worlds(model.animator.shown(), new float[rig.nodeCount() * 16]));
+                if (framePosted.compareAndSet(false, true)) {
+                    main.post(() -> {
+                        framePosted.set(false);
+                        listener.run();
+                    });
+                }
+            }
             frames++;
             busyMs += (SystemClock.elapsedRealtimeNanos() - now) / 1e6;
             if (now - windowStart >= 1_000_000_000L) {

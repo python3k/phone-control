@@ -1,0 +1,283 @@
+package local.pcphone;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+
+// The user's NPC controls, their pure parts: the frame the controls see (NpcScreen), the finger rules of Pose mode
+// (NpcPoseGestures: drag on a part, two parts, same limb, one on and one off, pinch for depth, long press to lock, the
+// hit radius), the animator's drags (full-body IK with locks, the body never turning, Reset and Undo), Riley, and source
+// checks for the overlay, the prompt bar's route and the icons.
+public final class NpcControlsCheck {
+
+    private static final Path RILEY = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/ship/riley_full_smile.glb");
+
+    private static int checks;
+    private static int failures;
+
+    public static void main(String[] args) throws IOException {
+        screen();
+        gestures();
+        drags();
+        riley();
+        sources();
+        System.out.println("checks " + checks + ", failures " + failures);
+        if (failures > 0) {
+            System.exit(1);
+        }
+    }
+
+    // glTF to clip space: x as is, y - 0.75, depth = -z / 2 (nearer the viewer, +z, is smaller), on 1000 x 1000 px.
+    static NpcScreen flat(GlbRig rig, NpcPose pose) {
+        float[] mvp = GlbReader.identity();
+        mvp[10] = -0.5f;
+        mvp[13] = -0.75f;
+        return new NpcScreen(mvp, 1000, 1000, rig.worlds(pose, new float[rig.nodeCount() * 16]));
+    }
+
+    private static void screen() {
+        GlbRig rig = NpcApiCheck.body();
+        NpcScreen s = flat(rig, new NpcPose(rig));
+        float[] head = s.node(1);
+        expect("screen: the head's pixel", "500 75", String.format(Locale.ROOT, "%.0f %.0f", head[0], head[1]));
+        double[] back = s.glb(head[0], head[1], head[2]);
+        expect("screen: back to glTF", "0.000 1.600 0.000", String.format(Locale.ROOT, "%.3f %.3f %.3f", back[0], back[1], back[2] + 0.0).replace("-0.000", "0.000"));
+        double[] toward = s.towardsViewer();
+        expect("screen: the viewer is at +z", "0.0 0.0 1.0", String.format(Locale.ROOT, "%.1f %.1f %.1f", toward[0], toward[1], Math.abs(toward[2]) < 1e-9 ? 0 : toward[2]));
+        expect("screen: units per pixel", "0.0020", String.format(Locale.ROOT, "%.4f", s.unitsPerPixel()));
+    }
+
+    // Records what the gestures ask for.
+    static final class Log implements NpcPoseGestures.Actions {
+        final List<String> calls = new ArrayList<>();
+        double[] last;
+
+        @Override
+        public void grab(int finger, int node, double[] target) {
+            calls.add("grab " + finger + " " + node);
+            last = target;
+        }
+
+        @Override
+        public void drag(int finger, double[] target) {
+            calls.add("drag " + finger);
+            last = target;
+        }
+
+        @Override
+        public void release(int finger) {
+            calls.add("release " + finger);
+        }
+
+        @Override
+        public void toggleLock(int node) {
+            calls.add("lock " + node);
+        }
+
+        @Override
+        public void hint(String text) {
+            calls.add("hint");
+        }
+    }
+
+    private static void gestures() {
+        GlbRig rig = NpcApiCheck.body();
+        NpcScreen s = flat(rig, new NpcPose(rig));
+        Log log = new Log();
+        NpcPoseGestures g = new NpcPoseGestures(rig, 1, log);
+        g.frame(s);
+        expect("parts: head, arm, forearm and wrist, not the base", "[false, true, true, true, true]", Arrays.toString(g.grabbable));
+        float[] wrist = s.node(4);
+        float[] lower = s.node(3);
+        expect("hit: on the wrist", 4, g.hit(wrist[0] + 20, wrist[1]));
+        expect("hit: beyond the 48 dp radius", -1, g.hit(wrist[0] + 60, wrist[1] + 60));
+        expect("hit: on the forearm bone near its lower end", 4, g.hit(lower[0] + 5, (lower[1] * 0.3f + wrist[1] * 0.7f)));
+
+        g.down(0, wrist[0], wrist[1], 0);
+        g.move(0, wrist[0] + 100, wrist[1], 50);
+        expect("drag: grabs the wrist and drags it", "[grab 0 4, drag 0]", log.calls.toString());
+        expect("drag: 100 px right is 0.2 units", "0.000 0.900", String.format(Locale.ROOT, "%.3f %.3f", log.last[0], log.last[1]));
+        g.up(0, 100);
+        expect("drag: let go", "release 0", log.calls.get(log.calls.size() - 1));
+
+        log.calls.clear();
+        float[] head = s.node(1);
+        g.down(0, head[0], head[1], 1000);
+        g.tick(1300);
+        expect("long press: not yet at 300 ms", "[]", log.calls.toString());
+        g.tick(1510);
+        expect("long press: locks the head at 500 ms", "[lock 1]", log.calls.toString());
+        g.move(0, head[0] + 100, head[1], 1600);
+        g.up(0, 1700);
+        expect("long press: no drag after it", "[lock 1]", log.calls.toString());
+
+        log.calls.clear();
+        g.down(0, wrist[0], wrist[1], 2000);
+        g.down(1, lower[0], lower[1], 2010);
+        g.move(1, lower[0] + 50, lower[1], 2050);
+        expect("same limb: the second finger does nothing", "[]", log.calls.toString());
+        g.move(0, wrist[0] + 50, wrist[1], 2060);
+        expect("same limb: the first finger drags", "[grab 0 4, drag 0]", log.calls.toString());
+        g.up(1, 2100);
+        g.up(0, 2110);
+
+        log.calls.clear();
+        g.down(0, wrist[0], wrist[1], 3000);
+        g.down(1, 900, 900, 3010);
+        g.move(1, 950, 900, 3050);
+        expect("one on, one off: the air finger is ignored", "[]", log.calls.toString());
+        g.up(1, 3060);
+        g.up(0, 3070);
+
+        log.calls.clear();
+        g.down(0, wrist[0] - 100, wrist[1], 4000);
+        g.down(1, wrist[0] + 100, wrist[1], 4010);
+        expect("pinch: the part between the air fingers", "[grab 1000 4]", log.calls.toString());
+        g.move(1, wrist[0] + 200, wrist[1], 4050);
+        expect("pinch: spreading 1.5 times pulls 0.2 towards the viewer, the middle moved 0.1 right", "-0.100 0.200",
+            String.format(Locale.ROOT, "%.3f %.3f", log.last[0], log.last[2]));
+        g.up(0, 4100);
+        expect("pinch: ends when a finger lifts", "release 1000", log.calls.get(log.calls.size() - 1));
+        g.up(1, 4110);
+
+        log.calls.clear();
+        g.down(0, 50, 950, 5000);
+        g.down(1, 150, 950, 5010);
+        expect("pinch: nothing between the fingers only gives a hint", "[hint]", log.calls.toString());
+        g.up(0, 5050);
+        g.up(1, 5060);
+    }
+
+    private static double[] where(NpcAnimator a, int node) {
+        float[] world = a.rig.worlds(a.shown(), new float[a.rig.nodeCount() * 16]);
+        return NpcIk.position(world, node);
+    }
+
+    private static void drags() {
+        GlbRig rig = NpcApiCheck.body();
+        NpcAnimator a = new NpcAnimator(rig, new ArrayList<>(Arrays.asList(NpcMotion.REST)));
+        a.step(0.016);
+        double[] target = {0.0, 1.1, 0.25};
+        expect("drag: grab the wrist", true, a.grab(0, 4, target));
+        for (int i = 0; i < 5; i++) {
+            a.step(0.016);
+        }
+        double[] hand = where(a, 4);
+        expect("drag: the wrist follows the finger", true, NpcIk.length(NpcIk.minus(hand, target)) < 0.01);
+        expect("drag: the body never turns", "0.000", String.format(Locale.ROOT, "%.3f", Math.abs(a.shown().r[0]) + Math.abs(a.shown().r[1]) + Math.abs(a.shown().r[2])));
+        expect("drag: the state names the grabbed part", true, a.stateJson().contains("\"grabbed\":[\"wrist.R\"]"));
+        a.release(0);
+        a.step(0.016);
+        expect("drag: the pose stays after letting go", true, NpcIk.length(NpcIk.minus(where(a, 4), target)) < 0.01);
+        expect("drag: one undo puts it back", true, a.run("undo").ok);
+        a.step(0.016);
+        expect("drag: back at rest", "-0.200 0.900", String.format(Locale.ROOT, "%.3f %.3f", where(a, 4)[0], where(a, 4)[1]));
+        a.run("lock lowerarm01.R");
+        a.step(0.016);
+        expect("drag: a locked part cannot be grabbed", false, a.grab(0, 3, target));
+        expect("drag: the wrist below a locked forearm has nothing to turn", true, a.grab(0, 4, target));
+        a.step(0.016);
+        a.step(0.016);
+        expect("drag: so it stays", "-0.200 0.900", String.format(Locale.ROOT, "%.3f %.3f", where(a, 4)[0], where(a, 4)[1]));
+        a.release(0);
+        expect("reset: ok", true, a.run("reset fade 0").ok);
+        a.step(0.016);
+        expect("reset: removes the locks", "0", String.valueOf(a.lockedNow.length));
+        expect("reset: the base cannot be grabbed", false, a.grab(0, 0, target));
+        expect("drag: moving while a finger holds", true, a.grab(0, 4, target) && a.moving());
+    }
+
+    private static void riley() throws IOException {
+        if (!Files.exists(RILEY)) {
+            System.out.println("skipped: no " + RILEY);
+            return;
+        }
+        byte[] bytes = Files.readAllBytes(RILEY);
+        GlbRig rig = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb.rig;
+        boolean[] parts = NpcPoseGestures.grabbable(rig);
+        int count = 0;
+        for (boolean p : parts) {
+            count += p ? 1 : 0;
+        }
+        int wrist = rig.node("wrist.R");
+        int root = rig.node("root");
+        int spine = rig.node("spine01");
+        System.out.println("Riley: " + count + " draggable parts");
+        expect("Riley: the wrist can be dragged, the root cannot", true, wrist >= 0 && parts[wrist] && !parts[root]);
+        boolean finger = false;
+        int fingers = 0;
+        for (int n = 0; n < rig.nodeCount(); n++) {
+            if (rig.names[n].toLowerCase(Locale.ROOT).contains("finger")) {
+                fingers++;
+                finger |= parts[n];
+            }
+        }
+        expect("Riley: no finger can be grabbed", "false " + true, finger + " " + (fingers > 0));
+        NpcAnimator a = new NpcAnimator(rig, new ArrayList<>(Arrays.asList(NpcMotion.REST)));
+        String limits = "/mnt/sdcard/3d-models/riley/skeleton_test/data/joint_ranges.json";
+        if (Files.exists(Paths.get(limits))) {
+            a.limits(NpcLimits.parse(rig, new String(Files.readAllBytes(Paths.get(limits)), StandardCharsets.UTF_8)));
+        }
+        a.step(0.016);
+        double[] start = where(a, wrist);
+        double[] far = {start[0] - 0.6, start[1] + 0.9, start[2] + 0.3};
+        a.grab(0, wrist, far);
+        long began = System.nanoTime();
+        for (int i = 0; i < 10; i++) {
+            a.step(1 / 30.0);
+        }
+        double ms = (System.nanoTime() - began) / 1e6 / 10;
+        double[] rest = {rig.restR[root * 4], rig.restR[root * 4 + 1], rig.restR[root * 4 + 2], rig.restR[root * 4 + 3]};
+        double[] now = a.shown().rotation(root);
+        double turned = Math.abs(rest[0] - now[0]) + Math.abs(rest[1] - now[1]) + Math.abs(rest[2] - now[2]) + Math.abs(rest[3] - now[3]);
+        expect("Riley: pulled beyond reach, the root (the whole body) does not turn", "0.0000", String.format(Locale.ROOT, "%.4f", turned));
+        double[] spineRest = {rig.restR[spine * 4], rig.restR[spine * 4 + 1], rig.restR[spine * 4 + 2], rig.restR[spine * 4 + 3]};
+        double[] spineNow = a.shown().rotation(spine);
+        double bend = Math.toDegrees(2 * Math.acos(Math.min(1, Math.abs(NpcPose.multiply(spineNow, NpcPose.conjugate(spineRest))[3]))));
+        double[] hand = where(a, wrist);
+        System.out.println(String.format(Locale.ROOT, "Riley drag: hand moved %.3f of %.3f asked, spine01 bent %.1f deg, %.2f ms a step on this JVM",
+            NpcIk.length(NpcIk.minus(hand, start)), NpcIk.length(NpcIk.minus(far, start)), bend, ms));
+        expect("Riley: the hand comes most of the way", true, NpcIk.length(NpcIk.minus(hand, far)) < 0.5 * NpcIk.length(NpcIk.minus(far, start)));
+        boolean finite = true;
+        for (float x : a.player.palette()) {
+            finite &= !Float.isNaN(x) && !Float.isInfinite(x);
+        }
+        expect("Riley: finite palette", true, finite);
+    }
+
+    private static void sources() throws IOException {
+        String viewer = source("src/local/pcphone/ModelViewer.java");
+        expect("viewer: the controls lie over the live view", true, viewer.contains("new NpcControls(context, new NpcControls.Host()") && viewer.contains("live[0].frameListener = controls[0]::onFrame"));
+        String controls = source("src/local/pcphone/NpcControls.java");
+        expect("controls: the side rail now, one switch for the bottom toolbar", true, controls.contains("static final Layout LAYOUT = Layout.SIDE_RAIL;"));
+        expect("controls: Camera, Pose, Undo, Reset, Save", true, controls.contains("\"Camera\"") && controls.contains("\"Pose\"") && controls.contains("\"Undo\"")
+            && controls.contains("\"Reset\"") && controls.contains("\"Save\""));
+        expect("controls: through the npc commands", true, controls.contains("NpcAnimCommand.local(getContext(), line,"));
+        expect("controls: no AI connected", true, controls.contains("\"No AI connected\""));
+        expect("controls: a short vibration on lock", true, controls.contains("performHapticFeedback(HapticFeedbackConstants.LONG_PRESS"));
+        expect("controls: no knowledge of the full-screen view", false, controls.contains("NpcView"));
+        String voice = source("src/local/pcphone/VoiceService.java");
+        expect("prompt: a typed turn to the selected session tagged [npc]", true, voice.contains("static final String NPC_PROMPT_TAG = \"[npc] \";")
+            && voice.contains("sendTypedTurn(target, NPC_PROMPT_TAG + text, SessionDirectory.MAIN_CHAT)"));
+        String glyphs = source("src/local/pcphone/GlyphView.java");
+        expect("icons: video camera, pose, save, send", true, glyphs.contains("VIDEO_CAMERA, POSE, SAVE, SEND, UNDO, REDO, RESET }") && glyphs.contains("private void drawPose(Canvas canvas)"));
+    }
+
+    private static String source(String path) throws IOException {
+        return new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8);
+    }
+
+    private static void expect(String what, Object want, Object got) {
+        checks++;
+        if (!String.valueOf(want).equals(String.valueOf(got))) {
+            failures++;
+            System.out.println("FAIL " + what + ": want " + want + ", got " + got);
+        }
+    }
+}

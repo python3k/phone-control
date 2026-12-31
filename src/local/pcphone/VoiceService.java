@@ -124,6 +124,9 @@ public class VoiceService extends Service {
     static final String ACTION_RENAME_CONVERSATION = "local.pcphone.RENAME_CONVERSATION";
     static final String ACTION_DELETE_CONVERSATION = "local.pcphone.DELETE_CONVERSATION";
     static final String ACTION_SEND_TYPED = "local.pcphone.SEND_TYPED";
+    // The NPC view's prompt bar: the text goes to the selected session as a typed turn, tagged NPC_PROMPT_TAG.
+    static final String ACTION_SEND_NPC_PROMPT = "local.pcphone.SEND_NPC_PROMPT";
+    static final String NPC_PROMPT_TAG = "[npc] ";
     static final String ACTION_PICK_OFFLINE = "local.pcphone.PICK_OFFLINE";
     static final String ACTION_NEW_CONVERSATION = "local.pcphone.NEW_CONVERSATION";
     static final String ACTION_LINK_CONVERSATION = "local.pcphone.LINK_CONVERSATION";
@@ -320,6 +323,16 @@ public class VoiceService extends Service {
         if (ACTION_SEND_TYPED.equals(action)) {
             sendTypedTurn(intent.getStringExtra(EXTRA_SESSION_ID), String.valueOf(intent.getStringExtra(EXTRA_TEXT)).trim(),
                 intent.getLongExtra(EXTRA_THREAD, SessionDirectory.MAIN_CHAT));
+        }
+        if (ACTION_SEND_NPC_PROMPT.equals(action)) {
+            refreshSessions();
+            String target = sessions.selected();
+            String text = String.valueOf(intent.getStringExtra(EXTRA_TEXT)).trim();
+            if (target == null || !claudeConnected()) {
+                AppLog.info("npc prompt not sent: no AI connected");
+            } else if (!text.isEmpty()) {
+                sendTypedTurn(target, NPC_PROMPT_TAG + text, SessionDirectory.MAIN_CHAT);
+            }
         }
         if (ACTION_PICK_OFFLINE.equals(action)) {
             sessions.pickOffline(intent.getStringExtra(EXTRA_SESSION_ID));
