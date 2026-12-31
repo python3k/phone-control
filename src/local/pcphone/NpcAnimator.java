@@ -1461,6 +1461,11 @@ final class NpcAnimator implements NpcPlayer.Driver {
         return out.toString();
     }
 
+    // The toe group's bend per foot now (degrees up).
+    double[] toeBend() {
+        return free.toes.shown();
+    }
+
     // A joint by its bone name, else by its VRM role name (leftUpperArm, ...), -1 for none.
     int joint(String name) {
         for (int n = 0; n < rig.names.length; n++) {

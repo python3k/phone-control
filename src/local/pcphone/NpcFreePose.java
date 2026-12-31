@@ -12,7 +12,8 @@ import java.util.Set;
 //   npc foot left|right plant | lift [X Y Z] [fade SEC]                           foot locking (NpcContacts);
 //   npc contact PART X Y Z | PART off | clear [fade SEC]                          full-body IK with contacts;
 //   npc floor on|off                                                              the floor as a limit (NpcFloor);
-//   npc sequence BASE64 [speed S] | stop                                          a pose timeline (NpcSequence).
+//   npc sequence BASE64 [speed S] | stop                                          a pose timeline (NpcSequence);
+// and the toe group, bent at the ball of the foot while the body is posed on the floor (NpcToeGroup).
 // The root's first move plants the feet that have no contact, so they stay put while the body moves; a drag of a foot
 // lifts it. A sequence's samples go through the same layers. Positions in the figure frame. One job: these layers'
 // state, verbs and frame steps. Plain Java.
@@ -45,6 +46,7 @@ final class NpcFreePose {
     final NpcRootControl root = new NpcRootControl();
     final NpcContacts contacts;
     final NpcFloor floor = new NpcFloor();
+    final NpcToeGroup toes;
     private final GlbRig rig;
     private final NpcRoles roles;
     private final Host host;
@@ -66,6 +68,8 @@ final class NpcFreePose {
         this.roles = NpcRoles.of(rig);
         this.host = host;
         this.contacts = new NpcContacts(rig);
+        this.toes = new NpcToeGroup(rig);
+        toes.rest(axes);
         contacts.lifts(null, axes);
         floor.rest(rig, null, axes, contacts.jointsForFloor());
     }
@@ -74,6 +78,7 @@ final class NpcFreePose {
         this.axes = axes;
         contacts.lifts(body, axes);
         floor.rest(rig, body, axes, contacts.jointsForFloor());
+        toes.rest(axes);
     }
 
     NpcFigureAxes axes() {
@@ -97,7 +102,7 @@ final class NpcFreePose {
     }
 
     boolean moving() {
-        return root.fading() || contacts.busy() || sequence != null;
+        return root.fading() || contacts.busy() || sequence != null || toes.moving();
     }
 
     // ---- the frame ----
@@ -112,6 +117,7 @@ final class NpcFreePose {
         }
         root.advance(dt);
         contacts.advance(dt);
+        toes.advance(dt);
     }
 
     // Before the joint layers: the root's offsets.
@@ -125,6 +131,7 @@ final class NpcFreePose {
         if (contacts.busy() || floorNow) {
             contacts.solve(pose, limits, locked, floor, body, ends, axes, floorNow);
         }
+        toes.apply(pose, limits, locked, axes, floorNow && floor.on);
     }
 
     void mark(boolean[] movable, boolean[] active) {
