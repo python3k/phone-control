@@ -86,15 +86,17 @@ final class NpcView extends GLSurfaceView {
         final GlbModel model;
         final NpcGlMesh mesh;
         final NpcPlayer player;
+        final NpcAnimator animator;
         final List<NpcMotion> motions;
         final NpcFrame.Fit fit;
         final Bitmap[] pictures;
         int next;
 
-        Loaded(GlbModel model, NpcGlMesh mesh, NpcPlayer player, List<NpcMotion> motions, NpcFrame.Fit fit, Bitmap[] pictures) {
+        Loaded(GlbModel model, NpcGlMesh mesh, NpcAnimator animator, List<NpcMotion> motions, NpcFrame.Fit fit, Bitmap[] pictures) {
             this.model = model;
             this.mesh = mesh;
-            this.player = player;
+            this.animator = animator;
+            this.player = animator.player;
             this.motions = motions;
             this.fit = fit;
             this.pictures = pictures;
@@ -145,8 +147,11 @@ final class NpcView extends GLSurfaceView {
 
             @Override
             public boolean onSingleTapConfirmed(MotionEvent event) {
-                queueEvent(NpcView.this::nextMotion);
-                setRenderMode(RENDERMODE_CONTINUOUSLY);
+                Loaded now = loaded;
+                if (now != null) {
+                    now.animator.submit(NpcView.this::nextMotion);
+                }
+                wake();
                 return true;
             }
         });
@@ -170,11 +175,11 @@ final class NpcView extends GLSurfaceView {
             }
             NpcFrame.Fit fit = NpcFrame.fit(model.mesh.positions, MeshFit.stored(app));
             NpcGlMesh mesh = NpcGlMesh.pack(model);
-            NpcPlayer player = new NpcPlayer(model.rig);
             List<NpcMotion> motions = new ArrayList<>(model.rig.clips);
             motions.add(new NpcTestMotion(model.rig));
             motions.add(NpcMotion.REST);
-            player.play(motions.get(0), true, 1, 0);
+            NpcAnimator animator = new NpcAnimator(model.rig, motions);
+            NpcAnimCommand.prepare(app, hash, animator);
             Bitmap[] pictures = new Bitmap[model.images.size()];
             int maxPx = Math.min(FigureTextureSettings.maxPx, 4096);
             for (int i = 0; i < pictures.length; i++) {
@@ -184,7 +189,8 @@ final class NpcView extends GLSurfaceView {
                 model.mesh.vertexCount(), model.mesh.triangleCount(), model.rig.nodeCount(), model.rig.paletteSize(), model.rig.jointCount,
                 model.rig.morphs.size(), model.rig.clips.size(), mesh.bytes() / 1048576.0, SystemClock.elapsedRealtime() - started));
             playing = motions.get(0).name();
-            loaded = new Loaded(model, mesh, player, motions, fit, pictures);
+            loaded = new Loaded(model, mesh, animator, motions, fit, pictures);
+            NpcAnimCommand.opened(this, hash, label, animator);
             main.post(() -> {
                 keepInView();
                 describe();
@@ -214,7 +220,35 @@ final class NpcView extends GLSurfaceView {
         now.player.play(now.motions.get(now.next), true, 1, FADE_SECONDS);
     }
 
+    // Draws continuously again (a command came in, or something started to move).
+    void wake() {
+        setRenderMode(RENDERMODE_CONTINUOUSLY);
+        requestRender();
+    }
+
+    // The figure frame (+x its left, +y up, +z its front, 1 = its height, origin between the feet) to glTF: the fitted
+    // frame mirrored in x and z (MeshFit turns the front to -z), through the inverse of the fit.
+    static float[] figureToGlb(float[] fit) {
+        float[] flip = GlbReader.identity();
+        flip[0] = -1;
+        flip[10] = -1;
+        return GlbRig.multiplyNew(GlbRig.invert(fit, 0), flip);
+    }
+
+    // The direction towards the viewer, in glTF: NpcFrame's depth axis through the inverse of the fit, unit length.
+    static double[] cameraGlb(float[] fit, NpcFrame.ModelTurnState view) {
+        double turn = Math.toRadians(-view.azimuth);
+        double e = Math.toRadians(view.elevation);
+        double[] d = {Math.cos(e) * Math.sin(turn), Math.sin(e), -Math.cos(e) * Math.cos(turn)};
+        float[] inverse = GlbRig.invert(fit, 0);
+        double[] g = {inverse[0] * d[0] + inverse[4] * d[1] + inverse[8] * d[2], inverse[1] * d[0] + inverse[5] * d[1] + inverse[9] * d[2],
+            inverse[2] * d[0] + inverse[6] * d[1] + inverse[10] * d[2]};
+        double[] u = NpcTestMotion.unit(g);
+        return u == null ? new double[] {0, 0, 1} : u;
+    }
+
     void close() {
+        NpcAnimCommand.closed(this);
         worker.shutdownNow();
         queueEvent(() -> {
             Frames frames = renderer;
@@ -290,8 +324,9 @@ final class NpcView extends GLSurfaceView {
             }
             last = now;
             NpcPlayer player = model.player;
-            player.step(seconds);
             NpcFrame.ModelTurnState view = state;
+            model.animator.view(figureToGlb(model.fit.matrix), cameraGlb(model.fit.matrix, view));
+            model.animator.step(seconds);
             float[] mvp = GlbRig.multiplyNew(NpcFrame.view(model.fit.reach, view, width, height), model.fit.matrix);
             float[] lightTurn = NpcFrame.lightTurn(view);
             float[] fitTurn = {
@@ -309,6 +344,7 @@ final class NpcView extends GLSurfaceView {
                 double rate = frames * 1e9 / (now - windowStart);
                 String text = String.format(Locale.ROOT, "%.0f fps", rate);
                 fps = text;
+                model.animator.fps(text);
                 playing = player.playing();
                 long nowMs = SystemClock.elapsedRealtime();
                 if (nowMs - lastLog >= LOG_EVERY_MS) {
@@ -322,7 +358,7 @@ final class NpcView extends GLSurfaceView {
                 windowStart = now;
                 main.post(NpcView.this::describe);
             }
-            if (!player.moving()) {
+            if (!model.animator.moving()) {
                 setRenderMode(RENDERMODE_WHEN_DIRTY);
             }
         }

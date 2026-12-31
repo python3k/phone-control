@@ -37,7 +37,15 @@ final class ModelViewer {
     }
 
     static void show(Context context, String hash, String label) {
+        show(context, hash, label, null);
+    }
+
+    // onClosed: runs when the viewer closes (null for nothing).
+    static void show(Context context, String hash, String label, Runnable onClosed) {
         if (hash == null) {
+            if (onClosed != null) {
+                onClosed.run();
+            }
             return;
         }
         Dialog dialog = new Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
@@ -52,7 +60,12 @@ final class ModelViewer {
         frame.addView(caption, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         dialog.setContentView(frame);
         Runnable[] closer = {() -> { }};
-        dialog.setOnDismissListener(closed -> closer[0].run());
+        dialog.setOnDismissListener(closed -> {
+            closer[0].run();
+            if (onClosed != null) {
+                onClosed.run();
+            }
+        });
         dialog.show();
         Runnable still = () -> {
             TurnView view = new TurnView(context, hash, label, caption);
@@ -90,6 +103,7 @@ final class ModelViewer {
                 live[0].setContentDescription(label.isEmpty() ? "3D view" : label);
                 frame.addView(live[0], 0, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
                 closer[0] = live[0]::close;
+                NpcAnimCommand.closer(dialog::dismiss);
             });
         }, "npc-sniff").start();
     }

@@ -1,0 +1,121 @@
+package local.pcphone;
+
+// The additive layers that follow live targets, on top of the clips (NpcAnimator), in glTF's frame: look-at turns a
+// chain (neck to head) so the head's front points at a target, the turn spread over the chain; reach is a two-bone IK
+// (upper arm, forearm) that bends the elbow to the distance of the target (law of cosines, in the plane the arm bends in
+// now) and then turns the shoulder so the hand lands on it, a few passes. Both turn bones in the world (NpcPose.
+// turnInWorld) and keep each bone within the joint limits (NpcLimits) after every turn; a locked bone is not turned.
+// weight 0 to 1 blends from the clip's pose to the full aim. Plain Java.
+final class NpcIk {
+
+    static final int REACH_PASSES = 3;
+
+    private NpcIk() {
+    }
+
+    static double[] position(float[] world, int node) {
+        return new double[] {world[node * 16 + 12], world[node * 16 + 13], world[node * 16 + 14]};
+    }
+
+    static double[] minus(double[] a, double[] b) {
+        return new double[] {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+    }
+
+    static double dot(double[] a, double[] b) {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    }
+
+    static double length(double[] a) {
+        return Math.sqrt(dot(a, a));
+    }
+
+    // The angle (radians) and unit axis that turn direction from onto to; null when they are parallel or too short.
+    static double[] fromTo(double[] from, double[] to) {
+        double[] f = NpcTestMotion.unit(from);
+        double[] t = NpcTestMotion.unit(to);
+        if (f == null || t == null) {
+            return null;
+        }
+        double[] axis = NpcTestMotion.unit(NpcTestMotion.cross(f, t));
+        if (axis == null) {
+            return null;
+        }
+        double angle = Math.acos(Math.max(-1, Math.min(1, dot(f, t))));
+        return new double[] {axis[0], axis[1], axis[2], angle};
+    }
+
+    // Turns chain (root first, tip last) so the tip's front (frontLocal, in the tip's own frame) points at target.
+    static void aim(NpcPose pose, int[] chain, double[] frontLocal, double[] target, double weight, NpcLimits limits, boolean[] locked) {
+        GlbRig rig = pose.rig;
+        float[] world = new float[rig.nodeCount() * 16];
+        int tip = chain[chain.length - 1];
+        for (int i = 0; i < chain.length; i++) {
+            int node = chain[i];
+            if (node < 0 || (locked != null && locked[node])) {
+                continue;
+            }
+            rig.worlds(pose, world);
+            double[] front = NpcPose.rotate(pose.worldRotation(tip), frontLocal);
+            double[] turn = fromTo(front, minus(target, position(world, tip)));
+            if (turn == null) {
+                return;
+            }
+            int left = chain.length - i;
+            pose.turnInWorld(node, new double[] {turn[0], turn[1], turn[2]}, turn[3] * weight / left);
+            limits.clamp(pose, node);
+        }
+    }
+
+    // Two-bone IK: root a (shoulder side), mid b (elbow), end c (the hand), all nodes of one chain. True when the hand
+    // reached the target within tolerance (it may stop short at the arm's length or a joint limit).
+    static boolean reach(NpcPose pose, int a, int b, int c, double[] target, double weight, NpcLimits limits, boolean[] locked) {
+        GlbRig rig = pose.rig;
+        float[] world = new float[rig.nodeCount() * 16];
+        NpcPose start = new NpcPose(rig);
+        start.set(pose);
+        boolean lockA = locked != null && locked[a];
+        boolean lockB = locked != null && locked[b];
+        for (int pass = 0; pass < REACH_PASSES; pass++) {
+            rig.worlds(pose, world);
+            double[] pa = position(world, a);
+            double[] pb = position(world, b);
+            double[] pc = position(world, c);
+            double upper = length(minus(pb, pa));
+            double lower = length(minus(pc, pb));
+            double want = Math.max(Math.abs(upper - lower) + 1e-4, Math.min(upper + lower - 1e-4, length(minus(target, pa))));
+            if (!lockB) {
+                double[] bend = NpcTestMotion.unit(NpcTestMotion.cross(minus(pb, pa), minus(pc, pb)));
+                if (bend == null) {
+                    bend = NpcTestMotion.unit(NpcTestMotion.cross(minus(pb, pa), new double[] {0, 0, 1}));
+                }
+                if (bend != null) {
+                    double now = Math.acos(clampUnit(dot(NpcTestMotion.unit(minus(pa, pb)), NpcTestMotion.unit(minus(pc, pb)))));
+                    double wanted = Math.acos(clampUnit((upper * upper + lower * lower - want * want) / (2 * upper * lower)));
+                    pose.turnInWorld(b, bend, now - wanted);
+                    limits.clamp(pose, b);
+                }
+            }
+            if (!lockA) {
+                rig.worlds(pose, world);
+                double[] turn = fromTo(minus(position(world, c), position(world, a)), minus(target, position(world, a)));
+                if (turn != null) {
+                    pose.turnInWorld(a, new double[] {turn[0], turn[1], turn[2]}, turn[3]);
+                    limits.clamp(pose, a);
+                }
+            }
+        }
+        rig.worlds(pose, world);
+        double arm = length(minus(position(world, b), position(world, a))) + length(minus(position(world, c), position(world, b)));
+        boolean reached = length(minus(position(world, c), target)) < 0.02 * arm;
+        if (weight < 1) {
+            for (int n : new int[] {a, b}) {
+                NpcPose.slerp(start.r, n * 4, pose.r, n * 4, (float) weight, pose.r, n * 4);
+            }
+        }
+        return reached;
+    }
+
+    private static double clampUnit(double x) {
+        return Math.max(-1, Math.min(1, x));
+    }
+}

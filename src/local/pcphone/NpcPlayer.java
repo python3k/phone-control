@@ -77,6 +77,9 @@ final class NpcPlayer {
     private double fadeTotal;
     private boolean paused;
     private Driver driver;
+    private Track layer;
+    private double layerWeight;
+    private NpcPose layerPose;
 
     NpcPlayer(GlbRig rig) {
         this.rig = rig;
@@ -107,6 +110,38 @@ final class NpcPlayer {
         track = new Track(motion, loop, speed);
     }
 
+    // A second motion mixed over what plays at a fixed weight (0 removes it), looping.
+    void blend(NpcMotion motion, double weight) {
+        if (motion == null || weight <= 0) {
+            layer = null;
+            layerWeight = 0;
+            return;
+        }
+        if (layer == null || layer.motion != motion) {
+            layer = new Track(motion, true, 1);
+        }
+        if (layerPose == null) {
+            layerPose = new NpcPose(rig);
+        }
+        layerWeight = Math.min(1, weight);
+    }
+
+    String blended() {
+        return layer == null ? null : layer.motion.name();
+    }
+
+    double blendWeight() {
+        return layerWeight;
+    }
+
+    boolean looping() {
+        return track.loop;
+    }
+
+    double speed() {
+        return track.speed;
+    }
+
     void driver(Driver driver) {
         this.driver = driver;
     }
@@ -121,7 +156,7 @@ final class NpcPlayer {
 
     // Something moves: a motion with a length, or a fade going on.
     boolean moving() {
-        return !paused && (track.motion.duration() > 0 || from != null);
+        return !paused && (track.motion.duration() > 0 || from != null || (layer != null && layer.motion.duration() > 0));
     }
 
     String playing() {
@@ -160,6 +195,12 @@ final class NpcPlayer {
             }
         } else {
             blended.set(current);
+        }
+        if (layer != null) {
+            layer.advance(seconds);
+            layerPose.rest();
+            layer.motion.pose(layer.time, layerPose);
+            NpcPose.blend(blended, layerPose, (float) layerWeight, blended);
         }
         if (driver != null) {
             rig.worlds(blended, world);

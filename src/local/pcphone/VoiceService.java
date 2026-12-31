@@ -281,6 +281,7 @@ public class VoiceService extends Service {
             DrawingBoard.shared.listen((target, reason) -> broadcast(event("draw_cleared").put("target", target.code).put("reason", reason)));
             VisionMode.shared.start(this);
             NpcStage.shared.start(this);
+            NpcAnimCommand.broadcaster = this::broadcastRaw;
             SharedPreferences settings = getSharedPreferences(SETTINGS, MODE_PRIVATE);
             waitMs = settings.getLong(WAIT_KEY, DEFAULT_WAIT_MS);
             cameraFrames.setIntervalSource(CameraSource.forInterval(settings.getString(CAMERA_SOURCE_KEY, CameraSource.INTERVAL_DEFAULT.code())));
@@ -885,6 +886,9 @@ public class VoiceService extends Service {
                 } else if (VisionCommand.handles(command.trim())) {
                     String visionLine = command.trim();
                     mainHandler.post(() -> new VisionCommand(json -> sendTo(out, json)).run(visionLine));
+                } else if (NpcAnimCommand.handles(command.trim())) {
+                    String animLine = command.trim();
+                    mainHandler.post(() -> new NpcAnimCommand(this, json -> sendTo(out, json)).run(animLine));
                 } else if (NpcCommand.handles(command.trim())) {
                     String npcLine = command.trim();
                     mainHandler.post(() -> new NpcCommand(this, json -> sendTo(out, json)).run(npcLine));

@@ -64,6 +64,12 @@
             android:label="PC Phone camera" />
 
         <activity
+            android:name=".NpcViewerActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:label="PC Phone NPC" />
+        <activity
             android:name=".ConversationActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"

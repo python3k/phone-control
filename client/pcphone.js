@@ -67,6 +67,7 @@ const usage = [
   'pcphone translation on|off                     with vision on, also translate text objects into English (off by default); turning it on queues the known texts for translation',
   'pcphone vision-result ID -|JSON               the objects found in item ID: {"objects":[{"label":"..","kind":"text|object","text":"original words","translation":"English, only when the item says translate","detail":"..","box":{"x":..,"y":..,"w":..,"h":..},"same_as":KNOWN_ID}]}, box 0..1 of the picture; label people only "person"; - reads stdin',
   'pcphone arprobe start|stop|status             debug only: ARCore tracking test; start refuses while the camera view is on, logs one "arprobe" line per second to the app log (pcphone log), stops by itself after 10 minutes; status prints tracking, pose, fps, first_tracking_ms, depth, native_heap_mb and error as JSON',
+  'pcphone npc load FILE.glb [--label TEXT] [--rig DIR] | open [HASH|latest] [LABEL] | close  animate a rigged GLB (skeleton) in the full-screen 3D view: load posts it as a chat 3D message and opens it (with --rig, the joint_ranges.json and corrective_drivers.json in DIR go along); open shows a chat 3D file again; while it is open: state | clips | expressions | joints [TEXT] | play CLIP [loop|once] [speed S] [fade SEC] | stop [fade SEC] | pause | resume | blend CLIP W|off | expression NAME W|off [fade SEC] | look-at camera|X Y Z|off [weight W] [fade SEC] | pose JOINT RX RY RZ|off|clear [fade SEC] (degrees about the parent axes, from the rest pose) | reach left|right X Y Z|off [fade SEC] | lock JOINT | unlock JOINT|all | reset | undo | redo (these three act on the open NPC, else on the AR figures) | save-pose NAME (then play pose:NAME) | rig-data FILE.json; positions are in the figure frame: origin between the feet, +x her left, +y up, +z her front, 1 = her height; prints the npc_anim answer as JSON (playing, time, expressions, poses, locks, look_at, reach, can_undo, fps...); every change is also broadcast as npc_anim_state',
   'pcphone npc status|clear|height M|hide N|show N|undo|redo|reset  NPC figures in the camera pane (upload a picture with the pane\'s figure button, AR starts by itself, without Scan frame, then tap a spot to place it, drag to move it, pinch to size it, twist to lean it, Fix here to fix it, slide the yellow turn handle beside the placing dot left or right to turn a 3D figure (a 2D figure has a mirror handle there instead: a tap flips it left to right), then twist two fingers on a fixed 3D figure to turn it around its vertical axis (which way it faces), attach more photos to add figures, tap a figure\'s thumbnail in the list on the left to adjust it again, its X removes it, the eye in its bottom left corner hides it (crossed-out eye, thumbnail dimmed) and shows it again where it was; offline, nothing goes to the AI): status prints npc_pending, npc_placed, npc_figures, npc_ids (the placed figures\' ids in attach order), npc_hidden (the hidden ones among them), npc_mirrored (the mirrored 2D ones), npc_cutout_ms, npc_height_m (the current figure\'s), npc_lean_deg (its lean in the picture), npc_default_height_m, npc_state, npc_message, npc_movable, camera_zoom and pane_fullscreen as JSON, plus npc_views (the views of every figure, 1 for a 2D figure), npc_build_pct (progress of the 3D build, -1 when none), npc_3d_source (what the latest 3D build was made from: pictures or file), npc_3d_triangles (the triangles of its 3D file), npc_3d_views (its views), mesh_queue (TripoSR builds waiting) and mesh_building (id/percent); the 3D+ button under the figure button builds one 3D figure from several pictures: pick them, set each one\'s angle around the figure (0 front, 90 its left, 180 back; file names with view-DDD or view-DDD-eEE fill it in) and height (-30 to +60), then Build 3D; a long press on 3D+ takes one 3D file instead: an OBJ or PLY mesh (up to 64 MB and 1.5 million triangles; vertex colours, no textures yet) or a Gaussian splat PLY in Brush\'s layout (x y z, scale_0..2, opacity, rot_0..3, f_dc_0..2; up to 320 MB and 1 million splats; base colour only, higher spherical-harmonic bands f_rest_* are ignored), drawn from every side and from above and below; clear removes the waiting and the placed figures; height sets the height new figures start with, in metres (default 1.7); hide N and show N hide or show the placed figure with id N, as its eye does; undo, redo and reset act on the figure being adjusted (yellow border), as the arrows and the reset button at the pane\'s bottom do: every move, pinch and twist, turn or mirror flip is one step of that figure\'s own history, and reset puts it back as it was first placed (where, height, lean, no turn, not mirrored), itself undoable; status also prints npc_selected (that figure\'s id, 0 when none), npc_can_undo, npc_can_redo and npc_can_reset',
   'pcphone vision-skip ID                        give up on item ID (nothing found or not readable); the next item comes',
   'pcphone notify TITLE TEXT...|- [--tag KEY] [--session NAME]   nudge the user with an urgent phone notification (sound, vibration, banner) when they must do something (log in, approve, decide): TITLE up to 80 characters, TEXT up to 1000 (- reads it from stdin); it also goes into this session\'s chat as an [alert] note and, during a voice call, is spoken as Alert from SESSION: TITLE; a tap only shows this conversation (the voice stays where it is); the same --tag (else the same title) replaces the shown alert in place; at most 5 per session in 10 minutes; prints one JSON line',
@@ -1279,23 +1280,128 @@ function arprobeCommand() {
   exitWithoutAnswerAfter(15000);
 }
 
+const NPC_ANIM_VERBS = ['open', 'close', 'state', 'clips', 'expressions', 'joints', 'play', 'stop', 'pause', 'resume', 'blend',
+  'expression', 'look-at', 'pose', 'reach', 'lock', 'unlock', 'save-pose'];
+
+// pcphone npc: the AR figures' commands (status, clear, height, hide, show; undo, redo and reset while no NPC view is
+// open) answer with the npc event; the animation commands of the NPC in the full-screen 3D view answer with npc_anim.
+// npc load FILE.glb posts the file as a chat 3D message (as say does) and opens it animated; npc rig-data FILE.json
+// sends a joint range or corrective driver table. Prints the answer as JSON; exit 1 when it is not ok.
 function npcCommand() {
   const choice = rest[0] || 'status';
+  if (choice === 'load') {
+    npcLoad();
+    return;
+  }
+  if (choice === 'rig-data') {
+    if (rest.length !== 2) {
+      console.error('pcphone npc rig-data FILE.json   (joint_ranges.json or corrective_drivers.json)');
+      process.exit(1);
+    }
+    npcSend([npcRigLine(rest[1])], 15000);
+    return;
+  }
+  if (NPC_ANIM_VERBS.includes(choice)) {
+    npcSend(['npc ' + rest.join(' ')], choice === 'open' ? 40000 : 15000);
+    return;
+  }
   const figure = (choice === 'hide' || choice === 'show') && rest.length === 2 && /^[0-9]+$/.test(rest[1]);
   const edit = (choice === 'undo' || choice === 'redo' || choice === 'reset') && rest.length === 1;
-  const valid = choice === 'status' || choice === 'clear' || figure || edit || (choice === 'height' && rest.length === 2 && Number.isFinite(Number(rest[1])));
+  const fadedReset = choice === 'reset' && rest.length === 3 && rest[1] === 'fade';
+  const valid = choice === 'status' || choice === 'clear' || figure || edit || fadedReset || (choice === 'height' && rest.length === 2 && Number.isFinite(Number(rest[1])));
   if (!valid) {
-    console.error('pcphone npc status|clear|height M|hide N|show N|undo|redo|reset');
+    console.error('pcphone npc status|clear|height M|hide N|show N|undo|redo|reset   (AR figures)\n'
+      + 'pcphone npc load FILE.glb [--label TEXT] [--rig DIR] | open [HASH|latest] | close | state | clips | expressions | joints [TEXT]\n'
+      + '  | play CLIP [loop|once] [speed S] [fade SEC] | stop [fade SEC] | pause | resume | blend CLIP W|off\n'
+      + '  | expression NAME W|off [fade SEC] | look-at camera|X Y Z|off [weight W] [fade SEC] | pose JOINT RX RY RZ|off|clear [fade SEC]\n'
+      + '  | reach left|right X Y Z|off [fade SEC] | lock JOINT | unlock JOINT|all | reset | undo | redo | save-pose NAME | rig-data FILE.json');
     process.exit(1);
   }
+  npcSend([rest.join(' ') === '' ? 'npc status' : 'npc ' + rest.join(' ')], 15000);
+}
+
+// Sends the lines and prints the answer to the last one (npc or npc_anim); earlier failures go to stderr.
+function npcSend(lines, waitMs) {
+  let left = lines.length;
+  let failed = false;
   const socket = connect((event) => {
-    if (event.event === 'npc') {
-      console.log(JSON.stringify(event));
-      process.exit(event.ok ? 0 : 1);
+    if (event.event !== 'npc' && event.event !== 'npc_anim') {
+      return;
     }
+    left--;
+    if (left > 0) {
+      if (!event.ok) {
+        failed = true;
+        console.error(event.error);
+      }
+      return;
+    }
+    console.log(JSON.stringify(event));
+    process.exit(event.ok && !failed ? 0 : 1);
   }, () => process.exit(0));
-  socket.write(['npc', choice].concat(choice === 'height' || figure ? [rest[1]] : []).join(' ') + '\n');
-  exitWithoutAnswerAfter(15000);
+  for (const line of lines) {
+    socket.write(line + '\n');
+  }
+  exitWithoutAnswerAfter(waitMs);
+}
+
+function npcRigLine(file) {
+  const fs = require('fs');
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+    JSON.parse(text);
+  } catch (error) {
+    console.error('cannot read the JSON file ' + file + ' (' + (error.code || error.message) + ')');
+    process.exit(1);
+  }
+  return 'npc rig-data ' + Buffer.from(text, 'utf8').toString('base64');
+}
+
+// npc load FILE.glb [--label TEXT] [--rig DIR]: the file goes into the chat as a 3D message (the app keeps it under
+// its SHA-256), the rig data in DIR (joint_ranges.json, corrective_drivers.json) goes along when given, then the app
+// opens it animated in the full-screen view (npc open HASH).
+function npcLoad() {
+  const file = rest[1];
+  if (!file || !/\.glb$/i.test(file)) {
+    console.error('pcphone npc load FILE.glb [--label TEXT] [--rig DIR]');
+    process.exit(1);
+  }
+  const label = optionValue('--label') || require('path').basename(file, '.glb');
+  const rigDir = optionValue('--rig');
+  const fs = require('fs');
+  const bytes = readModel(fs, file, file);
+  const hash = require('crypto').createHash('sha256').update(bytes).digest('hex');
+  const rigLines = [];
+  if (rigDir) {
+    for (const name of ['joint_ranges.json', 'corrective_drivers.json']) {
+      const path = require('path').join(rigDir, name);
+      if (fs.existsSync(path)) {
+        rigLines.push(npcRigLine(path));
+      }
+    }
+  }
+  const message = withImages('```views\n![' + label.replace(/[\[\]]/g, '') + '](' + file + ')\n```', []);
+  let sent = false;
+  const socket = connect((event) => {
+    if (event.event === 'error' && event.where === 'say') {
+      console.error(event.message);
+      process.exit(1);
+    }
+    if (event.event === 'said' && !sent) {
+      sent = true;
+      socket.end();
+      npcSend(rigLines.concat(['npc open ' + hash + ' ' + label]), 40000);
+    }
+  }, () => {});
+  sendModels(socket, message.models);
+  socket.write('say-rich ' + Buffer.from(JSON.stringify({ text: message.text, spoken: '', thread: 0, plain: false }), 'utf8').toString('base64') + '\n');
+  setTimeout(() => {
+    if (!sent) {
+      console.error('the app did not take the 3D message within 60 s');
+      process.exit(1);
+    }
+  }, 60000).unref();
 }
 
 // The line pcphone listen prints for one event, or null. A vision item comes only to the selected session's listen

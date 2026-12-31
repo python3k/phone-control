@@ -1,0 +1,992 @@
+package local.pcphone;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentLinkedQueue;
+
+// The one owner of an open NPC's animation state, shared by the AI (the protocol's npc lines, NpcAnimCommand) and later
+// the user's touch controls: the player (clips, crossfades, a blend layer) and, on top of it every frame, the layers the
+// AI or the user set: joint poses, locks, look-at, reach (NpcIk), expression weights, then the pose corrective morphs
+// (NpcCorrectives) - each fading in and out over its fade time, the poses and aims kept within the joint limits
+// (NpcLimits). Commands are text lines (run), answered with JSON text; changes to the layers can be undone and redone,
+// reset clears them (itself undoable) and hands every limb back to the clip. Not thread safe by itself: other threads
+// hand work in through submit, and the GL thread runs it at the start of each step. Positions in commands are in the
+// figure's frame: origin between the feet, +y up, +z the way the figure faces, +x its left, 1 = the figure's height.
+// Plain Java, no Android types.
+final class NpcAnimator implements NpcPlayer.Driver {
+
+    static final double DEFAULT_FADE = 0.3;
+    static final int HISTORY = 50;
+    static final String POSE_PREFIX = "pose:";
+
+    // A command's answer: ok or the error, and the JSON fields to add.
+    static final class Result {
+        final boolean ok;
+        final String error;
+        final String json;
+
+        Result(boolean ok, String error, String json) {
+            this.ok = ok;
+            this.error = error;
+            this.json = json;
+        }
+    }
+
+    // Something that fades: shown moves towards target, strength towards 1 (or 0 when leaving).
+    private static final class Layer {
+        double[] target;
+        double[] shown;
+        double strength;
+        boolean leaving;
+        double fade;
+        double goal = 1;
+
+        Layer(double[] target, double fade) {
+            this.target = target;
+            this.shown = target.clone();
+            this.fade = fade;
+        }
+
+        void advance(double seconds) {
+            double k = fade <= 0 ? 1 : Math.min(1, seconds / fade);
+            double aim = leaving ? 0 : goal;
+            if (fade <= 0) {
+                strength = aim;
+            } else {
+                strength += Math.signum(aim - strength) * Math.min(Math.abs(aim - strength), seconds / fade);
+            }
+            if (target.length == 4) {
+                float[] a = {(float) shown[0], (float) shown[1], (float) shown[2], (float) shown[3]};
+                float[] b = {(float) target[0], (float) target[1], (float) target[2], (float) target[3]};
+                NpcPose.slerp(a, 0, b, 0, (float) k, a, 0);
+                for (int i = 0; i < 4; i++) {
+                    shown[i] = a[i];
+                }
+            } else {
+                for (int i = 0; i < target.length; i++) {
+                    shown[i] += (target[i] - shown[i]) * k;
+                }
+            }
+        }
+
+        boolean gone() {
+            return leaving && strength <= 1e-6;
+        }
+    }
+
+    // The layers as the AI or the user set them, for undo.
+    private static final class Snapshot {
+        final Map<Integer, double[]> poses = new LinkedHashMap<>();
+        final Map<Integer, double[]> locks = new LinkedHashMap<>();
+        final Map<Integer, double[]> expressions = new LinkedHashMap<>();
+        double[] look;
+        boolean lookCamera;
+        final double[][] reach = new double[2][];
+    }
+
+    final GlbRig rig;
+    final NpcPlayer player;
+    private final List<NpcMotion> motions = new ArrayList<>();
+    private final Map<String, NpcMotion> saved = new LinkedHashMap<>();
+    private final ConcurrentLinkedQueue<Runnable> queue = new ConcurrentLinkedQueue<>();
+    private final Map<Integer, Layer> poses = new LinkedHashMap<>();
+    private final Map<Integer, double[]> locks = new LinkedHashMap<>();
+    private final Map<Integer, Layer> expressions = new LinkedHashMap<>();
+    private Layer look;
+    private boolean lookCamera;
+    private final Layer[] reach = new Layer[2];
+    private final boolean[] reached = new boolean[2];
+    private final Deque<Snapshot> undo = new ArrayDeque<>();
+    private final Deque<Snapshot> redo = new ArrayDeque<>();
+    private final NpcPose shown;
+    private final boolean[] locked;
+    private NpcLimits limits;
+    private NpcCorrectives correctives;
+    private float[] figureToGlb = GlbReader.identity();
+    private double[] cameraGlb = {0, 0, 1};
+    private final int[] headChain;
+    private final int[][] arms = new int[2][];
+    private final double[] headFront;
+    private String fps = "";
+    private double seconds;
+
+    NpcAnimator(GlbRig rig, List<NpcMotion> motions) {
+        this.rig = rig;
+        this.player = new NpcPlayer(rig);
+        this.motions.addAll(motions);
+        this.shown = new NpcPose(rig);
+        this.locked = new boolean[rig.nodeCount()];
+        this.limits = NpcLimits.none(rig);
+        player.driver(this);
+        headChain = chain(rig, new String[][] {{"neck01", "mixamorig:neck", "neck"}, {"neck02"}, {"neck03"}, {"head", "mixamorig:head"}});
+        arms[0] = arm(rig, "l", "left");
+        arms[1] = arm(rig, "r", "right");
+        headFront = new double[] {0, 0, 1};
+        if (!motions.isEmpty()) {
+            player.play(motions.get(0), true, 1, 0);
+        }
+    }
+
+    private static int[] chain(GlbRig rig, String[][] names) {
+        List<Integer> found = new ArrayList<>();
+        for (String[] candidates : names) {
+            int node = NpcTestMotion.find(rig, candidates);
+            if (node >= 0) {
+                found.add(node);
+            }
+        }
+        int[] out = new int[found.size()];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = found.get(i);
+        }
+        return out;
+    }
+
+    private static int[] arm(GlbRig rig, String side, String word) {
+        int upper = NpcTestMotion.find(rig, "upperarm01." + side, "upperarm." + side, "upper_arm." + side, "mixamorig:" + word + "arm");
+        int lower = NpcTestMotion.find(rig, "lowerarm01." + side, "lowerarm." + side, "forearm." + side, "mixamorig:" + word + "forearm");
+        int hand = NpcTestMotion.find(rig, "wrist." + side, "hand." + side, "mixamorig:" + word + "hand");
+        return upper < 0 || lower < 0 || hand < 0 ? null : new int[] {upper, lower, hand};
+    }
+
+    // From another thread: runs on the stepping thread at its next step.
+    void submit(Runnable work) {
+        queue.add(work);
+    }
+
+    void limits(NpcLimits limits) {
+        this.limits = limits;
+    }
+
+    void correctives(NpcCorrectives correctives) {
+        this.correctives = correctives;
+    }
+
+    // The view's framing (figure frame to glTF) and the camera's direction in glTF, for positions and look-at camera.
+    void view(float[] figureToGlb, double[] cameraGlb) {
+        this.figureToGlb = figureToGlb;
+        this.cameraGlb = cameraGlb;
+    }
+
+    void fps(String fps) {
+        this.fps = fps;
+    }
+
+    // One frame: the waiting commands, the fades, then the player (whose driver is this, for the layers).
+    void step(double dt) {
+        Runnable work;
+        while ((work = queue.poll()) != null) {
+            work.run();
+        }
+        seconds += dt;
+        advance(poses, dt);
+        advance(expressions, dt);
+        if (look != null) {
+            look.advance(dt);
+            if (look.gone()) {
+                look = null;
+            }
+        }
+        for (int side = 0; side < 2; side++) {
+            if (reach[side] != null) {
+                reach[side].advance(dt);
+                if (reach[side].gone()) {
+                    reach[side] = null;
+                }
+            }
+        }
+        player.step(dt);
+    }
+
+    private static void advance(Map<Integer, Layer> layers, double dt) {
+        layers.values().removeIf(layer -> {
+            layer.advance(dt);
+            return layer.gone();
+        });
+    }
+
+    // Something changes over time: a motion, a fade going on, or a live aim (look-at the camera follows the view).
+    boolean moving() {
+        if (player.moving() || look != null || reach[0] != null || reach[1] != null) {
+            return true;
+        }
+        for (Layer layer : poses.values()) {
+            if (layer.strength < 1 || layer.leaving) {
+                return true;
+            }
+        }
+        for (Layer layer : expressions.values()) {
+            if (layer.strength < 1 || layer.leaving) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public void drive(NpcPose pose, float[] world) {
+        for (Map.Entry<Integer, Layer> entry : poses.entrySet()) {
+            int n = entry.getKey();
+            Layer layer = entry.getValue();
+            float[] target = {(float) layer.shown[0], (float) layer.shown[1], (float) layer.shown[2], (float) layer.shown[3]};
+            NpcPose.slerp(pose.r, n * 4, target, 0, (float) layer.strength, pose.r, n * 4);
+            limits.clamp(pose, n);
+        }
+        for (Map.Entry<Integer, double[]> entry : locks.entrySet()) {
+            for (int i = 0; i < 4; i++) {
+                pose.r[entry.getKey() * 4 + i] = (float) entry.getValue()[i];
+            }
+        }
+        if (look != null && headChain.length > 0) {
+            double[] target = lookCamera ? cameraPoint(pose) : look.shown;
+            NpcIk.aim(pose, headChain, frontOf(pose, headChain[headChain.length - 1]), target, look.strength, limits, locked);
+        }
+        for (int side = 0; side < 2; side++) {
+            if (reach[side] != null && arms[side] != null) {
+                int[] arm = arms[side];
+                reached[side] = NpcIk.reach(pose, arm[0], arm[1], arm[2], reach[side].shown, reach[side].strength, limits, locked);
+            }
+        }
+        if (correctives != null) {
+            rig.worlds(pose, world);
+            correctives.drive(pose, world);
+        }
+        for (Map.Entry<Integer, Layer> entry : expressions.entrySet()) {
+            int m = entry.getKey();
+            Layer layer = entry.getValue();
+            pose.weights[m] = (float) (pose.weights[m] + (layer.shown[0] - pose.weights[m]) * layer.strength);
+        }
+        shown.set(pose);
+    }
+
+    // The head's front in its own frame: the figure's front (+z of the figure frame) through its rest world turn.
+    private double[] frontOf(NpcPose pose, int head) {
+        double[] front = glbDirection(headFront);
+        NpcPose rest = new NpcPose(rig);
+        return NpcPose.rotate(NpcPose.conjugate(rest.worldRotation(head)), front);
+    }
+
+    private double[] cameraPoint(NpcPose pose) {
+        float[] world = rig.worlds(pose, new float[rig.nodeCount() * 16]);
+        double[] head = NpcIk.position(world, headChain[headChain.length - 1]);
+        return new double[] {head[0] + cameraGlb[0] * 100, head[1] + cameraGlb[1] * 100, head[2] + cameraGlb[2] * 100};
+    }
+
+    double[] glbPoint(double[] figure) {
+        float[] m = figureToGlb;
+        double x = figure[0];
+        double y = figure[1];
+        double z = figure[2];
+        return new double[] {m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]};
+    }
+
+    double[] figurePoint(double[] glb) {
+        float[] inverse = GlbRig.invert(figureToGlb, 0);
+        return new double[] {
+            inverse[0] * glb[0] + inverse[4] * glb[1] + inverse[8] * glb[2] + inverse[12],
+            inverse[1] * glb[0] + inverse[5] * glb[1] + inverse[9] * glb[2] + inverse[13],
+            inverse[2] * glb[0] + inverse[6] * glb[1] + inverse[10] * glb[2] + inverse[14]
+        };
+    }
+
+    private double[] glbDirection(double[] figure) {
+        float[] m = figureToGlb;
+        double[] d = {m[0] * figure[0] + m[4] * figure[1] + m[8] * figure[2], m[1] * figure[0] + m[5] * figure[1] + m[9] * figure[2],
+            m[2] * figure[0] + m[6] * figure[1] + m[10] * figure[2]};
+        double[] u = NpcTestMotion.unit(d);
+        return u == null ? new double[] {0, 0, 1} : u;
+    }
+
+    // ---- commands ----
+
+    // One npc line without "npc" ("play wave loop fade 0.5"), on the stepping thread.
+    Result run(String line) {
+        String[] w = line.trim().split("\\s+");
+        String verb = w.length == 0 ? "" : w[0].toLowerCase(Locale.ROOT);
+        try {
+            switch (verb) {
+                case "state":
+                    return ok("");
+                case "clips":
+                    return new Result(true, null, "\"clips\":" + clipsJson());
+                case "expressions":
+                    return new Result(true, null, "\"expressions\":" + expressionsJson());
+                case "joints":
+                    return new Result(true, null, "\"joints\":" + jointsJson(w.length > 1 ? w[1] : ""));
+                case "play":
+                    return play(w);
+                case "stop":
+                    player.play(NpcMotion.REST, true, 1, number(w, "fade", DEFAULT_FADE));
+                    return ok("");
+                case "pause":
+                    player.pause(true);
+                    return ok("");
+                case "resume":
+                    player.pause(false);
+                    return ok("");
+                case "blend":
+                    return blend(w);
+                case "expression":
+                    return expression(w);
+                case "look-at":
+                    return lookAt(w);
+                case "pose":
+                    return pose(w);
+                case "reach":
+                    return reach(w);
+                case "lock":
+                    return lock(w, true);
+                case "unlock":
+                    return lock(w, false);
+                case "reset":
+                    remember();
+                    clearLayers(number(w, "fade", DEFAULT_FADE));
+                    return ok("");
+                case "undo":
+                    return history(undo, redo, "nothing to undo");
+                case "redo":
+                    return history(redo, undo, "nothing to redo");
+                case "save-pose":
+                    return savePose(w);
+                default:
+                    return error("unknown npc command " + verb + "; " + USAGE);
+            }
+        } catch (IllegalArgumentException wrong) {
+            return error(wrong.getMessage());
+        }
+    }
+
+    static final String USAGE = "say npc state, clips, expressions, joints [TEXT], play CLIP [loop|once] [speed S] [fade SEC], stop [fade SEC], "
+        + "pause, resume, blend CLIP W|off, expression NAME W|off [fade SEC], look-at camera|X Y Z|off [weight W] [fade SEC], "
+        + "pose JOINT RX RY RZ|off|clear [fade SEC], reach left|right X Y Z|off [fade SEC], lock JOINT, unlock JOINT|all, reset, undo, redo, "
+        + "save-pose NAME";
+
+    private Result play(String[] w) {
+        if (w.length < 2) {
+            return error("say npc play CLIP (npc clips lists them)");
+        }
+        NpcMotion motion = motion(w[1]);
+        if (motion == null) {
+            return error("no clip " + w[1] + "; clips: " + clipNames());
+        }
+        boolean once = has(w, "once");
+        double speed = number(w, "speed", 1);
+        if (!(speed > 0) || speed > 10) {
+            return error("speed must be above 0 and at most 10");
+        }
+        player.play(motion, !once, speed, number(w, "fade", DEFAULT_FADE));
+        player.pause(false);
+        return ok("");
+    }
+
+    private Result blend(String[] w) {
+        if (w.length < 3 && !(w.length == 2 && "off".equals(w[1]))) {
+            return error("say npc blend CLIP WEIGHT (0 to 1) or npc blend off");
+        }
+        if ("off".equals(w[1])) {
+            player.blend(null, 0);
+            return ok("");
+        }
+        NpcMotion motion = motion(w[1]);
+        if (motion == null) {
+            return error("no clip " + w[1] + "; clips: " + clipNames());
+        }
+        double weight = parse(w[2], "weight");
+        if (weight < 0 || weight > 1) {
+            return error("the blend weight is 0 to 1");
+        }
+        player.blend(motion, weight);
+        return ok("");
+    }
+
+    private Result expression(String[] w) {
+        if (w.length < 3) {
+            return error("say npc expression NAME WEIGHT (0 to 1) [fade SEC] or npc expression NAME off (npc expressions lists them)");
+        }
+        int morph = morph(w[1]);
+        if (morph < 0) {
+            return error("no expression " + w[1] + "; expressions: " + morphNames());
+        }
+        double fade = number(w, "fade", DEFAULT_FADE);
+        remember();
+        if ("off".equals(w[2])) {
+            Layer layer = expressions.get(morph);
+            if (layer != null) {
+                layer.leaving = true;
+                layer.fade = fade;
+            }
+            return ok("");
+        }
+        double weight = parse(w[2], "weight");
+        if (weight < 0 || weight > 1) {
+            return error("an expression weight is 0 to 1");
+        }
+        Layer layer = expressions.get(morph);
+        if (layer == null) {
+            layer = new Layer(new double[] {weight}, fade);
+            layer.shown[0] = shown.weights[morph];
+            expressions.put(morph, layer);
+        }
+        layer.target = new double[] {weight};
+        layer.leaving = false;
+        layer.fade = fade;
+        return ok("");
+    }
+
+    private Result lookAt(String[] w) {
+        if (w.length < 2) {
+            return error("say npc look-at camera, npc look-at X Y Z (figure frame), or npc look-at off");
+        }
+        if (headChain.length == 0) {
+            return error("this figure has no head joint to turn");
+        }
+        double fade = number(w, "fade", DEFAULT_FADE);
+        if ("off".equals(w[1])) {
+            remember();
+            if (look != null) {
+                look.leaving = true;
+                look.fade = fade;
+            }
+            return ok("");
+        }
+        double[] target;
+        boolean camera = "camera".equals(w[1]);
+        if (camera) {
+            target = new double[] {0, 0, 0};
+        } else {
+            if (w.length < 4) {
+                return error("say npc look-at X Y Z: a point in the figure's frame (+x her left, +y up, +z her front, 1 = her height)");
+            }
+            target = glbPoint(new double[] {parse(w[1], "x"), parse(w[2], "y"), parse(w[3], "z")});
+        }
+        double weight = number(w, "weight", 1);
+        remember();
+        lookCamera = camera;
+        if (look == null) {
+            look = new Layer(target, fade);
+        }
+        look.target = target;
+        if (look.strength == 0) {
+            look.shown = target.clone();
+        }
+        look.leaving = false;
+        look.fade = fade;
+        look.goal = weight;
+        lookWeight = weight;
+        return ok("");
+    }
+
+    private double lookWeight = 1;
+
+    private Result pose(String[] w) {
+        if (w.length < 2) {
+            return error("say npc pose JOINT RX RY RZ (degrees, about the parent's axes from the rest pose), npc pose JOINT off, or npc pose clear");
+        }
+        double fade = number(w, "fade", DEFAULT_FADE);
+        if ("clear".equals(w[1])) {
+            remember();
+            for (Layer layer : poses.values()) {
+                layer.leaving = true;
+                layer.fade = fade;
+            }
+            return ok("");
+        }
+        int node = joint(w[1]);
+        if (node < 0) {
+            return error("no joint " + w[1] + "; npc joints lists them");
+        }
+        if (w.length >= 3 && "off".equals(w[2])) {
+            remember();
+            Layer layer = poses.get(node);
+            if (layer != null) {
+                layer.leaving = true;
+                layer.fade = fade;
+            }
+            return ok("");
+        }
+        if (w.length < 5) {
+            return error("say npc pose " + w[1] + " RX RY RZ (degrees)");
+        }
+        double[] target = euler(node, parse(w[2], "rx"), parse(w[3], "ry"), parse(w[4], "rz"));
+        remember();
+        Layer layer = poses.get(node);
+        if (layer == null) {
+            layer = new Layer(target, fade);
+            poses.put(node, layer);
+        }
+        layer.target = target;
+        layer.leaving = false;
+        layer.fade = fade;
+        return ok("");
+    }
+
+    // Rest rotation turned by x, then y, then z degrees about the parent's axes: Q(z) Q(y) Q(x) * rest.
+    private double[] euler(int node, double x, double y, double z) {
+        double[] q = NpcPose.multiply(NpcPose.axisAngle(new double[] {0, 0, 1}, Math.toRadians(z)),
+            NpcPose.multiply(NpcPose.axisAngle(new double[] {0, 1, 0}, Math.toRadians(y)), NpcPose.axisAngle(new double[] {1, 0, 0}, Math.toRadians(x))));
+        double[] rest = {rig.restR[node * 4], rig.restR[node * 4 + 1], rig.restR[node * 4 + 2], rig.restR[node * 4 + 3]};
+        return NpcPose.multiply(q, rest);
+    }
+
+    private Result reach(String[] w) {
+        if (w.length < 3 || (!"left".equals(w[1]) && !"right".equals(w[1]))) {
+            return error("say npc reach left|right X Y Z (figure frame) or npc reach left|right off");
+        }
+        int side = "left".equals(w[1]) ? 0 : 1;
+        if (arms[side] == null) {
+            return error("this figure has no " + w[1] + " arm joints (upper arm, forearm, hand)");
+        }
+        double fade = number(w, "fade", DEFAULT_FADE);
+        if ("off".equals(w[2])) {
+            remember();
+            if (reach[side] != null) {
+                reach[side].leaving = true;
+                reach[side].fade = fade;
+            }
+            return ok("");
+        }
+        if (w.length < 5) {
+            return error("say npc reach " + w[1] + " X Y Z");
+        }
+        double[] target = glbPoint(new double[] {parse(w[2], "x"), parse(w[3], "y"), parse(w[4], "z")});
+        remember();
+        if (reach[side] == null) {
+            reach[side] = new Layer(target, fade);
+        }
+        reach[side].target = target;
+        reach[side].leaving = false;
+        reach[side].fade = fade;
+        return ok("");
+    }
+
+    private Result lock(String[] w, boolean lock) {
+        if (w.length < 2) {
+            return error(lock ? "say npc lock JOINT" : "say npc unlock JOINT or npc unlock all");
+        }
+        if (!lock && "all".equals(w[1])) {
+            remember();
+            locks.clear();
+            java.util.Arrays.fill(locked, false);
+            return ok("");
+        }
+        int node = joint(w[1]);
+        if (node < 0) {
+            return error("no joint " + w[1] + "; npc joints lists them");
+        }
+        remember();
+        if (lock) {
+            locks.put(node, shown.rotation(node));
+            locked[node] = true;
+        } else {
+            locks.remove(node);
+            locked[node] = false;
+        }
+        return ok("");
+    }
+
+    private void clearLayers(double fade) {
+        for (Layer layer : poses.values()) {
+            layer.leaving = true;
+            layer.fade = fade;
+        }
+        for (Layer layer : expressions.values()) {
+            layer.leaving = true;
+            layer.fade = fade;
+        }
+        if (look != null) {
+            look.leaving = true;
+            look.fade = fade;
+        }
+        for (Layer layer : reach) {
+            if (layer != null) {
+                layer.leaving = true;
+                layer.fade = fade;
+            }
+        }
+        locks.clear();
+        java.util.Arrays.fill(locked, false);
+    }
+
+    private Snapshot snapshot() {
+        Snapshot s = new Snapshot();
+        for (Map.Entry<Integer, Layer> e : poses.entrySet()) {
+            if (!e.getValue().leaving) {
+                s.poses.put(e.getKey(), e.getValue().target.clone());
+            }
+        }
+        for (Map.Entry<Integer, Layer> e : expressions.entrySet()) {
+            if (!e.getValue().leaving) {
+                s.expressions.put(e.getKey(), e.getValue().target.clone());
+            }
+        }
+        s.locks.putAll(locks);
+        if (look != null && !look.leaving) {
+            s.look = look.target.clone();
+            s.lookCamera = lookCamera;
+        }
+        for (int side = 0; side < 2; side++) {
+            if (reach[side] != null && !reach[side].leaving) {
+                s.reach[side] = reach[side].target.clone();
+            }
+        }
+        return s;
+    }
+
+    private void restore(Snapshot s) {
+        poses.clear();
+        for (Map.Entry<Integer, double[]> e : s.poses.entrySet()) {
+            Layer layer = new Layer(e.getValue(), DEFAULT_FADE);
+            layer.strength = 1;
+            poses.put(e.getKey(), layer);
+        }
+        expressions.clear();
+        for (Map.Entry<Integer, double[]> e : s.expressions.entrySet()) {
+            Layer layer = new Layer(e.getValue(), DEFAULT_FADE);
+            layer.strength = 1;
+            expressions.put(e.getKey(), layer);
+        }
+        locks.clear();
+        java.util.Arrays.fill(locked, false);
+        for (Map.Entry<Integer, double[]> e : s.locks.entrySet()) {
+            locks.put(e.getKey(), e.getValue());
+            locked[e.getKey()] = true;
+        }
+        look = null;
+        if (s.look != null) {
+            look = new Layer(s.look, DEFAULT_FADE);
+            look.goal = lookWeight;
+            look.strength = lookWeight;
+            lookCamera = s.lookCamera;
+        }
+        for (int side = 0; side < 2; side++) {
+            reach[side] = null;
+            if (s.reach[side] != null) {
+                reach[side] = new Layer(s.reach[side], DEFAULT_FADE);
+                reach[side].strength = 1;
+            }
+        }
+    }
+
+    // Before a change to the layers: the state now goes on the undo stack, and the redo stack is cleared.
+    private void remember() {
+        undo.push(snapshot());
+        while (undo.size() > HISTORY) {
+            undo.removeLast();
+        }
+        redo.clear();
+    }
+
+    private Result history(Deque<Snapshot> from, Deque<Snapshot> to, String empty) {
+        if (from.isEmpty()) {
+            return error(empty);
+        }
+        to.push(snapshot());
+        restore(from.pop());
+        return ok("");
+    }
+
+    private Result savePose(String[] w) {
+        if (w.length < 2 || !w[1].matches("[A-Za-z0-9_-]{1,40}")) {
+            return error("say npc save-pose NAME (letters, digits, - and _; then npc play pose:NAME)");
+        }
+        NpcPose copy = new NpcPose(rig);
+        copy.set(shown);
+        saved.put(POSE_PREFIX + w[1], still(POSE_PREFIX + w[1], copy));
+        return ok("\"saved\":" + quote(POSE_PREFIX + w[1]) + ",");
+    }
+
+    static NpcMotion still(String name, NpcPose pose) {
+        return new NpcMotion() {
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public double duration() {
+                return 0;
+            }
+
+            @Override
+            public void pose(double seconds, NpcPose out) {
+                out.set(pose);
+            }
+        };
+    }
+
+    // The saved poses as JSON text, to keep them between openings: {"NAME": {"t": [...], "r": [...], "s": [...]}}.
+    String savedJson() {
+        StringBuilder out = new StringBuilder("{");
+        NpcPose pose = new NpcPose(rig);
+        for (Map.Entry<String, NpcMotion> e : saved.entrySet()) {
+            pose.rest();
+            e.getValue().pose(0, pose);
+            out.append(out.length() > 1 ? "," : "").append(quote(e.getKey().substring(POSE_PREFIX.length()))).append(":{\"t\":")
+                .append(numbers(pose.t)).append(",\"r\":").append(numbers(pose.r)).append(",\"s\":").append(numbers(pose.s)).append('}');
+        }
+        return out.append('}').toString();
+    }
+
+    @SuppressWarnings("unchecked")
+    void loadSaved(String json) {
+        Object parsed = JsonText.parse(json.trim());
+        if (!(parsed instanceof Map)) {
+            return;
+        }
+        for (Map.Entry<String, Object> e : ((Map<String, Object>) parsed).entrySet()) {
+            if (!(e.getValue() instanceof Map)) {
+                continue;
+            }
+            Map<String, Object> one = (Map<String, Object>) e.getValue();
+            NpcPose pose = new NpcPose(rig);
+            if (fill(one.get("t"), pose.t) && fill(one.get("r"), pose.r) && fill(one.get("s"), pose.s)) {
+                saved.put(POSE_PREFIX + e.getKey(), still(POSE_PREFIX + e.getKey(), pose));
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean fill(Object value, float[] into) {
+        if (!(value instanceof List) || ((List<Object>) value).size() != into.length) {
+            return false;
+        }
+        List<Object> list = (List<Object>) value;
+        for (int i = 0; i < into.length; i++) {
+            if (!(list.get(i) instanceof Double)) {
+                return false;
+            }
+            into[i] = ((Double) list.get(i)).floatValue();
+        }
+        return true;
+    }
+
+    // ---- lookups ----
+
+    NpcMotion motion(String name) {
+        if (name.startsWith(POSE_PREFIX)) {
+            return saved.get(name);
+        }
+        for (NpcMotion motion : motions) {
+            if (motion.name().equalsIgnoreCase(name)) {
+                return motion;
+            }
+        }
+        return null;
+    }
+
+    private String clipNames() {
+        StringBuilder out = new StringBuilder();
+        for (NpcMotion motion : motions) {
+            out.append(out.length() == 0 ? "" : ", ").append(motion.name());
+        }
+        for (String name : saved.keySet()) {
+            out.append(", ").append(name);
+        }
+        return out.toString();
+    }
+
+    int joint(String name) {
+        for (int n = 0; n < rig.names.length; n++) {
+            if (rig.names[n].equalsIgnoreCase(name)) {
+                return n;
+            }
+        }
+        return -1;
+    }
+
+    int morph(String name) {
+        for (int m = 0; m < rig.morphs.size(); m++) {
+            if (rig.morphs.get(m).name.equalsIgnoreCase(name)) {
+                return m;
+            }
+        }
+        return -1;
+    }
+
+    private String morphNames() {
+        StringBuilder out = new StringBuilder();
+        for (GlbRig.Morph morph : rig.morphs) {
+            out.append(out.length() == 0 ? "" : ", ").append(morph.name);
+        }
+        return out.length() == 0 ? "(none in this file)" : out.toString();
+    }
+
+    private static boolean has(String[] w, String word) {
+        for (int i = 2; i < w.length; i++) {
+            if (w[i].equalsIgnoreCase(word)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The number after a keyword (fade 0.5), else the fallback.
+    private static double number(String[] w, String key, double fallback) {
+        for (int i = 1; i + 1 < w.length; i++) {
+            if (w[i].equalsIgnoreCase(key)) {
+                double value = parse(w[i + 1], key);
+                if (value < 0 || value > 60) {
+                    throw new IllegalArgumentException(key + " must be 0 to 60");
+                }
+                return value;
+            }
+        }
+        return fallback;
+    }
+
+    private static double parse(String text, String what) {
+        try {
+            double value = Double.parseDouble(text);
+            if (Double.isNaN(value) || Double.isInfinite(value)) {
+                throw new NumberFormatException();
+            }
+            return value;
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(what + " must be a number, not " + text);
+        }
+    }
+
+    private Result ok(String extra) {
+        return new Result(true, null, extra + stateJson());
+    }
+
+    private Result error(String why) {
+        return new Result(false, why, stateJson());
+    }
+
+    // ---- JSON ----
+
+    String stateJson() {
+        StringBuilder out = new StringBuilder();
+        out.append("\"playing\":").append(quote(player.playing())).append(",\"time\":").append(round(player.time()))
+            .append(",\"loop\":").append(player.looping()).append(",\"speed\":").append(round(player.speed()))
+            .append(",\"fading\":").append(player.fadeWeight() < 1).append(",\"paused\":").append(player.paused())
+            .append(",\"blend\":").append(player.blended() == null ? "null" : "{\"clip\":" + quote(player.blended()) + ",\"weight\":" + round(player.blendWeight()) + "}");
+        out.append(",\"expressions\":{");
+        boolean first = true;
+        for (Map.Entry<Integer, Layer> e : expressions.entrySet()) {
+            if (!e.getValue().leaving) {
+                out.append(first ? "" : ",").append(quote(rig.morphs.get(e.getKey()).name)).append(':').append(round(e.getValue().target[0]));
+                first = false;
+            }
+        }
+        out.append("},\"poses\":{");
+        first = true;
+        for (Map.Entry<Integer, Layer> e : poses.entrySet()) {
+            if (!e.getValue().leaving) {
+                out.append(first ? "" : ",").append(quote(rig.names[e.getKey()])).append(':').append(numbers(e.getValue().target));
+                first = false;
+            }
+        }
+        out.append("},\"locks\":[");
+        first = true;
+        for (int node : locks.keySet()) {
+            out.append(first ? "" : ",").append(quote(rig.names[node]));
+            first = false;
+        }
+        out.append("],\"look_at\":");
+        if (look == null || look.leaving) {
+            out.append("null");
+        } else if (lookCamera) {
+            out.append("\"camera\"");
+        } else {
+            out.append(numbers(figurePoint(look.target)));
+        }
+        out.append(",\"reach\":{");
+        first = true;
+        for (int side = 0; side < 2; side++) {
+            if (reach[side] != null && !reach[side].leaving) {
+                out.append(first ? "" : ",").append(side == 0 ? "\"left\":" : "\"right\":").append("{\"target\":")
+                    .append(numbers(figurePoint(reach[side].target))).append(",\"reached\":").append(reached[side]).append('}');
+                first = false;
+            }
+        }
+        out.append("},\"can_undo\":").append(!undo.isEmpty()).append(",\"can_redo\":").append(!redo.isEmpty())
+            .append(",\"saved_poses\":[");
+        first = true;
+        for (String name : saved.keySet()) {
+            out.append(first ? "" : ",").append(quote(name));
+            first = false;
+        }
+        out.append("],\"limits_rows\":").append(limits.rows).append(",\"correctives\":").append(correctives == null ? 0 : correctives.count())
+            .append(",\"fps\":").append(quote(fps));
+        return out.toString();
+    }
+
+    String clipsJson() {
+        StringBuilder out = new StringBuilder("[");
+        for (NpcMotion motion : motions) {
+            out.append(out.length() > 1 ? "," : "").append("{\"name\":").append(quote(motion.name())).append(",\"seconds\":").append(round(motion.duration())).append('}');
+        }
+        for (String name : saved.keySet()) {
+            out.append(out.length() > 1 ? "," : "").append("{\"name\":").append(quote(name)).append(",\"seconds\":0}");
+        }
+        return out.append(']').toString();
+    }
+
+    String expressionsJson() {
+        StringBuilder out = new StringBuilder("[");
+        for (int m = 0; m < rig.morphs.size(); m++) {
+            out.append(m == 0 ? "" : ",").append("{\"name\":").append(quote(rig.morphs.get(m).name)).append(",\"weight\":").append(round(shown.weights[m]))
+                .append(",\"driven\":").append(correctives != null && correctives.drives(m)).append('}');
+        }
+        return out.append(']').toString();
+    }
+
+    String jointsJson(String filter) {
+        StringBuilder out = new StringBuilder("[");
+        String f = filter.toLowerCase(Locale.ROOT);
+        for (int n = 0; n < rig.names.length; n++) {
+            if (!f.isEmpty() && !rig.names[n].toLowerCase(Locale.ROOT).contains(f)) {
+                continue;
+            }
+            out.append(out.length() > 1 ? "," : "").append("{\"name\":").append(quote(rig.names[n])).append(",\"parent\":")
+                .append(rig.parents[n] < 0 ? "null" : quote(rig.names[rig.parents[n]])).append(",\"limited\":").append(limits.limits(n))
+                .append(",\"locked\":").append(locked[n]).append('}');
+        }
+        return out.append(']').toString();
+    }
+
+    NpcPose shown() {
+        return shown;
+    }
+
+    static String quote(String text) {
+        StringBuilder out = new StringBuilder("\"");
+        for (char c : text.toCharArray()) {
+            if (c == '"' || c == '\\') {
+                out.append('\\').append(c);
+            } else if (c < 0x20) {
+                out.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
+            } else {
+                out.append(c);
+            }
+        }
+        return out.append('"').toString();
+    }
+
+    private static String round(double value) {
+        return String.format(Locale.ROOT, "%.3f", value).replaceAll("0+$", "").replaceAll("\\.$", "");
+    }
+
+    private static String numbers(double[] values) {
+        StringBuilder out = new StringBuilder("[");
+        for (int i = 0; i < values.length; i++) {
+            out.append(i == 0 ? "" : ",").append(round(values[i]));
+        }
+        return out.append(']').toString();
+    }
+
+    private static String numbers(float[] values) {
+        StringBuilder out = new StringBuilder("[");
+        for (int i = 0; i < values.length; i++) {
+            out.append(i == 0 ? "" : ",").append(String.format(Locale.ROOT, "%.5f", values[i]));
+        }
+        return out.append(']').toString();
+    }
+}
