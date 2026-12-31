@@ -24,6 +24,7 @@ public final class NpcControlsCheck {
     public static void main(String[] args) throws IOException {
         screen();
         gestures();
+        nearSide();
         drags();
         riley();
         sources();
@@ -152,6 +153,53 @@ public final class NpcControlsCheck {
         expect("pinch: nothing between the fingers only gives a hint", "[hint]", log.calls.toString());
         g.up(0, 5050);
         g.up(1, 5060);
+    }
+
+    // root, spine and head up the middle; one hand in front of the torso (z +0.3), one behind it (z -0.3).
+    static GlbRig torso() {
+        String[] names = {"root", "spine", "head", "armF", "handF", "armB", "handB"};
+        int[] parents = {-1, 0, 1, 1, 3, 1, 5};
+        float[] t = {0, 1, 0, 0, 0.3f, 0, 0, 0.3f, 0, 0.05f, -0.1f, 0.3f, 0, -0.1f, 0, -0.05f, -0.1f, -0.3f, 0, -0.1f, 0};
+        int count = names.length;
+        float[] r = new float[count * 4];
+        float[] sc = new float[count * 3];
+        float[] inverse = new float[count * 16];
+        int[] palette = new int[count];
+        for (int n = 0; n < count; n++) {
+            r[n * 4 + 3] = 1;
+            sc[n * 3] = 1;
+            sc[n * 3 + 1] = 1;
+            sc[n * 3 + 2] = 1;
+            palette[n] = n;
+            for (int i = 0; i < 16; i += 5) {
+                inverse[n * 16 + i] = 1;
+            }
+        }
+        int[] none = new int[count];
+        Arrays.fill(none, -1);
+        return new GlbRig(names, parents, t, r, sc, new float[count][], palette, inverse, null, count, new short[4], new float[] {1, 0, 0, 0},
+            null, java.util.Collections.<GlbRig.Morph>emptyList(), new float[0], none, new int[count], java.util.Collections.<GlbClip>emptyList());
+    }
+
+    private static void nearSide() {
+        GlbRig rig = torso();
+        NpcScreen s = flat(rig, new NpcPose(rig));
+        NpcPoseGestures g = new NpcPoseGestures(rig, 1, new Log());
+        g.frame(s);
+        float[] front = s.node(4);
+        float[] back = s.node(6);
+        expect("near side: the two hands overlap on screen", true, Math.hypot(front[0] - back[0], front[1] - back[1]) < 60);
+        expect("near side: between them, the front hand wins", 4, g.hit((front[0] + back[0]) / 2, front[1]));
+        expect("near side: the hand behind the torso cannot be caught", -1, g.hit(back[0] - 10, back[1] + 10));
+        expect("near side: hidden behind the torso", true, g.hidden(s, 6, back[0], back[1], back[2]));
+        expect("near side: the front hand is not hidden", false, g.hidden(s, 4, front[0], front[1], front[2]));
+        expect("near side: torso capsules from the trunk", 1, NpcPoseGestures.torso(rig).length);
+        NpcPose turned = new NpcPose(rig);
+        NpcApiCheck.setRotation(turned, 0, NpcPose.axisAngle(new double[] {0, 1, 0}, Math.PI));
+        NpcScreen around = flat(rig, turned);
+        g.frame(around);
+        float[] nowBack = around.node(6);
+        expect("near side: seen from behind, the other hand is the near one", 6, g.hit(nowBack[0] - 10, nowBack[1] + 10));
     }
 
     private static double[] where(NpcAnimator a, int node) {

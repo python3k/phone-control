@@ -94,6 +94,8 @@ final class NpcPoseGestures {
     private final float slopPx;
     final boolean[] grabbable;
     private final int[] limb;
+    private final int[][] torso;
+    private final boolean[] trunk;
     private final Map<Integer, Finger> fingers = new LinkedHashMap<>();
     private Pinch pinch;
     private NpcScreen screen;
@@ -105,6 +107,11 @@ final class NpcPoseGestures {
         this.slopPx = SLOP_DP * pixelsPerDp;
         this.grabbable = grabbable(rig);
         this.limb = limbs(rig);
+        this.torso = torso(rig);
+        this.trunk = base(rig);
+        for (int n = NpcTestMotion.find(rig, "head", "mixamorig:head"); n >= 0; n = rig.parents[n]) {
+            trunk[n] = true;
+        }
     }
 
     // The newest frame drawn.
@@ -188,22 +195,22 @@ final class NpcPoseGestures {
         return out;
     }
 
-    // The part under (x, y): the nearest joint, or the nearer end of the nearest bone, within the hit radius; -1 if none.
+    // The part under (x, y), the near side first: of the joints and bones within the hit radius (a bone counts as its
+    // nearer end), the one nearest the viewer at that spot, leaving out those hidden behind the torso; -1 if none.
     int hit(float x, float y) {
         NpcScreen s = screen;
         if (s == null) {
             return -1;
         }
         int best = -1;
-        double bestDistance = hitPx;
+        double bestDepth = Double.MAX_VALUE;
         for (int n = 0; n < rig.nodeCount(); n++) {
             if (!grabbable[n]) {
                 continue;
             }
             float[] p = s.node(n);
-            double d = Math.hypot(p[0] - x, p[1] - y);
-            if (d < bestDistance) {
-                bestDistance = d;
+            if (Math.hypot(p[0] - x, p[1] - y) < hitPx && p[2] < bestDepth && !hidden(s, n, p[0], p[1], p[2])) {
+                bestDepth = p[2];
                 best = n;
             }
             int parent = rig.parents[n];
@@ -214,15 +221,72 @@ final class NpcPoseGestures {
                 double length = vx * vx + vy * vy;
                 if (length > 1) {
                     double t = Math.max(0, Math.min(1, ((x - q[0]) * vx + (y - q[1]) * vy) / length));
-                    double ds = Math.hypot(q[0] + t * vx - x, q[1] + t * vy - y);
-                    if (ds < bestDistance - 1e-3) {
-                        bestDistance = ds;
-                        best = t >= 0.5 ? n : parent;
+                    float sx = (float) (q[0] + t * vx);
+                    float sy = (float) (q[1] + t * vy);
+                    float depth = (float) (q[2] + t * (p[2] - q[2]));
+                    int end = t >= 0.5 ? n : parent;
+                    if (Math.hypot(sx - x, sy - y) < hitPx && depth < bestDepth - 1e-6 && !hidden(s, end, sx, sy, depth)) {
+                        bestDepth = depth;
+                        best = end;
                     }
                 }
             }
         }
         return best;
+    }
+
+    // The torso as capsules round its bones (the trunk below the neck), radius TORSO_RADIUS of the trunk's length.
+    static final double TORSO_RADIUS = 0.25;
+
+    static int[][] torso(GlbRig rig) {
+        int head = NpcTestMotion.find(rig, "head", "mixamorig:head");
+        boolean[] base = base(rig);
+        List<int[]> bones = new ArrayList<>();
+        for (int n = head < 0 ? -1 : rig.parents[head]; n >= 0; n = rig.parents[n]) {
+            int parent = rig.parents[n];
+            if (parent < 0 || (base[n] && base[parent])) {
+                break;
+            }
+            if (!rig.names[n].toLowerCase(Locale.ROOT).contains("neck")) {
+                bones.add(new int[] {parent, n});
+            }
+        }
+        return bones.toArray(new int[0][]);
+    }
+
+    // A point of part node at pixel (x, y), depth, lies behind the torso's front surface there.
+    boolean hidden(NpcScreen s, int node, float x, float y, float depth) {
+        if (torso.length == 0 || trunk[node]) {
+            return false;
+        }
+        double length = 0;
+        for (int[] bone : torso) {
+            length += NpcIk.length(NpcIk.minus(NpcIk.position(s.world, bone[1]), NpcIk.position(s.world, bone[0])));
+        }
+        double perPixel = s.unitsPerPixel();
+        double radiusPx = TORSO_RADIUS * length / perPixel;
+        double[] toward = s.towardsViewer();
+        for (int[] bone : torso) {
+            double[] a = NpcIk.position(s.world, bone[0]);
+            double[] b = NpcIk.position(s.world, bone[1]);
+            float[] pa = s.screen(a[0], a[1], a[2]);
+            float[] pb = s.screen(b[0], b[1], b[2]);
+            double vx = pb[0] - pa[0];
+            double vy = pb[1] - pa[1];
+            double l2 = vx * vx + vy * vy;
+            double t = l2 < 1e-6 ? 0 : Math.max(0, Math.min(1, ((x - pa[0]) * vx + (y - pa[1]) * vy) / l2));
+            double off = Math.hypot(pa[0] + t * vx - x, pa[1] + t * vy - y);
+            if (off >= radiusPx) {
+                continue;
+            }
+            double[] c = {a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])};
+            double out = Math.sqrt(radiusPx * radiusPx - off * off) * perPixel;
+            float front = s.screen(c[0] + toward[0] * out, c[1] + toward[1] * out, c[2] + toward[2] * out)[2];
+            if (depth > front + 1e-4) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ---- fingers ----
