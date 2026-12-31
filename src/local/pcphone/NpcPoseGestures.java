@@ -17,7 +17,7 @@ import java.util.Map;
 // The results go to Actions in glTF points; the NPC's animator does the moving (NpcAnimator.grab, drag, release).
 // Body parts are the skin's joints, without the face (below the head), fingers, toes, the skeleton's base (dragging
 // never turns or moves the whole body) and helper bones between two joints (a finger on the shin picks the knee or the
-// ankle, whichever end is nearer; the shin stays straight). Plain Java.
+// ankle, whichever end is nearer; the shin stays straight), all by role (NpcRoles). Plain Java.
 final class NpcPoseGestures {
 
     static final float HIT_DP = 48;
@@ -122,7 +122,7 @@ final class NpcPoseGestures {
         this.limb = limbs(rig);
         this.torso = torso(rig);
         this.trunk = base(rig);
-        for (int n = NpcTestMotion.find(rig, "head", "mixamorig:head"); n >= 0; n = rig.parents[n]) {
+        for (int n = NpcRoles.of(rig).head; n >= 0; n = rig.parents[n]) {
             trunk[n] = true;
         }
     }
@@ -136,29 +136,52 @@ final class NpcPoseGestures {
 
     static boolean[] grabbable(GlbRig rig) {
         boolean[] out = new boolean[rig.nodeCount()];
-        int head = NpcTestMotion.find(rig, "head", "mixamorig:head");
+        NpcRoles roles = NpcRoles.of(rig);
         boolean[] base = base(rig);
+        boolean[] helper = helpers(rig, roles);
         for (int j = 0; j < rig.jointCount; j++) {
             int n = rig.paletteNodes[j];
-            String name = rig.names[n].toLowerCase(Locale.ROOT);
-            boolean small = name.contains("finger") || name.contains("thumb") || name.contains("metacarpal") || name.contains("toe")
-                || name.contains("breast") || name.contains("index") || name.contains("pinky") || name.contains("ring") || name.contains("middle");
-            boolean face = head >= 0 && n != head && descends(rig, n, head);
-            out[n] = !small && !face && !base[n] && !helper(name);
+            boolean face = roles.head >= 0 && n != roles.head && roles.descends(n, roles.head);
+            out[n] = !small(rig, roles, n) && !face && !base[n] && !helper[n];
         }
         return out;
     }
 
-    // A helper bone between two real joints (the second upper arm, forearm, thigh and shin bones, which only twist or
-    // stay still; shoulder01, the girdle's middle bone; the pelvis bones beside the hips): no grab target of its own.
-    static boolean helper(String lowerName) {
-        String stem = lowerName.replaceAll("[._](l|r|left|right)$", "");
-        return stem.matches("(upperarm|lowerarm|upperleg|lowerleg)0[2-9]") || stem.equals("shoulder01") || stem.startsWith("pelvis");
+    // Fingers and what else hangs below a hand, toes, and breast bones: too small to grab.
+    private static boolean small(GlbRig rig, NpcRoles roles, int n) {
+        for (int s = 0; s < 2; s++) {
+            if ((roles.hand[s] >= 0 && n != roles.hand[s] && roles.descends(n, roles.hand[s]))
+                || (roles.foot[s] >= 0 && n != roles.foot[s] && roles.descends(n, roles.foot[s]))) {
+                return true;
+            }
+        }
+        return roles.finger(n) || rig.names[n].toLowerCase(Locale.ROOT).contains("breast");
+    }
+
+    // Helper bones between two real joints, by role: a limb's twist bones (the second upper arm, forearm, thigh and shin
+    // bones, which only twist or stay still), the shoulder girdle past its first bone (shoulder01), the bones between the
+    // hips and a thigh (the pelvis bones): no grab target of their own.
+    static boolean[] helpers(GlbRig rig, NpcRoles roles) {
+        boolean[] out = new boolean[rig.nodeCount()];
+        for (int s = 0; s < 2; s++) {
+            int[][] segments = {{roles.upperArm[s], roles.forearm[s]}, {roles.forearm[s], roles.hand[s]}, {roles.thigh[s], roles.shin[s]},
+                {roles.shin[s], roles.foot[s]}, {roles.hips, roles.thigh[s]}};
+            for (int[] segment : segments) {
+                for (int n : roles.twistBones(segment[0], segment[1])) {
+                    out[n] = true;
+                }
+            }
+            for (int i = 1; i < roles.girdle[s].length; i++) {
+                out[roles.girdle[s][i]] = true;
+            }
+        }
+        return out;
     }
 
     // For each grab target, the nearest grab target above it (past helper bones), the other end of the bone the finger
     // can land on; -1 for none.
     static int[] links(GlbRig rig, boolean[] grabbable) {
+        boolean[] helper = helpers(rig, NpcRoles.of(rig));
         int[] out = new int[rig.nodeCount()];
         for (int n = 0; n < out.length; n++) {
             out[n] = -1;
@@ -170,8 +193,7 @@ final class NpcPoseGestures {
                     out[n] = m;
                     break;
                 }
-                String name = rig.names[m].toLowerCase(Locale.ROOT);
-                if (!helper(name)) {
+                if (!helper[m]) {
                     break;
                 }
             }
@@ -182,8 +204,9 @@ final class NpcPoseGestures {
     // The skeleton's base: the lowest node that holds both the head and the legs, and everything above it.
     static boolean[] base(GlbRig rig) {
         boolean[] out = new boolean[rig.nodeCount()];
-        int head = NpcTestMotion.find(rig, "head", "mixamorig:head");
-        int foot = NpcTestMotion.find(rig, "foot.l", "foot.r", "mixamorig:leftfoot", "foot_l");
+        NpcRoles roles = NpcRoles.of(rig);
+        int head = roles.head;
+        int foot = roles.foot[NpcRoles.LEFT] >= 0 ? roles.foot[NpcRoles.LEFT] : roles.foot[NpcRoles.RIGHT];
         int lowest = -1;
         if (head >= 0 && foot >= 0) {
             for (int n = head; n >= 0; n = rig.parents[n]) {
@@ -219,7 +242,7 @@ final class NpcPoseGestures {
     // nodes are their own.
     static int[] limbs(GlbRig rig) {
         boolean[] trunk = base(rig).clone();
-        int head = NpcTestMotion.find(rig, "head", "mixamorig:head");
+        int head = NpcRoles.of(rig).head;
         for (int n = head; n >= 0; n = rig.parents[n]) {
             trunk[n] = true;
         }
@@ -336,7 +359,8 @@ final class NpcPoseGestures {
     static final double TORSO_RADIUS = 0.25;
 
     static int[][] torso(GlbRig rig) {
-        int head = NpcTestMotion.find(rig, "head", "mixamorig:head");
+        NpcRoles roles = NpcRoles.of(rig);
+        int head = roles.head;
         boolean[] base = base(rig);
         List<int[]> bones = new ArrayList<>();
         for (int n = head < 0 ? -1 : rig.parents[head]; n >= 0; n = rig.parents[n]) {
@@ -344,11 +368,20 @@ final class NpcPoseGestures {
             if (parent < 0 || (base[n] && base[parent])) {
                 break;
             }
-            if (!rig.names[n].toLowerCase(Locale.ROOT).contains("neck")) {
+            if (!neck(roles, n)) {
                 bones.add(new int[] {parent, n});
             }
         }
         return bones.toArray(new int[0][]);
+    }
+
+    private static boolean neck(NpcRoles roles, int n) {
+        for (int m : roles.neckChain) {
+            if (m == n) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // A point of part node at pixel (x, y), depth, lies behind the torso's front surface there.

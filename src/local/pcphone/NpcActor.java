@@ -35,8 +35,11 @@ final class NpcActor {
         this.bodyFitMs = bodyFitMs;
     }
 
-    // With the app's kept rig data and saved poses for this key (NpcAnimCommand.prepare) and the stored up axis.
+    // With the app's kept rig data (its role map first) and saved poses for this key (NpcAnimCommand) and the stored up axis.
     static NpcActor load(Context app, GlbModel model, String key) throws MeshFileException {
+        if (model != null && model.rig != null) {
+            NpcAnimCommand.mapRoles(app, key, model.rig);
+        }
         return of(model, MeshFit.stored(app), key, animator -> NpcAnimCommand.prepare(app, key, animator));
     }
 

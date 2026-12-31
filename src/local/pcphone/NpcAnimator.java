@@ -156,7 +156,8 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
     }
     private NpcCorrectives correctives;
-    private final int[] blinkMorphs;
+    private int[] blinkMorphs;
+    private final NpcMorphNames morphNames;
     private boolean blinkOn = true;
     private double blinkPhase = -1;
     private double blinkWait;
@@ -178,25 +179,17 @@ final class NpcAnimator implements NpcPlayer.Driver {
         this.locked = new boolean[rig.nodeCount()];
         this.movable = new boolean[rig.nodeCount()];
         this.active = new boolean[rig.nodeCount()];
-        this.limits = NpcLimits.none(rig);
+        this.limits = NpcProfile.limits(rig, null);
         this.couplings = new NpcCouplings(rig, limits);
         player.driver(this);
-        headChain = chain(rig, new String[][] {{"neck01", "mixamorig:neck", "neck"}, {"neck02"}, {"neck03"}, {"head", "mixamorig:head"}});
-        eyes = chain(rig, new String[][] {{"eye.L", "eye.l", "mixamorig:lefteye", "lefteye", "eye_l"}, {"eye.R", "eye.r", "mixamorig:righteye", "righteye", "eye_r"}});
-        arms[0] = arm(rig, "l", "left");
-        arms[1] = arm(rig, "r", "right");
+        NpcRoles roles = NpcRoles.of(rig);
+        headChain = headChain(roles);
+        eyes = present(roles.eye);
+        arms[0] = arm(roles, NpcRoles.LEFT);
+        arms[1] = arm(roles, NpcRoles.RIGHT);
         headFront = new double[] {0, 0, 1};
-        List<Integer> blinks = new ArrayList<>();
-        for (String name : new String[] {"blink_L", "blink_R"}) {
-            int m = morph(name);
-            if (m >= 0) {
-                blinks.add(m);
-            }
-        }
-        blinkMorphs = new int[blinks.size()];
-        for (int i = 0; i < blinkMorphs.length; i++) {
-            blinkMorphs[i] = blinks.get(i);
-        }
+        morphNames = new NpcMorphNames(rig);
+        blinkMorphs = blinkMorphs();
         blinkWait = nextBlinkWait();
         base = NpcPoseGestures.base(rig);
         trunk = new boolean[rig.nodeCount()];
@@ -226,26 +219,58 @@ final class NpcAnimator implements NpcPlayer.Driver {
         return motions.indexOf(NpcMotion.REST);
     }
 
-    private static int[] chain(GlbRig rig, String[][] names) {
-        List<Integer> found = new ArrayList<>();
-        for (String[] candidates : names) {
-            int node = NpcTestMotion.find(rig, candidates);
-            if (node >= 0) {
-                found.add(node);
-            }
+    // The neck's bones up to the head (the head alone without a neck role), lowest first.
+    private static int[] headChain(NpcRoles roles) {
+        if (roles.head < 0) {
+            return new int[0];
         }
-        int[] out = new int[found.size()];
-        for (int i = 0; i < out.length; i++) {
-            out[i] = found.get(i);
+        int[] out = java.util.Arrays.copyOf(roles.neckChain, roles.neckChain.length + 1);
+        out[roles.neckChain.length] = roles.head;
+        return out;
+    }
+
+    private static int[] present(int[] nodes) {
+        int count = 0;
+        for (int n : nodes) {
+            count += n >= 0 ? 1 : 0;
+        }
+        int[] out = new int[count];
+        int i = 0;
+        for (int n : nodes) {
+            if (n >= 0) {
+                out[i++] = n;
+            }
         }
         return out;
     }
 
-    private static int[] arm(GlbRig rig, String side, String word) {
-        int upper = NpcTestMotion.find(rig, "upperarm01." + side, "upperarm." + side, "upper_arm." + side, "mixamorig:" + word + "arm");
-        int lower = NpcTestMotion.find(rig, "lowerarm01." + side, "lowerarm." + side, "forearm." + side, "mixamorig:" + word + "forearm");
-        int hand = NpcTestMotion.find(rig, "wrist." + side, "hand." + side, "mixamorig:" + word + "hand");
+    private static int[] arm(NpcRoles roles, int side) {
+        int upper = roles.upperArm[side];
+        int lower = roles.forearm[side];
+        int hand = roles.hand[side];
         return upper < 0 || lower < 0 || hand < 0 ? null : new int[] {upper, lower, hand};
+    }
+
+    // The lids' morphs for the automatic blink, by any of their names (NpcMorphNames).
+    private int[] blinkMorphs() {
+        List<Integer> blinks = new ArrayList<>();
+        for (String name : new String[] {"eyeBlinkLeft", "eyeBlinkRight"}) {
+            int m = morph(name);
+            if (m >= 0 && !blinks.contains(m)) {
+                blinks.add(m);
+            }
+        }
+        int[] out = new int[blinks.size()];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = blinks.get(i);
+        }
+        return out;
+    }
+
+    // An NPC plug-in's own names for its shapes (expression name to morph name; null: none).
+    void shapes(Map<String, String> names) {
+        morphNames.shapes(names);
+        blinkMorphs = blinkMorphs();
     }
 
     // From another thread: runs on the stepping thread at its next step.
@@ -1392,12 +1417,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
     }
 
     int morph(String name) {
-        for (int m = 0; m < rig.morphs.size(); m++) {
-            if (rig.morphs.get(m).name.equalsIgnoreCase(name)) {
-                return m;
-            }
-        }
-        return -1;
+        return morphNames.find(name);
     }
 
     private String morphNames() {

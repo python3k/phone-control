@@ -32,8 +32,9 @@ import java.util.function.Consumer;
 //   npc open [HASH|latest] [LABEL...]  opens a chat 3D file (by its SHA-256, as stored, or the newest) in the full-screen
 //                                      view through the app itself (NpcViewerActivity), answered once it is loaded;
 //   npc close                          closes it;
-//   npc rig-data BASE64                a joint range table (rows) or corrective driver table (drivers) as JSON, kept in
-//                                      the app's own files and used for every NPC opened after it, and the open one.
+//   npc rig-data BASE64 [MODEL]        an NPC plug-in file as JSON (joint range table: rows, corrective drivers: drivers,
+//                                      role map: roles, shape names: shapes), kept per model (NpcRigData) and used when
+//                                      that model opens; the joint table over the generic profile by role (NpcProfile).
 // undo, redo and reset reach the animator only while its target says they belong to the pose (the viewer always, AR in
 // Pose mode); otherwise they are the AR figures' placement (NpcCommand), as the AR pane's buttons are.
 final class NpcAnimCommand {
@@ -43,7 +44,6 @@ final class NpcAnimCommand {
     static final Set<String> VERBS = new HashSet<>(Arrays.asList("open", "close", "state", "clips", "expressions", "joints", "play", "stop",
         "pause", "resume", "blend", "expression", "look-at", "pose", "reach", "blink", "lock", "unlock", "save-pose", "rig-data", "target"));
     static final Set<String> SHARED = new HashSet<>(Arrays.asList("undo", "redo", "reset"));
-    private static final String RIG_FOLDER = "npc-rig";
     private static final String POSE_FOLDER = "npc-poses";
 
     static volatile Consumer<JSONObject> broadcaster;
@@ -76,16 +76,33 @@ final class NpcAnimCommand {
 
     // ---- from the view ----
 
-    // On the view's worker, before the animator runs: the kept joint limits, corrective drivers and saved poses.
-    static void prepare(Context context, String modelHash, NpcAnimator fresh) {
-        String limits = read(new File(new File(context.getFilesDir(), RIG_FOLDER), "limits.json"));
-        String drivers = read(new File(new File(context.getFilesDir(), RIG_FOLDER), "correctives.json"));
+    // On the view's worker, before the animator is made: the model's kept role map (NpcRigData), so every part of the
+    // engine finds its bones by role.
+    static void mapRoles(Context context, String modelKey, GlbRig rig) {
+        String roles = new NpcRigData(context.getFilesDir()).read(modelKey, NpcRigData.ROLES);
         try {
+            NpcRoles.map(rig, roles == null ? null : NpcRoles.mapping(roles));
+        } catch (RuntimeException wrong) {
+            AppLog.info("npc anim role map not used: " + wrong.getMessage());
+        }
+    }
+
+    // On the view's worker, before the animator runs: the model's kept plug-in files (its joint table over the generic
+    // profile, corrective drivers, shape names) and saved poses.
+    static void prepare(Context context, String modelHash, NpcAnimator fresh) {
+        NpcRigData data = new NpcRigData(context.getFilesDir());
+        try {
+            String limits = data.read(modelHash, NpcRigData.LIMITS);
             if (limits != null) {
-                fresh.limits(NpcLimits.parse(fresh.rig, limits));
+                fresh.limits(NpcProfile.limits(fresh.rig, limits));
             }
+            String drivers = data.read(modelHash, NpcRigData.CORRECTIVES);
             if (drivers != null) {
                 fresh.correctives(NpcCorrectives.parse(fresh.rig, drivers));
+            }
+            String shapes = data.read(modelHash, NpcRigData.SHAPES);
+            if (shapes != null) {
+                fresh.shapes(NpcMorphNames.parse(shapes));
             }
             String poses = read(new File(new File(context.getFilesDir(), POSE_FOLDER), modelHash + ".json"));
             if (poses != null) {
@@ -308,10 +325,13 @@ final class NpcAnimCommand {
         shown.wake();
     }
 
+    // npc rig-data BASE64 [MODEL]: an NPC plug-in file for that model (its SHA-256; without one, the NPC the commands act
+    // on now), kept per model and used from its next opening; a joint table, drivers or shape names also at once on the
+    // open NPC of that model.
     private void rigData(String rest) {
         String[] words = rest.split("\\s+");
         if (words.length < 2) {
-            answer(false, "say npc rig-data BASE64 (a joint_ranges.json or corrective_drivers.json, base64)", "");
+            answer(false, "say npc rig-data BASE64 [MODEL] (a joint_ranges.json, corrective_drivers.json, role map or shape names, base64)", "");
             return;
         }
         String json;
@@ -321,9 +341,9 @@ final class NpcAnimCommand {
             answer(false, "rig-data is not base64", "");
             return;
         }
-        String kind = json.contains("\"drivers\"") ? "correctives" : json.contains("\"rows\"") ? "limits" : null;
+        String kind = NpcRigData.kind(json);
         if (kind == null) {
-            answer(false, "rig-data must be a joint range table (rows) or a corrective driver table (drivers)", "");
+            answer(false, "rig-data must be a joint range table (rows), corrective driver table (drivers), role map (roles) or shape names (shapes)", "");
             return;
         }
         try {
@@ -332,30 +352,34 @@ final class NpcAnimCommand {
             answer(false, "rig-data JSON does not parse: " + e.getMessage(), "");
             return;
         }
-        File folder = new File(context.getFilesDir(), RIG_FOLDER);
+        NpcTarget shown = targets.active();
+        String model = words.length > 2 ? words[2].toLowerCase(Locale.ROOT) : shown == null ? null : shown.model();
+        if (!NpcRigData.validModel(model)) {
+            answer(false, "say which model the rig data is for: npc rig-data BASE64 MODEL (its SHA-256), or open the NPC first", "");
+            return;
+        }
         try {
-            if (!folder.isDirectory() && !folder.mkdirs()) {
-                throw new IOException("no folder");
-            }
-            Files.write(new File(folder, kind + ".json").toPath(), json.getBytes(StandardCharsets.UTF_8));
+            new NpcRigData(context.getFilesDir()).keep(model, kind, json);
         } catch (IOException e) {
             answer(false, "rig-data not kept: " + e.getMessage(), "");
             return;
         }
-        AppLog.info("npc anim rig-data kept: " + kind + " (" + json.length() + " chars)");
-        NpcTarget shown = targets.active();
-        NpcAnimator now = shown == null ? null : shown.animator();
-        if (now == null) {
-            answer(true, null, "\"kept\":" + NpcAnimator.quote(kind) + ",");
+        AppLog.info("npc anim rig-data kept: " + kind + " for " + model + " (" + json.length() + " chars)");
+        NpcAnimator now = shown == null || !model.equals(shown.model()) ? null : shown.animator();
+        if (now == null || kind.equals(NpcRigData.ROLES)) {
+            answer(true, null, "\"kept\":" + NpcAnimator.quote(kind) + ",\"for\":" + NpcAnimator.quote(model) + ",");
             return;
         }
         now.submit(() -> {
             String info;
             try {
-                if (kind.equals("limits")) {
-                    NpcLimits limits = NpcLimits.parse(now.rig, json);
+                if (kind.equals(NpcRigData.LIMITS)) {
+                    NpcLimits limits = NpcProfile.limits(now.rig, json);
                     now.limits(limits);
                     info = "\"kept\":\"limits\",\"rows_used\":" + limits.rows + ",";
+                } else if (kind.equals(NpcRigData.SHAPES)) {
+                    now.shapes(NpcMorphNames.parse(json));
+                    info = "\"kept\":\"shapes\",";
                 } else {
                     NpcCorrectives drivers = NpcCorrectives.parse(now.rig, json);
                     now.correctives(drivers);

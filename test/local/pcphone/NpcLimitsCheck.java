@@ -556,8 +556,9 @@ public final class NpcLimitsCheck {
         expect(label + ": its first frame turns it a little, no jump (" + f1(first) + " deg)", true, first < 1);
     }
 
-    // get_up holds an upper arm and a thigh far outside the table (twist and swing); grabbing the wrist or the ankle in
-    // that pose does not snap them, and dragging around never takes them further out than they were.
+    // A clip that holds an upper arm, and one that holds a thigh, far outside the table (twist and swing; the clips'
+    // frame most outside for each, as clips are regenerated: get_up held both until 2026-12-31 10:53); grabbing the wrist
+    // or the ankle in that pose does not snap them, and dragging around never takes them further out than they were.
     private static void clipNoSnap() throws IOException {
         if (!Files.exists(CLIPS)) {
             System.out.println("clip no snap: skipped, no " + CLIPS);
@@ -565,35 +566,29 @@ public final class NpcLimitsCheck {
         }
         GlbRig rig = load(CLIPS);
         NpcLimits strict = parse(rig);
-        GlbClip getUp = null;
-        for (GlbClip clip : rig.clips) {
-            if (clip.name().equals("get_up")) {
-                getUp = clip;
-            }
-        }
-        if (getUp == null) {
-            System.out.println("clip no snap: skipped, no get_up");
-            return;
-        }
         int upper = rig.node("upperarm01.L");
         int thigh = rig.node("upperleg01.L");
-        double at = 0;
-        double most = -1;
-        NpcPose pose = new NpcPose(rig);
-        for (int k = 0; k <= 40; k++) {
-            pose.rest();
-            getUp.pose(getUp.duration() * k / 40, pose);
-            double e = excess(strict, pose, upper) + excess(strict, pose, thigh);
-            if (e > most) {
-                most = e;
-                at = getUp.duration() * k / 40;
-            }
-        }
-        final GlbClip clip = getUp;
-        final double time = at;
         for (Object[] c : new Object[][] {{"wrist.L", upper, "upper arm"}, {"foot.L", thigh, "thigh"}}) {
             int part = rig.node((String) c[0]);
             int bone = (Integer) c[1];
+            GlbClip found = null;
+            double at = 0;
+            double most = -1;
+            NpcPose pose = new NpcPose(rig);
+            for (GlbClip one : rig.clips) {
+                for (int k = 0; k <= 40; k++) {
+                    pose.rest();
+                    one.pose(one.duration() * k / 40, pose);
+                    double e = excess(strict, pose, bone);
+                    if (e > most) {
+                        most = e;
+                        at = one.duration() * k / 40;
+                        found = one;
+                    }
+                }
+            }
+            final GlbClip clip = found;
+            final double time = at;
             NpcLimits limits = parse(rig);
             NpcAnimator a = new NpcAnimator(rig, new ArrayList<>(Arrays.asList(still("idle", p -> clip.pose(time, p)))));
             a.limits(limits);
@@ -615,7 +610,7 @@ public final class NpcLimitsCheck {
                 }
             }
             a.release(0);
-            String label = "no snap: get_up at " + f1(time) + " s, the " + c[2] + " " + f1(start) + " deg outside (twist " + f1(st0[3]) + ")";
+            String label = "no snap: " + clip.name() + " at " + f1(time) + " s, the " + c[2] + " " + f1(start) + " deg outside (twist " + f1(st0[3]) + ")";
             System.out.println(String.format(Locale.ROOT, "%s: grabbing %s moved it %.2f deg; dragging around took it %.2f deg further out",
                 label, c[0], jump, grew));
             expect(label + ": it is outside to begin with", true, start > 5);

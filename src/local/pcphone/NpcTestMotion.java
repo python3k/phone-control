@@ -5,8 +5,7 @@ import java.util.Locale;
 // The built-in test motion, computed from a rig's rest pose so a rigged figure can be checked before it has clips: over
 // PERIOD seconds the head turns left and right (and nods a little), and the right arm rises sideways, waves with the
 // forearm while up, and comes down again, while a morph target named like a smile goes from 0 to 1 and back; it loops
-// without a jump. The joints are found by name (MakeHuman, Mixamo,
-// Quaternius and Blender's Rigify style); a part it cannot find stays still. The arm rises in the plane of its own rest
+// without a jump. The joints are found by role (NpcRoles); a part it cannot find stays still. The arm rises in the plane of its own rest
 // direction and the world's up, so it works for A and T rest poses and either facing. Plain Java, no Android types.
 final class NpcTestMotion implements NpcMotion {
 
@@ -28,9 +27,10 @@ final class NpcTestMotion implements NpcMotion {
     private final double[] across;
 
     NpcTestMotion(GlbRig rig) {
-        head = find(rig, "head", "mixamorig:head", "def-head", "head_jnt");
-        upperArm = find(rig, "upperarm01.r", "upperarm.r", "upper_arm.r", "mixamorig:rightarm", "def-upper_arm.r", "upperarm_r", "rightarm", "arm.r");
-        lowerArm = find(rig, "lowerarm01.r", "lowerarm.r", "forearm.r", "mixamorig:rightforearm", "def-forearm.r", "lowerarm_r", "rightforearm", "forearm_r");
+        NpcRoles roles = NpcRoles.of(rig);
+        head = roles.head;
+        upperArm = roles.upperArm[NpcRoles.RIGHT];
+        lowerArm = roles.forearm[NpcRoles.RIGHT];
         int found = -1;
         for (int m = 0; m < rig.morphs.size() && found < 0; m++) {
             if (rig.morphs.get(m).name.toLowerCase(Locale.ROOT).contains("smile")) {
@@ -83,18 +83,6 @@ final class NpcTestMotion implements NpcMotion {
         double up = raise(seconds);
         out.turnInWorld(upperArm, raiseAxis, Math.toRadians(ARM_RAISE_DEGREES * up));
         out.turnInWorld(lowerArm, raiseAxis, Math.toRadians(WAVE_DEGREES * up * Math.sin(2 * Math.PI * WAVES_PER_SECOND * seconds)));
-    }
-
-    // The first node whose name matches one of the candidates (case ignored), -1 when none.
-    static int find(GlbRig rig, String... candidates) {
-        for (String candidate : candidates) {
-            for (int n = 0; n < rig.names.length; n++) {
-                if (rig.names[n].toLowerCase(Locale.ROOT).equals(candidate)) {
-                    return n;
-                }
-            }
-        }
-        return -1;
     }
 
     static double[] cross(double[] a, double[] b) {

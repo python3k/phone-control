@@ -27,9 +27,10 @@ import java.util.regex.Pattern;
 // those bones (forearm 30/40/30, upper arm and thigh 50/50, spine and neck evenly), else evenly; the spine's and neck's
 // per-bone shares together keep the whole chain within the row's range. A bone with single-bone rows of its own joint
 // (the clavicle) takes no swing share of another joint's rows (the arm raise). Rows with one range per bone (fingers)
-// give each bone its range; fingers 2, 4 and 5, which the table lists by finger 3 only, borrow finger 3's rows.
-// Once a table is read, a bone without any row is locked at its rest rotation (helper bones such as lowerleg02, the
-// pelvis bones); without a table (none) every bone is free. The hamstring rule lowers the hip's flexion limit while the
+// give each bone its range; the index, ring and little finger, when the table lists the middle finger only, borrow its
+// rows (by role). Once a table is read, a bone without any row is locked at its rest rotation (helper bones such as
+// lowerleg02, the pelvis bones); without a table (none) every bone is free. The table may be a model's own (Riley's
+// hand-measured one) or the generic humanoid profile built from the roles (NpcGenericProfile; NpcProfile merges them). The hamstring rule lowers the hip's flexion limit while the
 // knee is straight; the arm-raise rule names how a raise of the upper arm is shared with the shoulder girdle (split).
 // A bone that is already outside its limits when something takes it over (soften) is not snapped back: it keeps that
 // excess, never more, shrinking as it comes back in (NpcSoftBounds). Plain Java, no Android types.
@@ -146,10 +147,21 @@ final class NpcLimits {
     @SuppressWarnings("unchecked")
     static NpcLimits parse(GlbRig rig, String json) {
         Object parsed = JsonText.parse(json.trim());
-        if (!(parsed instanceof Map) || !(((Map<String, Object>) parsed).get("rows") instanceof List)) {
+        if (!(parsed instanceof Map)) {
             throw new IllegalArgumentException("not a joint range table (no rows)");
         }
-        Map<String, Object> table = (Map<String, Object>) parsed;
+        return of(rig, (Map<String, Object>) parsed);
+    }
+
+    // A table already read (the generic profile builds one: NpcGenericProfile, NpcProfile); IllegalArgumentException
+    // when it is not a joint range table. Besides the skeleton test's fields a table may give each bone's long axis in
+    // its own frame ("along": {bone: [x, y, z]}, the twist axis unless a twist row names one), each row's shares per bone
+    // ("shares": {bone: share}) and whether a row is the second of a pair ("second": true or false).
+    @SuppressWarnings("unchecked")
+    static NpcLimits of(GlbRig rig, Map<String, Object> table) {
+        if (!(table.get("rows") instanceof List)) {
+            throw new IllegalArgumentException("not a joint range table (no rows)");
+        }
         List<Map<String, Object>> rules = new ArrayList<>();
         if (table.get("rules") instanceof List) {
             for (Object rule : (List<Object>) table.get("rules")) {
@@ -170,6 +182,15 @@ final class NpcLimits {
         for (int n = 0; n < count; n++) {
             along[n] = new double[] {0, 1, 0};
             best[n] = TWIST_AXIS_MIN;
+        }
+        if (table.get("along") instanceof Map) {
+            for (Map.Entry<String, Object> e : ((Map<String, Object>) table.get("along")).entrySet()) {
+                int node = rig.node(e.getKey());
+                double[] axis = vector(e.getValue());
+                if (node >= 0 && axis != null) {
+                    along[node] = axis;
+                }
+            }
         }
         for (Map<String, Object> row : rowList) {
             if (!twistRow(row)) {
@@ -203,8 +224,9 @@ final class NpcLimits {
         }
         int used = 0;
         boolean[] second = new boolean[rowList.size()];
-        for (int r = 1; r < rowList.size(); r++) {
-            second[r] = !second[r - 1] && pairs(rowList.get(r - 1), rowList.get(r));
+        for (int r = 0; r < rowList.size(); r++) {
+            Object marked = rowList.get(r).get("second");
+            second[r] = marked instanceof Boolean ? (Boolean) marked : r > 0 && !second[r - 1] && pairs(rowList.get(r - 1), rowList.get(r));
         }
         for (int r = 0; r < rowList.size(); r++) {
             Map<String, Object> row = rowList.get(r);
@@ -221,7 +243,7 @@ final class NpcLimits {
             String joint = String.valueOf(row.get("joint"));
             Map<String, Object> bones = (Map<String, Object>) row.get("axes");
             List<String> names = new ArrayList<>(bones.keySet());
-            Map<String, Double> shares = shares(names, note, rules);
+            Map<String, Double> shares = row.get("shares") instanceof Map ? given((Map<String, Object>) row.get("shares"), names) : shares(names, note, rules);
             boolean any = false;
             for (int i = 0; i < names.size(); i++) {
                 String name = names.get(i);
@@ -233,7 +255,7 @@ final class NpcLimits {
                 }
                 double min = r2[0];
                 double max = r2[1];
-                double share = perBone ? 1 : shares.get(name);
+                double share = perBone ? 1 : shares.containsKey(name) ? shares.get(name) : 1.0 / names.size();
                 double alongDot = NpcIk.dot(axis, along[node]);
                 if (twistRow(row) && Math.abs(alongDot) > 0.95) {
                     // A twist: the first row's signed range covers both ways; its pair's second adds nothing.
@@ -339,34 +361,49 @@ final class NpcLimits {
         return out;
     }
 
-    // Fingers 2, 4 and 5 (fingerN-k.S) without swing rows of their own borrow finger 3's (finger3-k.S), carried from
-    // finger 3's rest frame into their own through the rest pose's world turns (each phalanx sits turned differently, so
-    // the same numbers would bend the index finger sideways).
+    // A row's own shares per bone (numbers only); bones it leaves out get none here (evenly, later).
+    private static Map<String, Double> given(Map<String, Object> shares, List<String> names) {
+        Map<String, Double> out = new LinkedHashMap<>();
+        for (String name : names) {
+            if (shares.get(name) instanceof Double) {
+                out.put(name, (Double) shares.get(name));
+            }
+        }
+        return out;
+    }
+
+    // The index, ring and little finger's phalanges (by role, NpcRoles) without swing rows of their own borrow the
+    // middle finger's (a table may list the middle finger only), carried from its rest frame into their own through the
+    // rest pose's world turns (each phalanx sits turned differently, so the same numbers would bend the index finger
+    // sideways).
     private static void borrowFingers(GlbRig rig, List<List<Entry>> entries) {
-        Pattern finger = Pattern.compile("(?i)finger([245])-(\\d)(\\..*)?");
+        NpcRoles roles = NpcRoles.of(rig);
         NpcPose rest = new NpcPose(rig);
-        for (int n = 0; n < rig.nodeCount(); n++) {
-            Matcher m = finger.matcher(rig.names[n]);
-            if (!m.matches()) {
-                continue;
-            }
-            int model = rig.node("finger3-" + m.group(2) + (m.group(3) == null ? "" : m.group(3)));
-            if (model < 0) {
-                continue;
-            }
-            // model frame -> world -> this finger's frame
-            double[] carry = NpcPose.multiply(NpcPose.conjugate(rest.worldRotation(n)), rest.worldRotation(model));
-            boolean hinged = false;
-            for (Entry e : entries.get(n)) {
-                hinged |= !e.twist && NpcIk.dot(e.axis, entries.get(model).isEmpty() ? e.axis : NpcPose.rotate(carry, entries.get(model).get(0).axis)) > 0.5;
-            }
-            if (hinged) {
-                continue;
-            }
-            for (Entry e : entries.get(model)) {
-                if (!e.twist) {
-                    entries.get(n).add(new Entry(NpcPose.rotate(carry, e.axis), e.lo, e.hi, false));
+        for (int s = 0; s < 2; s++) {
+            for (int f : new int[] {1, 3, 4}) {
+                for (int p = 0; p < 3; p++) {
+                    borrow(rest, entries, roles.fingers[s][f][p], roles.fingers[s][2][p]);
                 }
+            }
+        }
+    }
+
+    private static void borrow(NpcPose rest, List<List<Entry>> entries, int n, int model) {
+        if (n < 0 || model < 0) {
+            return;
+        }
+        // model frame -> world -> this finger's frame
+        double[] carry = NpcPose.multiply(NpcPose.conjugate(rest.worldRotation(n)), rest.worldRotation(model));
+        boolean hinged = false;
+        for (Entry e : entries.get(n)) {
+            hinged |= !e.twist && NpcIk.dot(e.axis, entries.get(model).isEmpty() ? e.axis : NpcPose.rotate(carry, entries.get(model).get(0).axis)) > 0.5;
+        }
+        if (hinged) {
+            return;
+        }
+        for (Entry e : entries.get(model)) {
+            if (!e.twist) {
+                entries.get(n).add(new Entry(NpcPose.rotate(carry, e.axis), e.lo, e.hi, false));
             }
         }
     }
@@ -669,6 +706,27 @@ final class NpcLimits {
 
     Joint joint(int node) {
         return joints[node];
+    }
+
+    // The bone's joint type as its rows make it: free (no table), fixed, twist (only about its length), hinge (one bend
+    // plane), ball (swing directions round, with or without a twist).
+    String type(int node) {
+        if (!limits(node)) {
+            return "free";
+        }
+        if (fixed(node)) {
+            return "fixed";
+        }
+        if (twistOnly(node)) {
+            return "twist";
+        }
+        List<Direction> ds = joints[node].directions;
+        boolean hinge = ds.size() <= 2;
+        for (int i = 0; i < ds.size() && hinge; i++) {
+            double gap = ds.size() == 1 ? 360 : (ds.get((i + 1) % ds.size()).angle - ds.get(i).angle + 360) % 360;
+            hinge = gap >= RAYS_ONLY_DEG;
+        }
+        return hinge ? "hinge" : "ball";
     }
 
     // The arm-raise split: for its lead bone (the upper arm) the bones that share a raise and their shares; else null.
