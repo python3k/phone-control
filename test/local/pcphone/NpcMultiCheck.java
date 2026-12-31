@@ -14,7 +14,7 @@ import java.util.Map;
 // Several figures, edited per figure (mockup L1_TAP_TO_ADJUST): attaching adds a figure and fixes the one being placed;
 // the figures stand in a vertical list at the pane's left, one thumbnail each in attach order, scrolling with a thin
 // yellow bar; a tap on a thumbnail makes that figure adjustable again (the one adjusted before is fixed first), its X
-// removes only that figure; the eraser clears all; there is no undo/redo; closing the camera or the pane wipes all;
+// removes only that figure; the eraser clears all; undo, redo and reset are per figure (FigureEditsCheck); closing the camera or the pane wipes all;
 // nothing goes to disk.
 public final class NpcMultiCheck {
 
@@ -26,7 +26,7 @@ public final class NpcMultiCheck {
         tapToAdjust();
         removeOne();
         listOrderIsFixed();
-        noUndoRedo();
+        perFigureEdits();
         verticalList();
         closingWipesAll();
         nothingOnDisk();
@@ -84,15 +84,12 @@ public final class NpcMultiCheck {
         expect("ids in the list's order, NONE for a cut-out", true, body(stage, "List<Long> trayIds()").contains("ids.add(NONE);"));
     }
 
-    private static void noUndoRedo() {
-        expect("no FigureHistory", false, new java.io.File("src/local/pcphone/FigureHistory.java").exists());
+    // The old scene-wide history (FigureHistory of whole scenes, AnchorDiff) stays gone; the history now is per figure.
+    private static void perFigureEdits() {
         expect("no AnchorDiff", false, new java.io.File("src/local/pcphone/AnchorDiff.java").exists());
         String stage = read("src/local/pcphone/NpcStage.java");
-        expect("no history in the stage", false, stage.contains("history") || stage.contains("undo") || stage.contains("redo"));
-        String page = read("src/local/pcphone/ConversationActivity.java");
-        expect("no arrows", false, page.contains("npcUndo") || page.contains("npcRedo") || page.contains("Glyph.UNDO") || page.contains("Glyph.REDO"));
-        String glyphs = read("src/local/pcphone/GlyphView.java");
-        expect("no arrow glyphs", false, glyphs.contains("UNDO") || glyphs.contains("drawUndo"));
+        expect("one history per figure", true, stage.contains("private final FigureEdits edits = new FigureEdits();"));
+        expect("a removed figure loses its history", true, body(stage, "boolean remove(long id)").contains("edits.forget(id);"));
     }
 
     private static void verticalList() {
@@ -170,7 +167,7 @@ public final class NpcMultiCheck {
     private static void statusReportsFigures() {
         String command = read("src/local/pcphone/NpcCommand.java");
         expect("npc status reports the number of figures", true, command.contains(".put(\"npc_figures\", stage.figureCount())"));
-        expect("no undo/redo fields", false, command.contains("npc_can_undo") || command.contains("npc_can_redo"));
+        expect("undo/redo fields of the figure being adjusted", true, command.contains("npc_can_undo") && command.contains("npc_can_redo"));
         expect("old fields kept", true, command.contains(".put(\"npc_pending\", stage.pendingNow()).put(\"npc_placed\", stage.placedCount())"));
         String stage = read("src/local/pcphone/NpcStage.java");
         expect("counted on the main thread, read from any", true, body(stage, "private void changed()").contains("figuresNow = placed.size() + (pending != null ? 1 : 0);"));

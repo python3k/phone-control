@@ -8,10 +8,10 @@ import org.json.JSONObject;
 import java.util.function.Consumer;
 
 // The npc lines of the protocol. Runs on the main thread.
-//   npc status|clear|height M|hide N|show N
+//   npc status|clear|height M|hide N|show N|undo|redo|reset
 final class NpcCommand {
 
-    static final String USAGE = "say npc status, clear, height M, hide N or show N";
+    static final String USAGE = "say npc status, clear, height M, hide N, show N, undo, redo or reset";
 
     private final Context context;
     private final Consumer<JSONObject> reply;
@@ -44,6 +44,15 @@ final class NpcCommand {
             case "hide":
             case "show":
                 answer(words.length > 2 ? visibility(stage, choice.equals("hide"), words[2]) : "say npc " + choice + " N (a figure id from npc_ids)");
+                return;
+            case "undo":
+                answer(stage.undo() ? null : "nothing to undo for the figure being adjusted");
+                return;
+            case "redo":
+                answer(stage.redo() ? null : "nothing to redo for the figure being adjusted");
+                return;
+            case "reset":
+                answer(stage.reset() ? null : "no figure being adjusted, or it stands as it was placed");
                 return;
             default:
                 answer(USAGE);
@@ -86,6 +95,8 @@ final class NpcCommand {
                 .put("npc_cutout_ms", stage.cutoutMs()).put("npc_height_m", stage.currentHeightNow()).put("npc_lean_deg", Math.round(stage.currentLeanNow())).put("npc_default_height_m", stage.heightM())
                 .put("npc_state", stage.state().name().toLowerCase(java.util.Locale.ROOT)).put("npc_message", stage.message())
                 .put("npc_movable", stage.movableNow()).put("camera_zoom", CameraService.pinchZoom)
+                .put("npc_selected", stage.selectedNow()).put("npc_can_undo", stage.canUndoNow()).put("npc_can_redo", stage.canRedoNow())
+                .put("npc_can_reset", stage.canResetNow())
                 .put("pane_fullscreen", PaneFullscreen.shown)
                 .put("ar_fps", ArMeter.rounded(ArMeter.shownFps)).put("ar_update_fps", ArMeter.rounded(ArMeter.updateFps))
                 .put("ar_frame_fps", ArMeter.rounded(ArMeter.frameFps))

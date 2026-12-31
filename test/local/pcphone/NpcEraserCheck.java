@@ -84,10 +84,10 @@ public final class NpcEraserCheck {
         expect("text", true, stage.contains("REMOVED_TEXT = \"All figures removed\""));
     }
 
-    // There is no history any more; AR stops as nothing wants it.
+    // The eraser takes every figure's undo history with it; AR stops as nothing wants it.
     private static void noHistory() {
         String stage = read("src/local/pcphone/NpcStage.java");
-        expect("no history", false, stage.contains("history"));
+        expect("the eraser clears the edits", true, body(stage, "boolean removeAll()").contains("edits.clear();"));
         expect("AR is wanted only by figures, a cut-out or a placement", true,
             body(stage, "private void changed()").contains("boolean wanted = pending != null || state == State.CUTTING || state == State.PLACING || !placed.isEmpty();"));
         String page = read("src/local/pcphone/ConversationActivity.java");

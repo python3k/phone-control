@@ -712,7 +712,21 @@ How to use it:
    "✓ Fix here" fixes it again, as while placing. A figure that was being adjusted is fixed where it stands first.
    While a figure waits to be placed or is being cut out, the tap does nothing and the tray chip reads "Place or remove
    the waiting figure first" for 2 s. A thumbnail's X removes only that figure (its anchor too); on the one being cut
-   out or waiting, it discards it. There is no undo or redo: editing is per figure.
+   out or waiting, it discards it.
+   Undo, redo and reset: while a figure is placed, a row of three round buttons (48 dp) sits at the pane's bottom
+   centre, clear of the figure list and the button column: undo (a hooked arrow to the left), redo (the same arrow
+   mirrored) and reset (a circle arrow round a dot). They act on the figure being adjusted, the one with the yellow
+   border, outline and dot; each figure keeps its own history, so tap a thumbnail first to undo a fixed figure's
+   changes. Every adjustment is one step: a tap move, a whole drag, a pinch and twist together, a turn (handle or
+   twist on a fixed figure) and a mirror flip; a gesture that changes nothing is no step, and a new step drops the
+   redo steps (at most 100 steps per figure). Reset puts the figure back as it was when it was first placed: its feet
+   at that world point (a new anchor there), its height and lean then, no turn of its own and not mirrored; it is one
+   step, so undo brings back what reset replaced. Placing itself is not a step (the X removes a figure). A button is
+   greyed out when it would do nothing (no figure being adjusted, nothing to undo or redo, or the figure already stands
+   as placed); after a tap the tray chip reads "Undone", "Redone" or "Back as it was placed" for 2 s and sits above the
+   row while it shows. The buttons turn upright with the phone like the column. The history goes with the figure
+   (its X, the eraser, closing the camera or the pane, AR ending) and is never saved. The log has `npc undo id=N`,
+   `npc redo id=N` or `npc reset id=N` with the height, lean, yaw and mirror it went to.
    Hiding a figure: a placed figure's thumbnail has a small eye in its bottom left corner, a dark dot the size of the
    X. A tap hides the figure: it is no longer drawn (views, live mesh or splat, its shadow and outline), a twist or a
    tap no longer finds it, and occlusion does not count it, but it is not removed: its anchor, height, lean and turn
@@ -1009,12 +1023,13 @@ How it works:
 - Transient: the waiting figure and the placed ones go when the conversation changes, the app quits, the camera
   turns off or the conversation pane's camera closes; placed ones also go whenever AR ends.
 
-Commands: `pcphone npc status|clear|height M|hide N|show N` (`height` sets the height new figures start with, 0.1 to 10 m; `hide N` and `show N` hide or show the placed figure with id N, as its eye does).
+Commands: `pcphone npc status|clear|height M|hide N|show N|undo|redo|reset` (`height` sets the height new figures start with, 0.1 to 10 m; `hide N` and `show N` hide or show the placed figure with id N, as its eye does; `undo`, `redo` and `reset` act on the figure being adjusted, as the buttons at the pane's bottom do).
 Status fields: `npc_pending`, `npc_placed`, `npc_cutout_ms` (also in `pcphone status`), plus `npc_figures` (all
 figures: placed and waiting), `npc_height_m` (the
 height of the figure being placed, else of the latest placed one, else the starting height), `npc_default_height_m`
 (the starting height), `npc_lean_deg` (the lean of the same figure, degrees, clockwise positive), `npc_state`, `npc_message`, `npc_movable` (a placed figure that drags and pinches still move and
-size), `camera_zoom` (the pane's pinch zoom) and `pane_fullscreen` (the pane fills the screen) in `pcphone npc status`.
+size), `camera_zoom` (the pane's pinch zoom), `npc_selected` (the id of the figure being adjusted, 0 when none),
+`npc_can_undo`, `npc_can_redo` and `npc_can_reset` (what its buttons can do now) and `pane_fullscreen` (the pane fills the screen) in `pcphone npc status`.
 
 ### 3D figures (several pictures or one 3D file, on the device)
 

@@ -35,7 +35,10 @@ import java.util.concurrent.Executors;
 // While no figure is movable, a two-finger twist on (or near) a placed figure turns it around its vertical axis
 // (FigureYaw); while a 3D figure is movable, a press and sideways slide on the yellow turn handle beside its placing dot
 // turns it the same way. Only 3D figures turn.
-// The turn stays with the figure, also when it is moved later. The eye on a placed figure's thumbnail hides
+// The turn stays with the figure, also when it is moved later. Every adjustment of a placed figure (a move by tap or
+// drag, a pinch and twist, a turn, a mirror flip) is one step of that figure's own history (FigureEdits): the undo and
+// redo arrows at the pane's bottom step through the adjustable figure's history, and reset puts it back as it was
+// when it was first placed, as a step that can be undone too. The eye on a placed figure's thumbnail hides
 // it (FigureFlags) without removing it: it keeps its place and shape and comes back as it was when shown again.
 // Nothing here reaches the AI or the disk: it goes when the conversation or session ends, the camera turns off or the
 // pane closes, and (for placed ones) when AR ends. Main thread only, except the status getters,
@@ -135,6 +138,9 @@ final class NpcStage {
     static final String REMOVED_TEXT = "All figures removed";
     static final String WAITING_FIRST_TEXT = "Place or remove the waiting figure first";
     static final String HIDDEN_TEXT = "Hidden: tap its eye to show it";
+    static final String UNDONE_TEXT = "Undone";
+    static final String REDONE_TEXT = "Redone";
+    static final String RESET_TEXT = "Back as it was placed";
     private static final long NONE = 0;
     // Older builds kept each cut-out here; nothing reads it, so it is only removed.
     private static final String OLD_CACHE_FOLDER = "npc";
@@ -144,6 +150,11 @@ final class NpcStage {
     private final Map<Long, Placed> placed = new LinkedHashMap<>();
     private final FigureFlags visibility = new FigureFlags();
     private final FigureFlags mirrors = new FigureFlags();
+    private final FigureEdits edits = new FigureEdits();
+    private volatile boolean canUndoNow;
+    private volatile boolean canRedoNow;
+    private volatile boolean canResetNow;
+    private volatile long selectedNow = NONE;
     // Each mirrored picture, made once from its picture (weakly kept, as the drawing caches are).
     private static final Map<Bitmap, Bitmap> MIRRORED = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Bitmap, Bitmap>());
     private volatile String mirroredIdsNow = "";
@@ -311,6 +322,7 @@ final class NpcStage {
         AppLog.info("npc " + (hide ? "hidden" : "shown") + " id=" + id);
         if (hide && placing() && movableId == id) {
             AppLog.info("npc fixed id=" + id + " (hidden)");
+            endEdit();
             endGestures();
             generation++;
             forgetMovable();
@@ -355,7 +367,9 @@ final class NpcStage {
         if (on) {
             mirrorOf(placed.get(id).figure.front().picture);
         }
+        beginEdit(id);
         mirrors.set(id, on);
+        endEdit();
         AppLog.info("npc mirrored id=" + id + " " + (on ? "on" : "off"));
         changed();
         return true;
@@ -442,6 +456,7 @@ final class NpcStage {
         }
         placed.clear();
         unanchored.clear();
+        edits.clear();
         publishPlaced();
         forgetMovable();
         AppLog.info("npc removed all: " + count + " (eraser)");
@@ -465,6 +480,7 @@ final class NpcStage {
         if (placing()) {
             AppLog.info("npc fixed id=" + movableId + " (another figure picked)");
         }
+        endEdit();
         endGestures();
         generation++;
         movableId = id;
@@ -481,6 +497,7 @@ final class NpcStage {
         boolean wasMovable = placing() && movableId == id;
         placed.remove(id);
         unanchored.remove(id);
+        edits.forget(id);
         publishPlaced();
         CameraService.npcRemove(id);
         AppLog.info("npc removed id=" + id + " (thumbnail X)");
@@ -571,6 +588,7 @@ final class NpcStage {
         if (!placing()) {
             return;
         }
+        beginEdit(movableId);
         placed.get(movableId).heightM = FigurePinch.clamp(metres);
         currentHeightNow = placed.get(movableId).heightM;
     }
@@ -589,11 +607,13 @@ final class NpcStage {
         if (!placing()) {
             return;
         }
+        beginEdit(movableId);
         placed.get(movableId).leanDegrees = FigureTwist.wrap(degrees);
         currentLeanNow = placed.get(movableId).leanDegrees;
     }
 
     void movableLeanDone() {
+        endEdit();
         if (placing()) {
             AppLog.info(String.format(java.util.Locale.ROOT, "npc lean id=%d deg=%.0f (twist)", movableId, placed.get(movableId).leanDegrees));
         }
@@ -601,6 +621,7 @@ final class NpcStage {
     }
 
     void movableHeightDone() {
+        endEdit();
         if (placing()) {
             AppLog.info(String.format(java.util.Locale.ROOT, "npc height id=%d m=%.2f (pinch)", movableId, placed.get(movableId).heightM));
         }
@@ -617,6 +638,7 @@ final class NpcStage {
         if (!placing()) {
             return;
         }
+        endEdit();
         endGestures();
         AppLog.info("npc fixed id=" + movableId);
         forgetMovable();
@@ -653,6 +675,7 @@ final class NpcStage {
         }
         int ticket = ++generation;
         long id = nextId++;
+        endEdit();
         if (placing()) {
             AppLog.info("npc fixed id=" + movableId + " (new picture)");
             forgetMovable();
@@ -721,6 +744,7 @@ final class NpcStage {
     private void build(FigureInput input, String what, FigureBuilders.Kind kind) {
         int ticket = ++generation;
         long id = nextId++;
+        endEdit();
         if (placing()) {
             AppLog.info("npc fixed id=" + movableId + " (new 3D figure)");
             forgetMovable();
@@ -806,6 +830,7 @@ final class NpcStage {
         pendingLeanDegrees = 0;
         endGestures();
         if (movableId != NONE && placed.remove(movableId) != null) {
+            edits.forget(movableId);
             publishPlaced();
             CameraService.npcRemove(movableId);
             AppLog.info("npc discarded id=" + movableId + " (tray X)");
@@ -845,6 +870,7 @@ final class NpcStage {
         if (!placing()) {
             return;
         }
+        beginEdit(movableId);
         if (state == State.PLACING) {
             dragTarget = new double[] {across, down, turn};
             return;
@@ -858,6 +884,7 @@ final class NpcStage {
         if (!placing()) {
             return;
         }
+        beginEdit(movableId);
         dragging = true;
         if (state == State.PLACING) {
             dragTarget = new double[] {across, down, turn};
@@ -875,6 +902,10 @@ final class NpcStage {
         dragMoves = 0;
         if (state != State.PLACING) {
             sendDragTarget();
+        }
+        if (state != State.PLACING) {
+            endEdit();
+            changed();
         }
     }
 
@@ -998,12 +1029,14 @@ final class NpcStage {
         if (one == null || !turnable(id)) {
             return;
         }
+        beginEdit(id);
         one.turnDegrees = FigureYaw.wrap360(degrees);
         one.turned = true;
     }
 
     // The end of a turn; how: twist or button, for the log.
     void turnDone(long id, String how) {
+        endEdit();
         Placed one = placed.get(id);
         if (one != null) {
             AppLog.info(String.format(java.util.Locale.ROOT, "npc rotated id=%d yaw=%.0f (%s)", id, one.turnDegrees, how));
@@ -1074,6 +1107,7 @@ final class NpcStage {
         int count = placed.size();
         unanchored.clear();
         placed.clear();
+        edits.clear();
         forgetMovable();
         publishPlaced();
         CameraService.npcRemoveAll(reason);
@@ -1091,6 +1125,7 @@ final class NpcStage {
             }
             placed.clear();
             unanchored.clear();
+            edits.clear();
             endGestures();
             forgetMovable();
             publishPlaced();
@@ -1112,6 +1147,7 @@ final class NpcStage {
         unanchored.clear();
         endGestures();
         placed.clear();
+        edits.clear();
         forgetMovable();
         publishPlaced();
         CameraService.npcRemoveAll(reason);
@@ -1170,6 +1206,7 @@ final class NpcStage {
             pendingHeightM = Double.NaN;
             pendingLeanDegrees = 0;
             movableId = figure.id;
+            edits.added(figure.id, pose(figure.id));
         }
         latestId = figure.id;
         boolean midDrag = moved && (dragging || dragTarget != null);
@@ -1178,6 +1215,9 @@ final class NpcStage {
         } else {
             AppLog.info(String.format(java.util.Locale.ROOT, "npc %s id=%d source=%s feet=%.2f,%.2f,%.2f height=%.2f lean=%.0f",
                 moved ? "moved" : "placed", figure.id, source, feet[0], feet[1], feet[2], height, lean));
+        }
+        if (moved && !midDrag) {
+            endEdit();
         }
         show(State.IDLE, guessed ? GUESSED_TEXT : "");
         sendDragTarget();
@@ -1195,7 +1235,106 @@ final class NpcStage {
             sendDragTarget();
         } else {
             AppLog.info("npc not moved: " + why);
+            endEdit();
             show(State.IDLE, NOT_MOVED_TEXT + why);
+        }
+    }
+
+    // The undo arrow: the adjustable figure goes one step back in its own history (a move in flight is dropped). False
+    // when no figure is adjustable or it has nothing to undo.
+    boolean undo() {
+        return step(UNDONE_TEXT);
+    }
+
+    // The redo arrow: the step undone last is made again.
+    boolean redo() {
+        return step(REDONE_TEXT);
+    }
+
+    // Reset: the adjustable figure stands, faces, sizes, leans and turns as when it was first placed (feet at that
+    // world point, its height and lean then, no own turn, not mirrored); one undoable step. False when no figure is
+    // adjustable or it already stands so.
+    boolean reset() {
+        return step(RESET_TEXT);
+    }
+
+    private boolean step(String what) {
+        if (!placing()) {
+            return false;
+        }
+        long id = movableId;
+        endEdit();
+        FigurePose now = pose(id);
+        FigurePose to = UNDONE_TEXT.equals(what) ? edits.undo(id, now) : REDONE_TEXT.equals(what) ? edits.redo(id, now) : edits.reset(id, now);
+        if (to == null) {
+            return false;
+        }
+        endGestures();
+        generation++;
+        apply(id, to);
+        AppLog.info(String.format(java.util.Locale.ROOT, "npc %s id=%d height=%.2f lean=%.0f yaw=%.0f mirrored=%b",
+            UNDONE_TEXT.equals(what) ? "undo" : REDONE_TEXT.equals(what) ? "redo" : "reset", id, to.heightM, to.leanDegrees, to.turnDegrees, to.mirrored));
+        show(State.IDLE, "");
+        return true;
+    }
+
+    // Status: the adjustable figure has something to undo, to redo, or stands otherwise than when it was placed.
+    boolean canUndoNow() {
+        return canUndoNow;
+    }
+
+    boolean canRedoNow() {
+        return canRedoNow;
+    }
+
+    boolean canResetNow() {
+        return canResetNow;
+    }
+
+    // The adjustable figure (yellow border, outline and placing dot) the arrows and reset act on, or 0.
+    long selectedNow() {
+        return selectedNow;
+    }
+
+    // What the user can adjust on a placed figure, as it is now; null when it is not placed.
+    private FigurePose pose(long id) {
+        Placed one = placed.get(id);
+        if (one == null) {
+            return null;
+        }
+        return new FigurePose(one.feet, one.frontAzimuth, one.guessed, one.heightM, one.leanDegrees, one.turnDegrees, one.turned, mirrors.has(id));
+    }
+
+    // The figure takes this pose; it gets a new anchor only when its feet go to another world point.
+    private void apply(long id, FigurePose pose) {
+        Placed old = placed.get(id);
+        Placed now = new Placed(old.figure, pose.feet, pose.frontAzimuth, pose.guessed, pose.heightM, pose.leanDegrees);
+        now.turnDegrees = pose.turnDegrees;
+        now.turned = pose.turned;
+        placed.put(id, now);
+        publishPlaced();
+        if (pose.mirrored) {
+            mirrorOf(old.figure.front().picture);
+        }
+        mirrors.set(id, pose.mirrored);
+        if (old.feet != pose.feet) {
+            anchor(id, pose.feet);
+        }
+    }
+
+    // An adjustment of figure id begins: its pose now is kept for one undo step (an open step of another figure ends).
+    private void beginEdit(long id) {
+        if (edits.openId() != FigureEdits.NONE && edits.openId() != id) {
+            endEdit();
+        }
+        edits.begin(id, pose(id));
+    }
+
+    // The adjustment under way is over: one undo step when it changed the figure.
+    private void endEdit() {
+        long id = edits.openId();
+        if (id != FigureEdits.NONE) {
+            edits.end(pose(id));
         }
     }
 
@@ -1217,6 +1356,11 @@ final class NpcStage {
         pendingNow = pending != null;
         movableNow = movable();
         outlinedNow = placing() ? movableId : NONE;
+        long selected = movableNow ? movableId : NONE;
+        selectedNow = selected;
+        canUndoNow = selected != NONE && edits.canUndo(selected);
+        canRedoNow = selected != NONE && edits.canRedo(selected);
+        canResetNow = selected != NONE && edits.canReset(selected, pose(selected));
         long current = movableNow ? movableId : latestId;
         currentHeightNow = placed.containsKey(current) ? placed.get(current).heightM : heightM;
         currentLeanNow = placed.containsKey(current) ? placed.get(current).leanDegrees : 0;

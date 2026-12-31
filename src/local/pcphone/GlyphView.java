@@ -9,7 +9,7 @@ import android.view.View;
 
 final class GlyphView extends View {
 
-    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ADD_3D, FULLSCREEN, FULLSCREEN_EXIT, ERASER, TURN_FIGURE, SELECT_ALL, CLOSE }
+    enum Glyph { SPARK, ROBOT, MICROPHONE, MICROPHONE_OFF, SPEAKER, SPEAKER_OFF, EYE, EYE_OFF, INTERVAL, INTERVAL_OFF, SNAPSHOT, TERMINAL, CAPTIONS, CAPTIONS_OFF, SCREENSHOT, WRENCH, COG, LENS_WIDE, LENS_ULTRA_WIDE, LENS_TELE, BACK, TRASH, CHEVRON_DOWN, SCAN, TRANSLATE, TRANSLATE_OFF, PERSON_ADD, ADD_3D, FULLSCREEN, FULLSCREEN_EXIT, ERASER, TURN_FIGURE, SELECT_ALL, CLOSE, UNDO, REDO, RESET }
 
     private static final float GRID = 24f;
     private static final float LIT_BULB_RADIUS = 2.1f;
@@ -168,8 +168,60 @@ final class GlyphView extends View {
             drawSelectAll(canvas);
         } else if (glyph == Glyph.CLOSE) {
             drawClose(canvas);
+        } else if (glyph == Glyph.UNDO) {
+            drawUndo(canvas, false);
+        } else if (glyph == Glyph.REDO) {
+            drawUndo(canvas, true);
+        } else if (glyph == Glyph.RESET) {
+            drawReset(canvas);
         }
         canvas.restore();
+    }
+
+    // Undo (mockup U3_IN_TRAY, back at the camera pane's bottom): a hooked arrow turning back to the left; redo is the
+    // same arrow mirrored.
+    private void drawUndo(Canvas canvas, boolean redo) {
+        canvas.save();
+        if (redo) {
+            canvas.scale(-1f, 1f, 12f, 12f);
+        }
+        Paint.Cap cap = stroke.getStrokeCap();
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        stroke.setStrokeWidth(2.2f);
+        Path hook = new Path();
+        hook.moveTo(19.5f, 18.5f);
+        hook.cubicTo(19.5f, 12f, 15.5f, 8.5f, 10f, 8.5f);
+        hook.lineTo(8f, 8.5f);
+        canvas.drawPath(hook, stroke);
+        Path head = new Path();
+        head.moveTo(3.5f, 8.5f);
+        head.lineTo(9f, 4f);
+        head.lineTo(9f, 13f);
+        head.close();
+        canvas.drawPath(head, fill);
+        stroke.setStrokeCap(cap);
+        canvas.restore();
+    }
+
+    // Reset (back to how the figure was placed): one circle arrow running anticlockwise from the top almost all the way
+    // round, its head at the top pointing left, around a dot, the start it goes back to.
+    private void drawReset(Canvas canvas) {
+        float radius = 7f;
+        float centreY = 12.5f;
+        Paint.Cap cap = stroke.getStrokeCap();
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        stroke.setStrokeWidth(2.2f);
+        rect.set(12f - radius, centreY - radius, 12f + radius, centreY + radius);
+        canvas.drawArc(rect, 270f, 300f, false, stroke);
+        float topY = centreY - radius;
+        Path head = new Path();
+        head.moveTo(12f - 3.6f, topY);
+        head.lineTo(12f, topY - 3.2f);
+        head.lineTo(12f, topY + 3.2f);
+        head.close();
+        canvas.drawPath(head, fill);
+        canvas.drawCircle(12f, centreY, 2f, fill);
+        stroke.setStrokeCap(cap);
     }
 
     // Circular arrows (the figure turn button): two arcs of one circle, each ending in a filled arrowhead, both
