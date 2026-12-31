@@ -321,7 +321,8 @@ public final class NpcControlsCheck {
         int root = rig.node("root");
         int spine = rig.node("spine01");
         System.out.println("Riley: " + count + " draggable parts");
-        expect("Riley: the wrist can be dragged, the root cannot", true, wrist >= 0 && parts[wrist] && !parts[root]);
+        expect("Riley: the wrist can be dragged, and the hips (her root) as the whole body's handle", true, wrist >= 0 && parts[wrist] && parts[root]
+            && root == NpcRoles.of(rig).hips);
         boolean finger = false;
         int fingers = 0;
         for (int n = 0; n < rig.nodeCount(); n++) {

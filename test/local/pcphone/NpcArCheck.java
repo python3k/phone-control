@@ -442,10 +442,10 @@ public final class NpcArCheck {
         String voice = source("src/local/pcphone/VoiceService.java");
         expect("prompt: tagged [npc ar] from the AR pane", true, voice.contains("static final String NPC_AR_PROMPT_TAG = \"[npc ar] \";"));
         String command = source("src/local/pcphone/NpcAnimCommand.java");
-        expect("commands: npc target ar|viewer", true, command.contains("\"rig-data\", \"target\"));") && command.contains("case \"target\":"));
+        expect("commands: npc target ar|viewer", true, command.contains("\"rig-data\", \"target\",") && command.contains("case \"target\":"));
         expect("commands: the answer names the view", true, command.contains(".put(\"view\", about.view())") && command.contains(".put(\"views\", targets.available())"));
         String client = source("client/pcphone.js");
-        expect("client: target among the animation verbs", true, client.contains("'save-pose', 'target'];"));
+        expect("client: target among the animation verbs", true, client.contains("'save-pose', 'target',"));
         String view = source("src/local/pcphone/NpcView.java");
         expect("viewer: loads through the shared NpcActor", true, view.contains("NpcActor actor = NpcActor.load(app, model, hash);"));
     }

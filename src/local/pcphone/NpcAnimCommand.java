@@ -42,7 +42,8 @@ final class NpcAnimCommand {
     static final long ANSWER_MS = 4000;
     static final long OPEN_MS = 30000;
     static final Set<String> VERBS = new HashSet<>(Arrays.asList("open", "close", "state", "clips", "expressions", "joints", "play", "stop",
-        "pause", "resume", "blend", "expression", "look-at", "pose", "reach", "blink", "lock", "unlock", "save-pose", "rig-data", "target"));
+        "pause", "resume", "blend", "expression", "look-at", "pose", "reach", "blink", "lock", "unlock", "save-pose", "rig-data", "target",
+        "root", "foot", "contact", "floor", "sequence"));
     static final Set<String> SHARED = new HashSet<>(Arrays.asList("undo", "redo", "reset"));
     private static final String POSE_FOLDER = "npc-poses";
 

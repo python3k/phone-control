@@ -16,7 +16,7 @@ import java.util.Map;
 //  - Holding a finger still on a part for LONG_PRESS_MS toggles that part's lock (no drag).
 // The results go to Actions in glTF points; the NPC's animator does the moving (NpcAnimator.grab, drag, release).
 // Body parts are the skin's joints, without the face (below the head), fingers, toes, the skeleton's base (dragging
-// never turns or moves the whole body) and helper bones between two joints (a finger on the shin picks the knee or the
+// a limb never turns or moves the whole body; the hips themselves are the root's handle, NpcFreePose) and helper bones between two joints (a finger on the shin picks the knee or the
 // ankle, whichever end is nearer; the shin stays straight), all by role (NpcRoles). Plain Java.
 final class NpcPoseGestures {
 
@@ -144,6 +144,9 @@ final class NpcPoseGestures {
             boolean face = roles.head >= 0 && n != roles.head && roles.descends(n, roles.head);
             out[n] = !small(rig, roles, n) && !face && !base[n] && !helper[n];
         }
+        if (roles.humanoid()) {
+            out[roles.hips] = true;
+        }
         return out;
     }
 
@@ -181,7 +184,8 @@ final class NpcPoseGestures {
     // For each grab target, the nearest grab target above it (past helper bones), the other end of the bone the finger
     // can land on; -1 for none.
     static int[] links(GlbRig rig, boolean[] grabbable) {
-        boolean[] helper = helpers(rig, NpcRoles.of(rig));
+        NpcRoles roles = NpcRoles.of(rig);
+        boolean[] helper = helpers(rig, roles);
         int[] out = new int[rig.nodeCount()];
         for (int n = 0; n < out.length; n++) {
             out[n] = -1;
@@ -189,6 +193,9 @@ final class NpcPoseGestures {
                 continue;
             }
             for (int m = rig.parents[n]; m >= 0; m = rig.parents[m]) {
+                if (m == roles.hips) {
+                    break;
+                }
                 if (grabbable[m]) {
                     out[n] = m;
                     break;

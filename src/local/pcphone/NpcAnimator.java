@@ -94,6 +94,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
         double[] look;
         boolean lookCamera;
         final double[][] reach = new double[2][];
+        NpcFreePose.Saved free;
     }
 
     final GlbRig rig;
@@ -163,6 +164,8 @@ final class NpcAnimator implements NpcPlayer.Driver {
     private double blinkWait;
     private java.util.Random random = new java.util.Random();
     private float[] figureToGlb = GlbReader.identity();
+    // The root, contacts, planted feet, floor and pose timelines (NpcFreePose).
+    private final NpcFreePose free;
     private double[] cameraGlb = {0, 0, 1};
     private final int[] headChain;
     private final int[] eyes;
@@ -182,6 +185,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
         this.limits = NpcProfile.limits(rig, null);
         this.couplings = new NpcCouplings(rig, limits);
         player.driver(this);
+        free = new NpcFreePose(rig, new FreeHost());
         NpcRoles roles = NpcRoles.of(rig);
         headChain = headChain(roles);
         eyes = present(roles.eye);
@@ -290,6 +294,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
     // out of itself.
     void body(NpcBody body) {
         this.collisions = body == null || body.empty() ? null : new NpcCollisions(rig, body, limits);
+        free.body(body == null || body.empty() ? null : body);
     }
 
     // The body's capsules, or null when none are known.
@@ -308,6 +313,9 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     // The view's framing (figure frame to glTF) and the camera's direction in glTF, for positions and look-at camera.
     void view(float[] figureToGlb, double[] cameraGlb) {
+        if (!java.util.Arrays.equals(this.figureToGlb, figureToGlb)) {
+            free.axes(new NpcFigureAxes(figureToGlb));
+        }
         this.figureToGlb = figureToGlb;
         this.cameraGlb = cameraGlb;
     }
@@ -340,6 +348,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
                 }
             }
         }
+        free.step(dt);
         player.step(dt);
     }
 
@@ -352,7 +361,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     // Something changes over time: a motion, a fade going on, or a live aim (look-at the camera follows the view).
     boolean moving() {
-        if (player.moving() || !grabs.isEmpty() || look != null || reach[0] != null || reach[1] != null || blinkPhase >= 0) {
+        if (player.moving() || !grabs.isEmpty() || look != null || reach[0] != null || reach[1] != null || blinkPhase >= 0 || free.moving()) {
             return true;
         }
         for (Layer layer : poses.values()) {
@@ -371,6 +380,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
     @Override
     public void drive(NpcPose pose, float[] world) {
         couplings.clearTouched();
+        free.beforeLayers(pose);
         for (Map.Entry<Integer, Layer> entry : poses.entrySet()) {
             int n = entry.getKey();
             Layer layer = entry.getValue();
@@ -429,6 +439,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
                 }
             }
         }
+        free.afterLayers(pose, limits, locked);
         if (collisions != null && markMovable()) {
             collisions.resolve(pose, movable, active, locked, NpcCollisions.SWEEPS, true);
         }
@@ -502,6 +513,10 @@ final class NpcAnimator implements NpcPlayer.Driver {
                 movable[n] = true;
                 any = true;
             }
+        }
+        if (free.contacts.any()) {
+            free.mark(movable, active);
+            any = true;
         }
         return any;
     }
@@ -657,9 +672,14 @@ final class NpcAnimator implements NpcPlayer.Driver {
     // the first locked one turn to follow; the part and that chain stop following the clip (they become joint poses,
     // which Reset hands back). The first finger of a gesture makes one undo step. False for a locked or fixed part.
     boolean grab(int finger, int node, double[] target) {
+        if (node >= 0 && node == free.hips()) {
+            free.grabHips(finger, target);
+            return true;
+        }
         if (node < 0 || node >= rig.nodeCount() || base[node] || locked[node]) {
             return false;
         }
+        free.grabbed(node);
         if (grabs.isEmpty()) {
             remember();
         }
@@ -684,13 +704,21 @@ final class NpcAnimator implements NpcPlayer.Driver {
     }
 
     void drag(int finger, double[] target) {
+        if (free.dragsHips(finger)) {
+            free.dragHips(target);
+            return;
+        }
         Grab grab = grabs.get(finger);
         if (grab != null) {
-            grab.target = target;
+            grab.target = free.aboveFloor(target);
         }
     }
 
     void release(int finger) {
+        if (free.dragsHips(finger)) {
+            free.releaseHips();
+            return;
+        }
         if (grabs.remove(finger) != null) {
             publishGrabs();
         }
@@ -923,6 +951,14 @@ final class NpcAnimator implements NpcPlayer.Driver {
                     return history(redo, undo, "nothing to redo");
                 case "save-pose":
                     return savePose(w);
+                case "root":
+                case "foot":
+                case "contact":
+                case "floor":
+                case "sequence": {
+                    String wrong = free.run(w, number(w, "fade", DEFAULT_FADE));
+                    return wrong == null ? ok("") : error(wrong);
+                }
                 default:
                     return error("unknown npc command " + verb + "; " + USAGE);
             }
@@ -934,7 +970,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
     static final String USAGE = "say npc state, clips, expressions, joints [TEXT], play CLIP [loop|once] [speed S] [fade SEC], stop [fade SEC], "
         + "pause, resume, blend CLIP W|off, expression NAME W|off [fade SEC], look-at camera|X Y Z|off [weight W] [fade SEC], "
         + "pose JOINT RX RY RZ|off|clear [fade SEC], reach left|right X Y Z|off [fade SEC], blink on|off, lock JOINT, unlock JOINT|all, reset, undo, redo, "
-        + "save-pose NAME";
+        + "save-pose NAME, " + NpcFreePose.USAGE;
 
     private Result play(String[] w) {
         if (w.length < 2) {
@@ -1171,6 +1207,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
     }
 
     private void clearLayers(double fade) {
+        free.clear(fade);
         for (Layer layer : poses.values()) {
             layer.leaving = true;
             layer.fade = fade;
@@ -1209,6 +1246,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
             }
         }
         s.locks.putAll(locks);
+        s.free = free.save();
         if (look != null && !look.leaving) {
             s.look = look.target.clone();
             s.lookCamera = lookCamera;
@@ -1222,6 +1260,9 @@ final class NpcAnimator implements NpcPlayer.Driver {
     }
 
     private void restore(Snapshot s) {
+        if (s.free != null) {
+            free.restore(s.free);
+        }
         poses.clear();
         NpcPose restored = new NpcPose(rig);
         restored.set(shown);
@@ -1407,13 +1448,61 @@ final class NpcAnimator implements NpcPlayer.Driver {
         return out.toString();
     }
 
+    // A joint by its bone name, else by its VRM role name (leftUpperArm, ...), -1 for none.
     int joint(String name) {
         for (int n = 0; n < rig.names.length; n++) {
             if (rig.names[n].equalsIgnoreCase(name)) {
                 return n;
             }
         }
-        return -1;
+        return NpcRoles.of(rig).node(name);
+    }
+
+    // What the free-pose layers use of the animator.
+    private final class FreeHost implements NpcFreePose.Host {
+        @Override
+        public void remember() {
+            NpcAnimator.this.remember();
+        }
+
+        @Override
+        public NpcPose shown() {
+            return shown;
+        }
+
+        @Override
+        public int joint(String name) {
+            return NpcAnimator.this.joint(name);
+        }
+
+        @Override
+        public double[] euler(int node, double x, double y, double z) {
+            return NpcAnimator.this.euler(node, x, y, z);
+        }
+
+        @Override
+        public void holdPose(int node, double[] q, double weight) {
+            if (!poses.containsKey(node)) {
+                soften(shown, node);
+            }
+            hold(node, q);
+            poses.get(node).strength = Math.max(0, Math.min(1, weight));
+            poses.get(node).goal = poses.get(node).strength;
+        }
+
+        @Override
+        public void dropPose(int node) {
+            poses.remove(node);
+        }
+
+        @Override
+        public void hands(String side, List<Object[]> blend) {
+            sequenceHands(side, blend);
+        }
+    }
+
+    // A sequence's hand poses for a side (built with the hand poses).
+    private void sequenceHands(String side, List<Object[]> blend) {
     }
 
     int morph(String name) {
@@ -1533,7 +1622,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
             out.append(first ? "" : ",").append(quote(name));
             first = false;
         }
-        out.append("],\"limits_rows\":").append(limits.rows).append(",\"correctives\":").append(correctives == null ? 0 : correctives.count())
+        out.append("],").append(free.json()).append(",\"limits_rows\":").append(limits.rows).append(",\"correctives\":").append(correctives == null ? 0 : correctives.count())
             .append(",\"fps\":").append(quote(fps)).append(",\"blink\":").append(blinkOn).append(",\"blink_morphs\":").append(blinkMorphs.length);
         return out.toString();
     }
