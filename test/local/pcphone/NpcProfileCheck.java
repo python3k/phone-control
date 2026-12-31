@@ -249,6 +249,8 @@ public final class NpcProfileCheck {
         int rows = 0;
         int within10 = 0;
         int mergedOff = 0;
+        double toeWorst = 0;
+        int toeBones = 0;
         for (Object item : (List<Object>) parsed.get("rows")) {
             Map<String, Object> row = (Map<String, Object>) item;
             if (!(row.get("axes") instanceof Map)) {
@@ -268,6 +270,10 @@ public final class NpcProfileCheck {
                     rows++;
                     double d = Math.abs(t - g);
                     within10 += d <= 10 ? 1 : 0;
+                    if (String.valueOf(row.get("joint")).startsWith("toes")) {
+                        toeWorst = Math.max(toeWorst, d);
+                        toeBones++;
+                    }
                     mergedOff += Math.abs(t - m) > 0.5 ? 1 : 0;
                     if (d > worst) {
                         worst = d;
@@ -284,6 +290,9 @@ public final class NpcProfileCheck {
             worst, worstRow));
         expect("Riley generic: most motions within 10 deg of her table", true, within10 >= rows * 0.8);
         expect("Riley with her table as the override acts as her table on every bone it names", 0, mergedOff);
+        // Every toe (the role and its four siblings, per side) gets its own generic hinge: up and down as her table.
+        System.out.println(String.format(Locale.ROOT, "Riley: generic toes vs her table: %d toe motions, the largest difference %.1f deg", toeBones, toeWorst));
+        expect("Riley generic: all ten toes bend up and down as her table (within 2 deg)", true, toeBones == 20 && toeWorst <= 2);
         NpcRoles roles = NpcRoles.of(rig);
         for (int[] pair : new int[][] {{roles.forearm[0], 0}, {roles.shin[0], 0}, {roles.upperArm[0], 0}, {roles.thigh[0], 0}, {roles.hand[0], 0}, {roles.foot[0], 0}}) {
             expect("Riley generic vs table: same joint type for " + rig.names[pair[0]], table.type(pair[0]), generic.type(pair[0]));

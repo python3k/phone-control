@@ -230,13 +230,32 @@ final class NpcGenericProfile {
             rows.add(row);
         }
         if (toes >= 0) {
-            int tip = child(toes);
-            double[] d = tip >= 0 ? frame.direction(toes, tip) : null;
-            d = d == null ? forward : d;
-            longAxisWorld(toes, d);
-            double[] up = cross(d, frame.up);
-            if (up != null) {
-                swing(side, "toes", "extension", NpcJointRanges.TOES_EXTENSION, 0, new int[] {toes}, up, null, false);
+            // The toes' role and, on rigs with one bone per toe, its siblings on the foot (as NpcToeGroup finds them): each
+            // a hinge about its own bend-up axis with the whole range (share 1: the toes sit side by side, not in a chain),
+            // so no toe is locked at rest.
+            List<Integer> group = new ArrayList<>();
+            group.add(toes);
+            for (int n = 0; n < rig.nodeCount(); n++) {
+                if (n != toes && rig.parents[n] == foot && rig.parents[toes] == foot
+                        && rig.names[n].toLowerCase(java.util.Locale.ROOT).contains("toe")) {
+                    group.add(n);
+                }
+            }
+            Map<String, Object> axes = new LinkedHashMap<>();
+            Map<String, Object> shares = new LinkedHashMap<>();
+            for (int n : group) {
+                int tip = child(n);
+                double[] d = tip >= 0 ? frame.direction(n, tip) : null;
+                d = d == null ? forward : d;
+                longAxisWorld(n, d);
+                double[] up = cross(d, frame.up);
+                if (up != null) {
+                    axes.put(rig.names[n], list(frame.local(n, up)));
+                    shares.put(rig.names[n], 1.0);
+                }
+            }
+            if (!axes.isEmpty()) {
+                rows.add(row(side, "toes", "extension", NpcJointRanges.TOES_EXTENSION, 0, axes, shares, false));
             }
         }
     }
