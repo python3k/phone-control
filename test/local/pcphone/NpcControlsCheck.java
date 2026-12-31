@@ -370,13 +370,14 @@ public final class NpcControlsCheck {
         expect("controls: the side rail now, one switch for the bottom toolbar", true, controls.contains("static final Layout LAYOUT = Layout.SIDE_RAIL;"));
         expect("controls: Camera, Pose, Undo, Reset, Save", true, controls.contains("\"Camera\"") && controls.contains("\"Pose\"") && controls.contains("\"Undo\"")
             && controls.contains("\"Reset\"") && controls.contains("\"Save\""));
-        expect("controls: through the npc commands", true, controls.contains("NpcAnimCommand.local(getContext(), line,"));
+        expect("controls: through the npc commands", true, controls.contains("NpcAnimCommand.local(getContext(), host, line,"));
         expect("controls: no AI connected", true, controls.contains("\"No AI connected\""));
         expect("controls: a short vibration on lock", true, controls.contains("performHapticFeedback(HapticFeedbackConstants.LONG_PRESS"));
         expect("controls: no knowledge of the full-screen view", false, controls.contains("NpcView"));
         String voice = source("src/local/pcphone/VoiceService.java");
         expect("prompt: a typed turn to the selected session tagged [npc]", true, voice.contains("static final String NPC_PROMPT_TAG = \"[npc] \";")
-            && voice.contains("sendTypedTurn(target, NPC_PROMPT_TAG + text, SessionDirectory.MAIN_CHAT)"));
+            && voice.contains("sendTypedTurn(target, npcPromptTag(intent.getStringExtra(EXTRA_NPC_VIEW)) + text, SessionDirectory.MAIN_CHAT)")
+            && voice.contains("return NpcTarget.AR.equals(view) ? NPC_AR_PROMPT_TAG : NPC_PROMPT_TAG;"));
         String glyphs = source("src/local/pcphone/GlyphView.java");
         expect("icons: video camera, pose, save, send", true, glyphs.contains("VIDEO_CAMERA, POSE, SAVE, SEND, UNDO, REDO, RESET }") && glyphs.contains("private void drawPose(Canvas canvas)"));
     }

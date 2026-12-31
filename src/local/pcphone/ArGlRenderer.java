@@ -23,7 +23,11 @@ import java.util.Set;
 // the overlay's long press tests. A dashed yellow edge marks the figure taps still move. With occlusion on, ARCore's
 // depth image is one more texture: the figure program hides the parts of a figure behind real surfaces. A figure with
 // a live mesh (FigureMesh, npc-mesh-live) is drawn in 3D instead of its sprite (ArMeshRenderer, or ArSplatRenderer for
-// a splat figure), with its shadow, outline and contact band from its front picture as before.
+// a splat figure), with its shadow, outline and contact band from its front picture as before. A figure from a rigged GLB
+// (NpcActor) is drawn skinned and animated by the full-screen viewer's own renderer (NpcGlRenderer: GPU skinning, morphs,
+// the same shader) in this context when it is OpenGL ES 3, through the camera model's projection, with the room's light,
+// the see-through look while tracking is lost and occlusion; the frame each pane drew it in goes to that pane
+// (ArScreen.npcFramesDrawn) for the pose controls.
 final class ArGlRenderer {
 
     // A placed figure for one frame: its feet and head in the picture, the two views it shows from here (the second
@@ -46,6 +50,11 @@ final class ArGlRenderer {
         final FigureMesh mesh;
         final float[] model;
         final double[] depthRange;
+        // An animated figure (drawn skinned instead of mesh or views, model then places its framed GLB), the bones'
+        // world matrices of the pose it shows (for the controls' frame) and its pictures (its still mesh's, or null).
+        final NpcActor actor;
+        final float[] world;
+        final FigureTextures pictures;
 
         Figure(NpcMath.Billboard billboard, NpcFigure.Blend blend, boolean outlined, double leanDegrees, double feetDepthM, double headDepthM,
                NpcGround.ProjectedShadow shadow, double[] footShift) {
@@ -54,6 +63,22 @@ final class ArGlRenderer {
 
         Figure(NpcMath.Billboard billboard, NpcFigure.Blend blend, boolean outlined, double leanDegrees, double feetDepthM, double headDepthM,
                NpcGround.ProjectedShadow shadow, double[] footShift, long id, FigureMesh mesh, float[] model, double[] depthRange) {
+            this(billboard, blend, outlined, leanDegrees, feetDepthM, headDepthM, shadow, footShift, id, mesh, model, depthRange, null, null, null);
+        }
+
+        // An animated figure.
+        Figure(NpcMath.Billboard billboard, NpcFigure.Blend blend, boolean outlined, double leanDegrees, double feetDepthM, double headDepthM,
+               NpcGround.ProjectedShadow shadow, double[] footShift, long id, NpcActor actor, float[] model, double[] depthRange, float[] world,
+               FigureTextures pictures) {
+            this(billboard, blend, outlined, leanDegrees, feetDepthM, headDepthM, shadow, footShift, id, null, model, depthRange, actor, world, pictures);
+        }
+
+        private Figure(NpcMath.Billboard billboard, NpcFigure.Blend blend, boolean outlined, double leanDegrees, double feetDepthM, double headDepthM,
+                       NpcGround.ProjectedShadow shadow, double[] footShift, long id, FigureMesh mesh, float[] model, double[] depthRange,
+                       NpcActor actor, float[] world, FigureTextures pictures) {
+            this.actor = actor;
+            this.world = world;
+            this.pictures = pictures;
             this.id = id;
             this.mesh = mesh;
             this.model = model;
@@ -216,6 +241,12 @@ final class ArGlRenderer {
     private final ArMeshRenderer meshes;
     private final ArSplatRenderer splats;
     private final boolean depthBuffer;
+    private final boolean es3;
+    private final Map<NpcActor, NpcGlRenderer> skinned = new HashMap<>();
+    private final Set<NpcActor> skinnedRefused = new HashSet<>();
+    private Set<NpcActor> keptActors = Collections.emptySet();
+    private final Set<Long> skinnedDrawn = new HashSet<>();
+    private long skinnedNanos;
     private final float[] dash;
     private final FloatBuffer cameraVertices = floats(16);
     private final FloatBuffer figureVertices = floats(4 * FIGURE_STRIDE);
@@ -247,6 +278,7 @@ final class ArGlRenderer {
     private ArGlRenderer(OffscreenGl gl, int cameraTexture, int cameraProgram, int figureProgram, int shadowProgram, float density,
                          ArMeshRenderer meshes, ArSplatRenderer splats, boolean depthBuffer) {
         this.gl = gl;
+        this.es3 = gl.version() >= 3;
         this.cameraTexture = cameraTexture;
         this.cameraProgram = cameraProgram;
         this.figureProgram = figureProgram;
@@ -279,6 +311,26 @@ final class ArGlRenderer {
     // The meshes of every placed figure, drawn or not this frame: the others' buffers are freed after this frame.
     void keepMeshes(Set<FigureMesh> kept) {
         keptMeshes = kept;
+    }
+
+    // Whether this animated figure will be drawn skinned (an OpenGL ES 3 context with a depth buffer, live 3D on, and
+    // its upload did not fail); else it stands still as its mesh or views.
+    boolean drawsSkinned(NpcActor actor) {
+        return es3 && depthBuffer && NpcMeshSettings.live && actor != null && !skinnedRefused.contains(actor);
+    }
+
+    // The animated figures still placed: the others' buffers are freed after this frame.
+    void keepActors(Set<NpcActor> kept) {
+        keptActors = kept;
+    }
+
+    // The animated figures drawn in the latest frame and the time their skinned draw calls took.
+    Set<Long> skinnedDrawn() {
+        return new HashSet<>(skinnedDrawn);
+    }
+
+    long skinnedNanos() {
+        return skinnedNanos;
     }
 
     // The figures drawn as live meshes in the latest frame, their triangles and the time their draw calls took.
@@ -377,6 +429,8 @@ final class ArGlRenderer {
         meshesDrawn.clear();
         meshTriangles = 0;
         meshNanos = 0;
+        skinnedDrawn.clear();
+        skinnedNanos = 0;
         splatCount = 0;
         splatNanos = 0;
         int drawn = 0;
@@ -394,6 +448,7 @@ final class ArGlRenderer {
         forgetUnusedTextures();
         meshes.keepOnly(keptMeshes);
         splats.keepOnly(keptMeshes);
+        keepOnlySkinned(keptActors);
         return drawn;
     }
 
@@ -426,6 +481,7 @@ final class ArGlRenderer {
         textures.clear();
         meshes.release();
         splats.release();
+        keepOnlySkinned(Collections.<NpcActor>emptySet());
         for (int texture : maskTextures.values()) {
             GLES20.glDeleteTextures(1, new int[] {texture}, 0);
         }
@@ -465,7 +521,7 @@ final class ArGlRenderer {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         }
         drawCamera(fit, width, height, shown);
-        drawFigures(fit, width, height, figures, tracking, turn);
+        drawFigures(screen, fit, width, height, figures, tracking, turn);
         if (!gl.show(window)) {
             failed("eglSwapBuffers " + OffscreenGl.lastError());
             return false;
@@ -494,10 +550,12 @@ final class ArGlRenderer {
         drawStrip(cameraProgram, cameraVertices, 2, 4);
     }
 
-    private void drawFigures(PictureFit fit, int width, int height, List<Figure> figures, boolean tracking, int turn) {
+    private void drawFigures(ArScreen screen, PictureFit fit, int width, int height, List<Figure> figures, boolean tracking, int turn) {
         if (figures.isEmpty()) {
+            screen.npcFramesDrawn(Collections.<Long, NpcScreen>emptyMap());
             return;
         }
+        Map<Long, NpcScreen> npcFrames = new HashMap<>();
         GLES20.glEnable(GLES20.GL_BLEND);
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
         drawShadows(fit, width, height, figures, tracking, turn);
@@ -506,7 +564,8 @@ final class ArGlRenderer {
         boolean showBand = NpcGroundSettings.debug;
         float alpha = tracking ? 1f : LOST_ALPHA;
         for (Figure figure : figures) {
-            boolean asMesh = figure.mesh != null && drawMesh(figure, fit, width, height, turn, alpha, light);
+            boolean asMesh = figure.actor != null ? drawSkinned(figure, fit, width, height, turn, alpha, light, npcFrames)
+                : figure.mesh != null && drawMesh(figure, fit, width, height, turn, alpha, light);
             if (asMesh && !figure.outlined && !showBand) {
                 continue;
             }
@@ -551,6 +610,95 @@ final class ArGlRenderer {
             drawFigureStrip();
         }
         GLES20.glDisable(GLES20.GL_BLEND);
+        screen.npcFramesDrawn(npcFrames);
+    }
+
+    // An animated figure skinned through this frame's camera and this pane's fit (NpcGlRenderer, uploaded on its first
+    // draw); its frame for the controls goes into frames. False when it could not be drawn (it then shows its views).
+    private boolean drawSkinned(Figure figure, PictureFit fit, int width, int height, int turn, float alpha, float[] light,
+                                Map<Long, NpcScreen> frames) {
+        if (viewNow == null || cameraNow == null || !drawsSkinned(figure.actor)) {
+            return false;
+        }
+        long from = System.nanoTime();
+        NpcActor actor = figure.actor;
+        NpcGlRenderer skin = skinnedFor(figure.id, actor, figure.pictures);
+        if (skin == null) {
+            return false;
+        }
+        float[] glbToWorld = ArNpcMath.glbToWorld(figure.model, actor.fit.matrix);
+        float[] modelView = MeshLive.multiply(viewNow, glbToWorld);
+        float[] projection = MeshLive.projection(cameraNow, turn, fit, width, height, figure.depthRange[0], figure.depthRange[1]);
+        float[] mvp = MeshLive.multiply(projection, modelView);
+        float[] texel = depthReady ? new float[] {1f / depthWidth, 1f / depthHeight} : new float[] {0, 0};
+        if (depthReady) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + NpcGlRenderer.DEPTH_UNIT);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        }
+        skin.scene(light, alpha, depthReady, texel, MeshLive.depthRows(fit, turn, depthCrop, height));
+        GLES20.glDepthMask(true);
+        GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT);
+        NpcPlayer player = actor.animator.player;
+        float[] normals = MeshLive.normalMatrix(modelView);
+        boolean shaded = NpcMeshSettings.shade && !actor.model.unlit();
+        if (alpha < 1) {
+            // See-through: its nearest surface only, as ArMeshRenderer does.
+            GLES20.glColorMask(false, false, false, false);
+            skin.draw(player.palette(), player.morphWeights(), mvp, normals, shaded);
+            GLES20.glColorMask(true, true, true, true);
+        }
+        skin.draw(player.palette(), player.morphWeights(), mvp, normals, shaded);
+        // Back to this frame's state for the sprites drawn after it.
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST);
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        if (figure.world != null) {
+            frames.put(figure.id, new NpcScreen(mvp, width, height, figure.world));
+        }
+        skinnedDrawn.add(figure.id);
+        skinnedNanos += System.nanoTime() - from;
+        return true;
+    }
+
+    // The actor's renderer, uploaded on its first draw; null when the upload failed (the figure then stands still).
+    private NpcGlRenderer skinnedFor(long id, NpcActor actor, FigureTextures pictures) {
+        NpcGlRenderer known = skinned.get(actor);
+        if (known != null) {
+            return known;
+        }
+        long started = android.os.SystemClock.elapsedRealtime();
+        NpcGlRenderer fresh = new NpcGlRenderer();
+        try {
+            fresh.upload(actor.mesh, actor.rig().paletteSize(), actor.model, NpcGlRenderer.picturesOf(actor.model, pictures));
+        } catch (RuntimeException | OutOfMemoryError failed) {
+            skinnedRefused.add(actor);
+            AppLog.info("npc ar skinned refused id=" + id + ": " + failed.getMessage() + "; the figure stands still");
+            try {
+                fresh.release();
+            } catch (RuntimeException ignored) {
+                // Half uploaded: what went up is freed with the context.
+            }
+            return null;
+        }
+        skinned.put(actor, fresh);
+        AppLog.info(String.format(java.util.Locale.ROOT, "npc ar skinned id=%d upload_ms=%d buffers_mb=%.1f textures_mb=%.1f joints=%d morphs=%d",
+            id, android.os.SystemClock.elapsedRealtime() - started, fresh.bufferBytes / 1048576.0, fresh.textureBytes / 1048576.0,
+            actor.rig().jointCount, actor.rig().morphs.size()));
+        return fresh;
+    }
+
+    private void keepOnlySkinned(Set<NpcActor> kept) {
+        Iterator<Map.Entry<NpcActor, NpcGlRenderer>> each = skinned.entrySet().iterator();
+        while (each.hasNext()) {
+            Map.Entry<NpcActor, NpcGlRenderer> entry = each.next();
+            if (!kept.contains(entry.getKey())) {
+                entry.getValue().release();
+                each.remove();
+            }
+        }
+        skinnedRefused.retainAll(kept);
     }
 
     // The sprite program with this frame's shared values; alpha 0 draws only the outline and the band (over a mesh).

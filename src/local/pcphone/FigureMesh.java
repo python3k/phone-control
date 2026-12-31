@@ -147,6 +147,11 @@ final class FigureMesh {
         packed = pack();
     }
 
+    // The parts packed ahead are not needed (an animated figure is drawn skinned instead); an upload packs them again.
+    void dropPacked() {
+        packed = null;
+    }
+
     boolean textured() {
         return textures != null;
     }

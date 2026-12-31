@@ -158,6 +158,9 @@ public class ConversationActivity extends Activity {
     private View npcUndo;
     private View npcRedo;
     private View npcReset;
+    // The selected animated figure's controls over the pane (Camera and Pose modes, Save, prompt bar) and its target.
+    private NpcControls arControls;
+    private ArNpcHost arHost;
     // A press on the yellow turn handle (DrawingLayer.turnHandleAt): that figure, the press's x and its turn then.
     private long handleTurnId;
     private float handleTurnFromX;
@@ -367,6 +370,10 @@ public class ConversationActivity extends Activity {
     @Override
     protected void onDestroy() {
         AppLog.info("conversation page closed");
+        if (arHost != null) {
+            dropArControls();
+            NpcAnimCommand.arTarget(null);
+        }
         fullscreen.leave(PaneFullscreen.Leave.PAGE_CLOSED);
         super.onDestroy();
     }
@@ -1089,11 +1096,29 @@ public class ConversationActivity extends Activity {
         npcEdits.setGravity(Gravity.CENTER_VERTICAL);
         npcEdits.setVisibility(View.GONE);
         npcUndo = npcEditButton(GlyphView.Glyph.UNDO, "Undo the last change of the figure being adjusted", false);
-        npcUndo.setOnClickListener(view -> editFigure(NpcStage.shared.undo(), NpcStage.UNDONE_TEXT));
+        npcUndo.setOnClickListener(view -> {
+            if (posingAr()) {
+                arControls.edit("undo");
+            } else {
+                editFigure(NpcStage.shared.undo(), NpcStage.UNDONE_TEXT);
+            }
+        });
         npcRedo = npcEditButton(GlyphView.Glyph.REDO, "Redo the change undone last", true);
-        npcRedo.setOnClickListener(view -> editFigure(NpcStage.shared.redo(), NpcStage.REDONE_TEXT));
+        npcRedo.setOnClickListener(view -> {
+            if (posingAr()) {
+                arControls.edit("redo");
+            } else {
+                editFigure(NpcStage.shared.redo(), NpcStage.REDONE_TEXT);
+            }
+        });
         npcReset = npcEditButton(GlyphView.Glyph.RESET, "Reset the figure being adjusted to how it was placed", true);
-        npcReset.setOnClickListener(view -> editFigure(NpcStage.shared.reset(), NpcStage.RESET_TEXT));
+        npcReset.setOnClickListener(view -> {
+            if (posingAr()) {
+                arControls.reset();
+            } else {
+                editFigure(NpcStage.shared.reset(), NpcStage.RESET_TEXT);
+            }
+        });
         return npcEdits;
     }
 
@@ -1120,13 +1145,70 @@ public class ConversationActivity extends Activity {
         return place;
     }
 
-    // The row shows while a figure is placed; each button is greyed out when it would do nothing.
+    // The row shows while a figure is placed; each button is greyed out when it would do nothing. In Pose mode of the
+    // animated figure's controls the row acts on its pose (the animator answers when there is nothing to undo or redo).
     private void showNpcEdits() {
         NpcStage stage = NpcStage.shared;
         npcEdits.setVisibility(stage.placedCount() > 0 ? View.VISIBLE : View.GONE);
         showEditButton(npcUndo, stage.canUndoNow());
         showEditButton(npcRedo, stage.canRedoNow());
         showEditButton(npcReset, stage.canResetNow());
+        boolean pose = posingAr();
+        if (pose) {
+            showEditButton(npcUndo, true);
+            showEditButton(npcRedo, true);
+            showEditButton(npcReset, true);
+        }
+        npcUndo.setContentDescription(pose ? "Undo the last change of the pose" : "Undo the last change of the figure being adjusted");
+        npcRedo.setContentDescription(pose ? "Redo the pose change undone last" : "Redo the change undone last");
+        npcReset.setContentDescription(pose ? "Reset the pose to the rest pose, locks removed (also a double tap)" : "Reset the figure being adjusted to how it was placed");
+    }
+
+    // The animated figure's controls are in Pose mode: the edit row acts on its pose.
+    private boolean posingAr() {
+        return arControls != null && arControls.posing();
+    }
+
+    // The placed animated figure the controls act on (NpcStage.animatedNow) gets them over the pane, under the pane's
+    // own buttons, list and edit row (NpcControls with the AR look: Camera and Pose, Save, the prompt bar), and becomes
+    // the npc commands' AR target; with none they go. Camera mode leaves every touch to the pane (placing, moving,
+    // pinching, turning); Pose mode takes the touches on the picture for the body.
+    private void followArNpc() {
+        NpcStage stage = NpcStage.shared;
+        long id = stage.animatedNow();
+        NpcActor actor = id == 0 ? null : stage.actorNow(id);
+        if (arHost != null && arHost.id == id && arHost.actor() == actor) {
+            return;
+        }
+        dropArControls();
+        if (actor == null) {
+            NpcAnimCommand.arTarget(null);
+            showNpcEdits();
+            return;
+        }
+        NpcControls[] made = new NpcControls[1];
+        arHost = new ArNpcHost(id, actor, arScreen, () -> made[0] != null && made[0].posing(),
+            () -> editFigure(NpcStage.shared.reset(), NpcStage.RESET_TEXT));
+        arControls = new NpcControls(this, arHost, NpcControls.AR);
+        made[0] = arControls;
+        arControls.onModeChange(this::showNpcEdits);
+        cameraPane.addView(arControls, cameraPane.indexOfChild(cameraDrawing) + 1,
+            new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        arScreen.npcFrameListener = arControls::onFrame;
+        NpcAnimCommand.arTarget(arHost);
+        AppLog.info("npc ar controls on id=" + id);
+        showNpcEdits();
+    }
+
+    private void dropArControls() {
+        if (arControls != null) {
+            arControls.close();
+            cameraPane.removeView(arControls);
+            arScreen.npcFrameListener = null;
+            AppLog.info("npc ar controls off id=" + arHost.id);
+        }
+        arControls = null;
+        arHost = null;
     }
 
     private void showEditButton(View button, boolean enabled) {
@@ -1727,6 +1809,7 @@ public class ConversationActivity extends Activity {
         npcText.setText(message);
         npcText.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
         FrameLayout.LayoutParams textPlace = (FrameLayout.LayoutParams) npcText.getLayoutParams();
+        followArNpc();
         showNpcEdits();
         FrameLayout.LayoutParams wanted = npcTextPlace(listed, npcEdits.getVisibility() == View.VISIBLE);
         if (textPlace.getMarginStart() != wanted.getMarginStart() || textPlace.bottomMargin != wanted.bottomMargin) {

@@ -26,14 +26,17 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 
-// The user's controls over an NPC, laid over whatever view draws it (Host: the full-screen view now, the AR camera view
-// later; mockup npc-controls.html, option N1_SIDE_RAIL, LAYOUT switches to N2 the bottom toolbar): mode buttons Camera
-// and Pose (the active one filled and named in the tag at the top left), Undo, Reset and Save pose, a prompt bar at the
-// bottom that sends what the user types to the connected AI session as a typed turn tagged "[npc] " (or says no AI is
-// connected), and the lock icons on locked body parts, following them as the view turns. In Camera mode touches go to
-// the view underneath (turn, tilt, zoom, pan); in Pose mode NpcPoseGestures reads them and the NPC's animator moves the
-// body. Every change goes through the animator and the npc commands (NpcAnimCommand.local), so the AI and the user
-// steer one state and every client hears of it.
+// The user's controls over an NPC, laid over whatever view draws it (Host: the full-screen view, or the selected
+// animated figure in the AR camera pane; mockup npc-controls.html, option N1_SIDE_RAIL, LAYOUT switches to N2 the bottom
+// toolbar): mode buttons Camera and Pose (the active one filled and named in the tag at the top left), Undo, Reset and
+// Save pose, a prompt bar at the bottom that sends what the user types to the connected AI session as a typed turn
+// tagged "[npc] " ("[npc ar] " for the AR figure; or says no AI is connected), and the lock icons on locked body parts,
+// following them as the view turns. In Camera mode touches go to the view underneath (turn, tilt, zoom, pan; in AR the
+// pane's own placing, moving, pinching and turning); in Pose mode NpcPoseGestures reads them and the NPC's animator
+// moves the body. Every change goes through the animator and the npc commands (NpcAnimCommand.local), so the AI and the
+// user steer one state and every client hears of it. Look says where the parts sit and which ones the view has itself:
+// the AR pane keeps its own Undo, Redo and Reset row, which acts on the pose in Pose mode (edit) and on the placement in
+// Camera mode, so the rail there has only Camera, Pose and Save, and a double tap in Camera mode stays the pane's taps.
 final class NpcControls extends FrameLayout {
 
     enum Layout { SIDE_RAIL, BOTTOM_TOOLBAR }
@@ -48,22 +51,49 @@ final class NpcControls extends FrameLayout {
     static final float BUTTON_DP = 52;
     static final long TICK_MS = 50;
 
-    // What the controls need from the view that draws the NPC.
-    interface Host {
-        // The NPC's animator, null while it loads.
-        NpcAnimator animator();
-
+    // What the controls need from the view that draws the NPC: the npc command target (its animator, wake, model) and:
+    interface Host extends NpcTarget {
         // The newest frame drawn, null before the first.
         NpcScreen screen();
 
-        // Draw continuously again.
-        void wake();
-
-        // The view back to its first angle: upright, from the front, level, fitted size, centred.
+        // Reset in Camera mode: the full-screen view back to its first angle (upright, from the front, level, fitted
+        // size, centred); in AR the figure back as it was placed.
         void resetView();
     }
 
+    // Where the parts sit and which of them the view has itself (see above).
+    static final class Look {
+        final boolean editButtons;
+        final boolean modeTag;
+        final boolean doubleTapInCamera;
+        final boolean barBackdrop;
+        final float buttonDp;
+        final float railEndDp;
+        final float barBottomDp;
+        final float barSideDp;
+        final float toastBottomDp;
+
+        Look(boolean editButtons, boolean modeTag, boolean doubleTapInCamera, boolean barBackdrop, float buttonDp, float railEndDp,
+             float barBottomDp, float barSideDp, float toastBottomDp) {
+            this.editButtons = editButtons;
+            this.modeTag = modeTag;
+            this.doubleTapInCamera = doubleTapInCamera;
+            this.barBackdrop = barBackdrop;
+            this.buttonDp = buttonDp;
+            this.railEndDp = railEndDp;
+            this.barBottomDp = barBottomDp;
+            this.barSideDp = barSideDp;
+            this.toastBottomDp = toastBottomDp;
+        }
+    }
+
+    static final Look VIEWER = new Look(true, true, true, true, BUTTON_DP, 8, 0, 0, 150);
+    // The AR pane: the rail beside the pane's button column (12 + 44 + 12 dp from the edge), the prompt bar above its
+    // Undo, Redo and Reset row (10 + 48 dp from the bottom) and clear of the column and the figure list on both sides.
+    static final Look AR = new Look(false, false, false, false, 44, 12 + 44 + 12, 10 + 48 + 8, 12 + 44 + 12, 130);
+
     private final Host host;
+    private final Look look;
     private final float dp;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final TextView tag;
@@ -79,6 +109,7 @@ final class NpcControls extends FrameLayout {
     private final GestureDetector doubleTaps;
     private boolean tapsOnControls;
     private boolean posing;
+    private Runnable modeListener;
     private NpcPoseGestures gestures;
     private final Runnable hideToast;
     private final Runnable tick = new Runnable() {
@@ -99,8 +130,13 @@ final class NpcControls extends FrameLayout {
     };
 
     NpcControls(Context context, Host host) {
+        this(context, host, VIEWER);
+    }
+
+    NpcControls(Context context, Host host, Look look) {
         super(context);
         this.host = host;
+        this.look = look;
         this.dp = context.getResources().getDisplayMetrics().density;
         marks = new Marks(context);
         addView(marks, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -111,15 +147,18 @@ final class NpcControls extends FrameLayout {
         LayoutParams tagAt = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
         tagAt.setMargins(px(10), px(56), 0, 0);
         addView(tag, tagAt);
+        tag.setVisibility(look.modeTag ? View.VISIBLE : View.GONE);
 
         rail = new LinearLayout(context);
         camera = new Button(context, GlyphView.Glyph.VIDEO_CAMERA, "Camera", () -> mode(false));
         pose = new Button(context, GlyphView.Glyph.POSE, "Pose", () -> mode(true));
         rail.addView(camera);
         rail.addView(pose);
-        rail.addView(new Button(context, GlyphView.Glyph.UNDO, "Undo", () -> command("undo", "Undone")));
         resetButton = new Button(context, GlyphView.Glyph.RESET, "Reset", this::reset);
-        rail.addView(resetButton);
+        if (look.editButtons) {
+            rail.addView(new Button(context, GlyphView.Glyph.UNDO, "Undo", () -> command("undo", "Undone")));
+            rail.addView(resetButton);
+        }
         rail.addView(new Button(context, GlyphView.Glyph.SAVE, "Save", () -> command("save-pose auto", null)));
         placeRail();
 
@@ -133,8 +172,10 @@ final class NpcControls extends FrameLayout {
         bar = new LinearLayout(context);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(0xF21B1B1B);
-        bar.setPadding(px(10), px(10), px(10), px(18));
+        if (look.barBackdrop) {
+            bar.setBackgroundColor(0xF21B1B1B);
+            bar.setPadding(px(10), px(10), px(10), px(18));
+        }
         prompt = new EditText(context);
         prompt.setSingleLine(true);
         prompt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -159,7 +200,9 @@ final class NpcControls extends FrameLayout {
         LinearLayout.LayoutParams sendAt = new LinearLayout.LayoutParams(px(48), px(48));
         sendAt.setMargins(px(8), 0, 0, 0);
         bar.addView(sendIcon, sendAt);
-        addView(bar, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        LayoutParams barAt = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        barAt.setMargins(px(look.barSideDp), 0, px(look.barSideDp), px(look.barBottomDp));
+        addView(bar, barAt);
 
         toast = new TextView(context);
         toast.setTextColor(Color.WHITE);
@@ -169,7 +212,7 @@ final class NpcControls extends FrameLayout {
         toast.setGravity(Gravity.CENTER);
         toast.setVisibility(View.GONE);
         LayoutParams toastAt = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        toastAt.setMargins(px(16), 0, px(16), px(150));
+        toastAt.setMargins(px(16), 0, px(16), px(look.toastBottomDp));
         addView(toast, toastAt);
         hideToast = () -> toast.setVisibility(View.GONE);
         mode(false);
@@ -183,7 +226,7 @@ final class NpcControls extends FrameLayout {
             rail.setBackground(null);
             rail.setPadding(0, 0, 0, 0);
             at = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL);
-            at.setMargins(0, 0, px(8), 0);
+            at.setMargins(0, 0, px(look.railEndDp), 0);
         } else {
             rail.setOrientation(LinearLayout.HORIZONTAL);
             rail.setBackground(round(0xCC1E1E1E, px(28), 0));
@@ -215,16 +258,32 @@ final class NpcControls extends FrameLayout {
     }
 
     // Every touch passes here first: a double tap on the figure (not on the rail or the prompt bar) resets, in either
-    // mode; the touch then goes on as before (Pose mode to the gestures, Camera mode to the view underneath).
+    // mode (in AR only in Pose mode: in Camera mode taps place and move the figure); the touch then goes on as before
+    // (Pose mode to the gestures, Camera mode to the view underneath).
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
             tapsOnControls = inside(rail, event) || inside(bar, event);
         }
-        if (!tapsOnControls) {
+        if (!tapsOnControls && (posing || look.doubleTapInCamera)) {
             doubleTaps.onTouchEvent(event);
         }
         return super.dispatchTouchEvent(event);
+    }
+
+    // Pose mode is on: Undo, Redo and Reset act on the pose.
+    boolean posing() {
+        return posing;
+    }
+
+    // The view's own Undo or Redo button in Pose mode (AR): the pose's step back or forward.
+    void edit(String verb) {
+        command(verb, "undo".equals(verb) ? "Undone" : "Redone");
+    }
+
+    // Told on the main thread when the mode changes.
+    void onModeChange(Runnable listener) {
+        modeListener = listener;
     }
 
     private static boolean inside(View view, MotionEvent event) {
@@ -247,6 +306,12 @@ final class NpcControls extends FrameLayout {
         if (wantPose && host.animator() == null) {
             show("Still loading the 3D file");
         }
+        if (wantPose) {
+            NpcAnimCommand.used(host);
+        }
+        if (modeListener != null) {
+            modeListener.run();
+        }
     }
 
     // A new frame was drawn (the host calls this on the main thread).
@@ -266,7 +331,7 @@ final class NpcControls extends FrameLayout {
             show("Still loading the 3D file");
             return;
         }
-        NpcAnimCommand.local(getContext(), line, answer -> {
+        NpcAnimCommand.local(getContext(), host, line, answer -> {
             if (!answer.optBoolean("ok")) {
                 String error = answer.optString("error");
                 show(error.startsWith("nothing to") ? "Nothing to " + error.substring("nothing to ".length()) : error);
@@ -289,8 +354,10 @@ final class NpcControls extends FrameLayout {
             show("No AI connected: start a Claude session to steer her by words");
             return;
         }
+        NpcAnimCommand.used(host);
         getContext().startForegroundService(new Intent(getContext(), VoiceService.class)
-            .setAction(VoiceService.ACTION_SEND_NPC_PROMPT).putExtra(VoiceService.EXTRA_TEXT, text));
+            .setAction(VoiceService.ACTION_SEND_NPC_PROMPT).putExtra(VoiceService.EXTRA_TEXT, text)
+            .putExtra(VoiceService.EXTRA_NPC_VIEW, host.view()));
         prompt.setText("");
         InputMethodManager keyboard = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
         if (keyboard != null) {
@@ -325,6 +392,11 @@ final class NpcControls extends FrameLayout {
         int index = event.getActionIndex();
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                NpcAnimCommand.used(host);
+                gestures.down(event.getPointerId(index), event.getX(index), event.getY(index), now);
+                main.removeCallbacks(tick);
+                main.postDelayed(tick, TICK_MS);
+                break;
             case MotionEvent.ACTION_POINTER_DOWN:
                 gestures.down(event.getPointerId(index), event.getX(index), event.getY(index), now);
                 main.removeCallbacks(tick);
@@ -495,7 +567,7 @@ final class NpcControls extends FrameLayout {
             setGravity(Gravity.CENTER);
             icon = new GlyphView(context);
             icon.setGlyph(glyph);
-            addView(icon, new LayoutParams(px(22), px(22)));
+            addView(icon, new LayoutParams(px(look.buttonDp * 22 / BUTTON_DP), px(look.buttonDp * 22 / BUTTON_DP)));
             label = new TextView(context);
             label.setText(text);
             label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
@@ -503,14 +575,14 @@ final class NpcControls extends FrameLayout {
             addView(label, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
             setContentDescription(text);
             setOnClickListener(view -> action.run());
-            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(px(BUTTON_DP), px(BUTTON_DP));
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(px(look.buttonDp), px(look.buttonDp));
             size.setMargins(px(5), px(5), px(5), px(5));
             setLayoutParams(size);
             on(false);
         }
 
         void on(boolean on) {
-            setBackground(round(on ? ACCENT : BUTTON, px(BUTTON_DP / 2), 0));
+            setBackground(round(on ? ACCENT : BUTTON, px(look.buttonDp / 2), 0));
             icon.setColour(on ? Color.BLACK : 0xFFEEEEEE);
             icon.setBackdrop(on ? ACCENT : BUTTON);
             label.setTextColor(on ? Color.BLACK : 0xFFEEEEEE);

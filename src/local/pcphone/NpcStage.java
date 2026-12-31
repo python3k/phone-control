@@ -155,6 +155,9 @@ final class NpcStage {
     private volatile boolean canRedoNow;
     private volatile boolean canResetNow;
     private volatile long selectedNow = NONE;
+    private volatile long animatedNow = NONE;
+    // The next build's model key for a rigged GLB's animated NPC (the file's SHA-256, asked after the build).
+    private java.util.function.Supplier<String> nextModelKey = () -> null;
     // Each mirrored picture, made once from its picture (weakly kept, as the drawing caches are).
     private static final Map<Bitmap, Bitmap> MIRRORED = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Bitmap, Bitmap>());
     private volatile String mirroredIdsNow = "";
@@ -724,24 +727,50 @@ final class NpcStage {
         build(FigureInput.pictures(angled), "pictures=" + pictures.size(), kind == null ? FigureBuilders.stored(context) : kind);
     }
 
-    // 3D+ long press: one 3D file (OBJ or PLY; bytes -1 when unknown) becomes one 3D figure through MeshFileBuilder.
+    // 3D+ long press: one 3D file (OBJ or PLY; bytes -1 when unknown) becomes one 3D figure through MeshFileBuilder. The
+    // file's SHA-256 is taken while it is read: a rigged GLB's animated NPC keeps its saved poses under it, as the
+    // full-screen viewer does for the same file in the chat.
     void uploadFile(Uri file, String name, long bytes) {
         if (context == null) {
             return;
         }
         ContentResolver resolver = context.getContentResolver();
+        java.security.MessageDigest digest = sha256();
+        nextModelKey = () -> digest == null ? null : hex(digest.digest());
         build(FigureInput.file(name, bytes, () -> {
             InputStream stream = resolver.openInputStream(file);
             if (stream == null) {
                 throw new IOException("the file could not be opened");
             }
-            return stream;
+            if (digest == null) {
+                return stream;
+            }
+            digest.reset();
+            return new java.security.DigestInputStream(stream, digest);
         }), "file bytes=" + bytes, FigureBuilders.stored(context));
+    }
+
+    private static java.security.MessageDigest sha256() {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256");
+        } catch (java.security.NoSuchAlgorithmException e) {
+            return null;
+        }
+    }
+
+    static String hex(byte[] bytes) {
+        StringBuilder out = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            out.append(String.format(java.util.Locale.ROOT, "%02x", b & 0xff));
+        }
+        return out.toString();
     }
 
     // As with upload(), the figure being placed is fixed and a waiting one gives way. Progress shows on the new
     // thumbnail.
     private void build(FigureInput input, String what, FigureBuilders.Kind kind) {
+        java.util.function.Supplier<String> modelKey = nextModelKey;
+        nextModelKey = () -> null;
         int ticket = ++generation;
         long id = nextId++;
         endEdit();
@@ -782,6 +811,10 @@ final class NpcStage {
                 long took = SystemClock.elapsedRealtime() - startedAt;
                 if (builder instanceof MeshFileBuilder) {
                     buildTrianglesNow = ((MeshFileBuilder) builder).triangles();
+                    GlbModel rigged = ((MeshFileBuilder) builder).rigged();
+                    if (rigged != null && ticket == generation) {
+                        animate(figure, rigged, modelKey.get());
+                    }
                 }
                 AppLog.info("npc 3d built id=" + id + " views=" + figure.views().size() + " ms=" + took);
                 handler.post(() -> buildDone(ticket, figure, took));
@@ -793,6 +826,25 @@ final class NpcStage {
                 cutout.release();
             }
         });
+    }
+
+    // On the worker: a rigged GLB's figure gets its animated NPC (NpcActor), drawn skinned in AR from then on; a failure
+    // leaves it standing still as before.
+    private void animate(NpcFigure figure, GlbModel rigged, String key) {
+        long started = SystemClock.elapsedRealtime();
+        try {
+            NpcActor actor = NpcActor.load(context, rigged, key == null ? "ar-" + figure.id : key);
+            figure.actor(actor);
+            if (figure.mesh != null) {
+                figure.mesh.dropPacked();
+            }
+            AppLog.info("npc ar animated id=" + figure.id + " joints=" + rigged.rig.jointCount + " clips=" + rigged.rig.clips.size()
+                + " playing=" + actor.animator.player.playing() + " body_fit_ms=" + actor.bodyFitMs + " ms=" + (SystemClock.elapsedRealtime() - started)
+                + " model=" + actor.key);
+        } catch (Exception | OutOfMemoryError problem) {
+            AppLog.info("npc ar animation unavailable id=" + figure.id + ": " + problem.getClass().getSimpleName() + ": " + problem.getMessage()
+                + "; the figure stands still");
+        }
     }
 
     private void buildProgress(int ticket, int percent) {
@@ -983,6 +1035,24 @@ final class NpcStage {
     FigureMesh liveMeshFor(long id) {
         Placed one = placedNow.get(id);
         return one == null || !NpcMeshSettings.live ? null : one.figure.mesh;
+    }
+
+    // For the AR thread: a placed figure's animated NPC, or null when it has none or is not placed.
+    NpcActor actorFor(long id) {
+        Placed one = placedNow.get(id);
+        return one == null ? null : one.figure.actor();
+    }
+
+    // Main thread: a placed figure's animated NPC, or null.
+    NpcActor actorNow(long id) {
+        Placed one = placed.get(id);
+        return one == null ? null : one.figure.actor();
+    }
+
+    // Main thread: the placed animated figure the controls and the npc commands act on (ArNpcHost.choose): the adjustable
+    // one when it is animated, else the one chosen before, else the one placed last, while placed, animated and shown.
+    long animatedNow() {
+        return animatedNow;
     }
 
     // For the GL drawing on the AR thread: the turn of a placed NPC around its vertical axis (MeshLive.yawDegrees): the
@@ -1361,6 +1431,8 @@ final class NpcStage {
         canUndoNow = selected != NONE && edits.canUndo(selected);
         canRedoNow = selected != NONE && edits.canRedo(selected);
         canResetNow = selected != NONE && edits.canReset(selected, pose(selected));
+        animatedNow = ArNpcHost.choose(id -> placed.containsKey(id) && placed.get(id).figure.actor() != null && !visibility.has(id),
+            selected, animatedNow, latestId);
         long current = movableNow ? movableId : latestId;
         currentHeightNow = placed.containsKey(current) ? placed.get(current).heightM : heightM;
         currentLeanNow = placed.containsKey(current) ? placed.get(current).leanDegrees : 0;

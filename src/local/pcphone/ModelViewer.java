@@ -132,6 +132,26 @@ final class ModelViewer {
                     public void resetView() {
                         live[0].resetView();
                     }
+
+                    @Override
+                    public String view() {
+                        return live[0].view();
+                    }
+
+                    @Override
+                    public String model() {
+                        return live[0].model();
+                    }
+
+                    @Override
+                    public String label() {
+                        return live[0].label();
+                    }
+
+                    @Override
+                    public boolean posesOwnEdits() {
+                        return live[0].posesOwnEdits();
+                    }
                 });
                 frame.addView(controls[0], 1, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
                 live[0].frameListener = controls[0]::onFrame;

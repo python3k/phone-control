@@ -80,6 +80,8 @@ final class NpcFigure {
     private final AtomicBoolean asked = new AtomicBoolean();
     private volatile List<View> views;
     private volatile boolean complete;
+    // A rigged GLB's animated NPC (drawn skinned in AR instead of the still mesh), set once after the build; or null.
+    private volatile NpcActor actor;
 
     NpcFigure(long id, List<View> views) {
         this(id, views, null);
@@ -107,14 +109,25 @@ final class NpcFigure {
         return views;
     }
 
+    void actor(NpcActor animated) {
+        actor = animated;
+    }
+
+    NpcActor actor() {
+        return actor;
+    }
+
     // The views this figure has or will have: for the tray and the status.
     int viewCount() {
         return complete ? views.size() : plannedViews;
     }
 
-    // How it shows (NpcStage.figureModesText): mesh, mesh-kept (a mesh shown as pictures), splat, splat-kept (splats
-    // shown as pictures), views or 2d.
+    // How it shows (NpcStage.figureModesText): animated (a rigged GLB drawn skinned), animated-kept (one shown still),
+    // mesh, mesh-kept (a mesh shown as pictures), splat, splat-kept (splats shown as pictures), views or 2d.
     String mode(boolean drawnAsMesh) {
+        if (actor != null && mesh != null && !mesh.isSplat()) {
+            return drawnAsMesh ? "animated" : "animated-kept";
+        }
         if (mesh != null) {
             String kind = mesh.isSplat() ? "splat" : "mesh";
             return drawnAsMesh ? kind : kind + "-kept";

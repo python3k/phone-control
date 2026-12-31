@@ -25,8 +25,11 @@ import java.util.Locale;
 final class NpcGlRenderer {
 
     static final int TEXTURE_UNIT = 0;
-    static final int PALETTE_UNIT = 1;
-    static final int MORPH_UNIT = 2;
+    // Clear of the AR frame's units (ArGlRenderer: 1 the depth image, 2 a sprite's second view; ArMeshRenderer: 4).
+    static final int PALETTE_UNIT = 5;
+    static final int MORPH_UNIT = 6;
+    // ARCore's depth image for occlusion over the camera picture (ArGlRenderer binds it there).
+    static final int DEPTH_UNIT = 1;
 
     static final String VERTEX_SHADER =
         "#version 300 es\n"
@@ -51,6 +54,7 @@ final class NpcGlRenderer {
         + "uniform float u_shade;\n"
         + "out vec2 v_uv;\n"
         + "out vec3 v_colour;\n"
+        + "out highp float v_depth;\n"
         + "mat4 joint(uint j) {\n"
         + "  int row = int(j);\n"
         + "  return mat4(texelFetch(u_palette, ivec2(0, row), 0), texelFetch(u_palette, ivec2(1, row), 0),\n"
@@ -76,8 +80,13 @@ final class NpcGlRenderer {
         + "  v_colour = a_colour.rgb * shade;\n"
         + "  v_uv = a_uv;\n"
         + "  gl_Position = u_mvp * posed;\n"
+        + "  v_depth = gl_Position.w;\n"
         + "}\n";
 
+    // The colour comes out premultiplied by u_fade (and, over the camera picture, by how much of it real surfaces leave
+    // visible: ArOcclusion's test against ARCore's depth image, at the fragment's camera depth v_depth, the clip w of a
+    // perspective projection); see-through BLEND groups keep their own alpha unpremultiplied for their blend pass. The
+    // full-screen view leaves the defaults (light 1, fade 1, no occlusion), which change nothing.
     static final String FRAGMENT_SHADER =
         "#version 300 es\n"
         + "precision mediump float;\n"
@@ -86,15 +95,29 @@ final class NpcGlRenderer {
         + "uniform int u_alphaMode;\n"
         + "uniform float u_alphaCutoff;\n"
         + "uniform float u_alpha;\n"
+        + "uniform vec3 u_light;\n"
+        + "uniform float u_fade;\n"
+        + "uniform highp sampler2D u_depth;\n"
+        + "uniform float u_occlude;\n"
+        + "uniform highp vec2 u_depthTexel;\n"
+        + "uniform highp vec3 u_depthAcross;\n"
+        + "uniform highp vec3 u_depthDown;\n"
         + "in vec2 v_uv;\n"
         + "in vec3 v_colour;\n"
+        + "in highp float v_depth;\n"
         + "out vec4 fragColour;\n"
         + "void main() {\n"
         + "  vec4 texel = u_textured > 0.5 ? texture(u_texture, v_uv) : vec4(1.0);\n"
-        + "  vec3 colour = v_colour * texel.rgb;\n"
+        + "  vec3 colour = min(v_colour * texel.rgb * u_light, vec3(1.0));\n"
         + "  float alpha = u_alpha * texel.a;\n"
         + "  if (u_alphaMode == " + GlbModel.ALPHA_MASK + " && alpha < u_alphaCutoff) discard;\n"
-        + "  fragColour = vec4(min(colour, vec3(1.0)), u_alphaMode == " + GlbModel.ALPHA_BLEND + " ? alpha : 1.0);\n"
+        + "  float solid = u_alphaMode == " + GlbModel.ALPHA_BLEND + " ? alpha : 1.0;\n"
+        + "  vec4 color = vec4(colour, 1.0) * u_fade;\n"
+        + "  highp vec3 onSurface = vec3(gl_FragCoord.xy, 1.0);\n"
+        + "  highp vec2 v_depthUv = vec2(dot(u_depthAcross, onSurface), dot(u_depthDown, onSurface));\n"
+        + ArOcclusion.shaderLines().replace("texture2D(", "texture(").replace("    float tolerance", "    highp float tolerance")
+            .replace("        float real", "        highp float real").replace("        vec4 depthTexel", "        highp vec4 depthTexel")
+        + "  fragColour = u_alphaMode == " + GlbModel.ALPHA_BLEND + " ? vec4(colour, solid * color.a) : color;\n"
         + "}\n";
 
     private int program;
@@ -126,6 +149,17 @@ final class NpcGlRenderer {
     private int uAlpha;
     private int uMorphCount;
     private int uMorphWeight;
+    private int uLightFactors;
+    private int uFade;
+    private int uOcclude;
+    private int uDepthTexel;
+    private int uDepthAcross;
+    private int uDepthDown;
+    private final float[] sceneLight = {1, 1, 1};
+    private float sceneFade = 1;
+    private boolean sceneOcclude;
+    private final float[] sceneTexel = new float[2];
+    private final float[] sceneRows = new float[6];
     long textureBytes;
     long bufferBytes;
 
@@ -136,6 +170,34 @@ final class NpcGlRenderer {
         int count();
 
         int[] wrap(int image);
+    }
+
+    // The GLB's pictures for an upload: those a still mesh already decoded (FigureTextures, handed out once), else decoded
+    // from the file's bytes, unpremultiplied, at most the 3D texture size setting and 4096 px on a side.
+    static Pictures picturesOf(GlbModel model, FigureTextures decoded) {
+        int maxPx = Math.min(FigureTextureSettings.maxPx, 4096);
+        return new Pictures() {
+            @Override
+            public Bitmap take(int image) {
+                Bitmap ready = decoded == null ? null : decoded.take(image, maxPx);
+                return ready != null ? ready : FigureTextures.decode(model.images.get(image).bytes, maxPx, false);
+            }
+
+            @Override
+            public int count() {
+                return model.images.size();
+            }
+
+            @Override
+            public int[] wrap(int image) {
+                for (GlbModel.Material material : model.materials) {
+                    if (material.image == image) {
+                        return new int[] {material.wrapS, material.wrapT};
+                    }
+                }
+                return new int[] {GlbModel.WRAP_REPEAT, GlbModel.WRAP_REPEAT};
+            }
+        };
     }
 
     // Builds the program and uploads the mesh, its pictures and the palette and morph textures. On the GL thread.
@@ -151,6 +213,12 @@ final class NpcGlRenderer {
         uAlpha = GLES20.glGetUniformLocation(program, "u_alpha");
         uMorphCount = GLES20.glGetUniformLocation(program, "u_morphCount");
         uMorphWeight = GLES20.glGetUniformLocation(program, "u_morphWeight");
+        uLightFactors = GLES20.glGetUniformLocation(program, "u_light");
+        uFade = GLES20.glGetUniformLocation(program, "u_fade");
+        uOcclude = GLES20.glGetUniformLocation(program, "u_occlude");
+        uDepthTexel = GLES20.glGetUniformLocation(program, "u_depthTexel");
+        uDepthAcross = GLES20.glGetUniformLocation(program, "u_depthAcross");
+        uDepthDown = GLES20.glGetUniformLocation(program, "u_depthDown");
         clearErrors();
         int[] ids = new int[1];
         GLES30.glGenVertexArrays(1, ids, 0);
@@ -219,6 +287,7 @@ final class NpcGlRenderer {
         GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "u_texture"), TEXTURE_UNIT);
         GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "u_palette"), PALETTE_UNIT);
         GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "u_morphs"), MORPH_UNIT);
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "u_depth"), DEPTH_UNIT);
         GLES20.glUniform1i(uMorphCount, morphCount);
         int[] ranges = new int[NpcGlMesh.MAX_MORPHS * 4];
         for (int m = 0; m < morphCount; m++) {
@@ -296,6 +365,18 @@ final class NpcGlRenderer {
         return id[0];
     }
 
+    // Over the camera picture (AR), for the next draws: the room's light factors (NpcGroundSettings), the figure's
+    // fade (see-through while tracking is lost) and occlusion by ARCore's depth image, bound by the caller to DEPTH_UNIT
+    // (depthTexel its texel size, depthRows MeshLive.depthRows), as MeshLive's meshes take them. Never called by the
+    // full-screen view: light 1, fade 1, no occlusion.
+    void scene(float[] light, float fade, boolean occlude, float[] depthTexel, float[] depthRows) {
+        System.arraycopy(light, 0, sceneLight, 0, 3);
+        sceneFade = fade;
+        sceneOcclude = occlude;
+        System.arraycopy(depthTexel, 0, sceneTexel, 0, 2);
+        System.arraycopy(depthRows, 0, sceneRows, 0, 6);
+    }
+
     // One frame: palette (16 numbers per entry) and morph weights from NpcPlayer, mvp and lightTurn from NpcFrame.
     void draw(float[] palette, float[] weights, float[] mvp, float[] lightTurn, boolean shaded) {
         paletteData.position(0);
@@ -314,6 +395,12 @@ final class NpcGlRenderer {
         GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
         GLES20.glUniformMatrix3fv(uNormalMatrix, 1, false, lightTurn, 0);
         GLES20.glUniform1f(uShade, shaded ? 1f : 0f);
+        GLES20.glUniform3f(uLightFactors, sceneLight[0], sceneLight[1], sceneLight[2]);
+        GLES20.glUniform1f(uFade, sceneFade);
+        GLES20.glUniform1f(uOcclude, sceneOcclude ? 1f : 0f);
+        GLES20.glUniform2f(uDepthTexel, sceneTexel[0], sceneTexel[1]);
+        GLES20.glUniform3f(uDepthAcross, sceneRows[0], sceneRows[1], sceneRows[2]);
+        GLES20.glUniform3f(uDepthDown, sceneRows[3], sceneRows[4], sceneRows[5]);
         GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthFunc(GLES20.GL_LEQUAL);
         GLES20.glDisable(GLES20.GL_CULL_FACE);

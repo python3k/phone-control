@@ -38,7 +38,7 @@ import javax.microedition.khronos.opengles.GL10;
 // (NpcFrame), so they keep working while it plays. It draws continuously while something moves and on demand otherwise.
 // The caption shows the frame rate; the app log gets a line every LOG_EVERY_MS. When the chip, the program or an upload
 // fails, fallback runs on the main thread and the viewer shows the processor's pictures instead.
-final class NpcView extends GLSurfaceView {
+final class NpcView extends GLSurfaceView implements NpcTarget {
 
     static final double FADE_SECONDS = 0.5;
     static final long LOG_EVERY_MS = 5000;
@@ -59,6 +59,7 @@ final class NpcView extends GLSurfaceView {
         }
     }
 
+    private final String hash;
     private final String label;
     private final TextView caption;
     private final Runnable fallback;
@@ -83,8 +84,9 @@ final class NpcView extends GLSurfaceView {
     private boolean pinched;
     private boolean anchorTwist;
 
-    // What the worker read: the model, its packing, the player, the framing and the first decoded pictures.
+    // What the worker read: the NPC (NpcActor: model, packing, framing, motions, animator) and the first decoded pictures.
     private static final class Loaded {
+        final NpcActor actor;
         final GlbModel model;
         final NpcGlMesh mesh;
         final NpcPlayer player;
@@ -94,19 +96,21 @@ final class NpcView extends GLSurfaceView {
         final Bitmap[] pictures;
         int next;
 
-        Loaded(GlbModel model, NpcGlMesh mesh, NpcAnimator animator, List<NpcMotion> motions, NpcFrame.Fit fit, Bitmap[] pictures) {
-            this.model = model;
-            this.mesh = mesh;
-            this.animator = animator;
+        Loaded(NpcActor actor, Bitmap[] pictures) {
+            this.actor = actor;
+            this.model = actor.model;
+            this.mesh = actor.mesh;
+            this.animator = actor.animator;
             this.player = animator.player;
-            this.motions = motions;
-            this.fit = fit;
+            this.motions = actor.motions;
+            this.fit = actor.fit;
             this.pictures = pictures;
         }
     }
 
     NpcView(Context context, String hash, String label, TextView caption, Runnable fallback) {
         super(context);
+        this.hash = hash;
         this.label = label;
         this.caption = caption;
         this.fallback = fallback;
@@ -165,17 +169,11 @@ final class NpcView extends GLSurfaceView {
                 fail("not a rigged GLB");
                 return;
             }
-            NpcFrame.Fit fit = NpcFrame.fit(model.mesh.positions, MeshFit.stored(app));
-            NpcGlMesh mesh = NpcGlMesh.pack(model);
-            List<NpcMotion> motions = new ArrayList<>(model.rig.clips);
-            motions.add(new NpcTestMotion(model.rig));
-            motions.add(NpcMotion.REST);
-            NpcAnimator animator = new NpcAnimator(model.rig, motions);
-            NpcAnimCommand.prepare(app, hash, animator);
-            long bodyStarted = SystemClock.elapsedRealtime();
-            NpcBody body = NpcBodyFit.fit(model.rig, model.mesh);
-            animator.body(body);
-            AppLog.info("npc body capsules=" + body.capsules.size() + " pairs=" + body.pairs.size() + " fit_ms=" + (SystemClock.elapsedRealtime() - bodyStarted));
+            NpcActor actor = NpcActor.load(app, model, hash);
+            NpcAnimator animator = actor.animator;
+            List<NpcMotion> motions = actor.motions;
+            NpcBody body = animator.body();
+            AppLog.info("npc body capsules=" + (body == null ? 0 : body.capsules.size()) + " pairs=" + (body == null ? 0 : body.pairs.size()) + " fit_ms=" + actor.bodyFitMs);
             Bitmap[] pictures = new Bitmap[model.images.size()];
             int maxPx = Math.min(FigureTextureSettings.maxPx, 4096);
             for (int i = 0; i < pictures.length; i++) {
@@ -183,10 +181,10 @@ final class NpcView extends GLSurfaceView {
             }
             AppLog.info(String.format(Locale.ROOT, "npc gpu loaded vertices=%d triangles=%d nodes=%d palette=%d joints=%d morphs=%d clips=%d buffers_mb=%.1f load_ms=%d",
                 model.mesh.vertexCount(), model.mesh.triangleCount(), model.rig.nodeCount(), model.rig.paletteSize(), model.rig.jointCount,
-                model.rig.morphs.size(), model.rig.clips.size(), mesh.bytes() / 1048576.0, SystemClock.elapsedRealtime() - started));
+                model.rig.morphs.size(), model.rig.clips.size(), actor.mesh.bytes() / 1048576.0, SystemClock.elapsedRealtime() - started));
             int start = NpcAnimator.startIndex(motions);
             playing = start < 0 ? NpcMotion.REST.name() : motions.get(start).name();
-            loaded = new Loaded(model, mesh, animator, motions, fit, pictures);
+            loaded = new Loaded(actor, pictures);
             loaded.next = Math.max(0, start);
             NpcAnimCommand.opened(this, hash, label, animator);
             main.post(() -> {
@@ -219,7 +217,8 @@ final class NpcView extends GLSurfaceView {
     }
 
     // The open NPC's animator, null while it loads.
-    NpcAnimator animator() {
+    @Override
+    public NpcAnimator animator() {
         Loaded now = loaded;
         return now == null ? null : now.animator;
     }
@@ -233,9 +232,32 @@ final class NpcView extends GLSurfaceView {
         changed();
     }
 
-    void wake() {
+    @Override
+    public void wake() {
         setRenderMode(RENDERMODE_CONTINUOUSLY);
         requestRender();
+    }
+
+    // As an npc command target (NpcTarget): the full-screen viewer, its chat 3D file's SHA-256; Undo, Redo and Reset
+    // always act on the pose here.
+    @Override
+    public String view() {
+        return VIEWER;
+    }
+
+    @Override
+    public String model() {
+        return hash;
+    }
+
+    @Override
+    public String label() {
+        return label;
+    }
+
+    @Override
+    public boolean posesOwnEdits() {
+        return true;
     }
 
     // The figure frame (+x its left, +y up, +z its front, 1 = its height, origin between the feet) to glTF: the fitted

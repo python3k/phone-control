@@ -11,7 +11,8 @@ import java.util.function.IntUnaryOperator;
 // direction. The plan (MeshPlan) says whether the mesh is kept for the live drawing and whether the views wait until
 // they are needed (MeshFigures); otherwise the mesh is dropped once they are drawn. A Gaussian splat PLY becomes a splat
 // figure the same way (SplatMath.fit with the file's own up axis or figure-file-up, SplatFigures). A textured GLB keeps
-// its pictures (FigureTextures, at the 3D texture size setting) for its views and its live drawing.
+// its pictures (FigureTextures, at the 3D texture size setting) for its views and its live drawing. A rigged GLB (a skin)
+// whose mesh is kept for the live drawing is also handed over whole (rigged), so the stage can animate it (NpcActor).
 final class MeshFileBuilder implements FigureBuilder {
 
     static final double[] ELEVATIONS = {0, -15, 30, 60};
@@ -26,6 +27,7 @@ final class MeshFileBuilder implements FigureBuilder {
     private final MeshPlan plan;
     private volatile int triangles;
     private volatile int splats;
+    private volatile GlbModel rigged;
     private long readMs;
 
     MeshFileBuilder(MeshFit.Up up) {
@@ -40,6 +42,11 @@ final class MeshFileBuilder implements FigureBuilder {
     // The triangles of the mesh read, once it is read.
     int triangles() {
         return triangles;
+    }
+
+    // The rigged GLB read, once built, when its mesh is kept for the live drawing; else null.
+    GlbModel rigged() {
+        return rigged;
     }
 
     // The splats of a splat file read, once it is read; 0 for a mesh.
@@ -88,7 +95,11 @@ final class MeshFileBuilder implements FigureBuilder {
     }
 
     private NpcFigure glbFigure(long id, GlbModel model, Mesh fitted, Progress progress) throws IOException {
-        if (model.motionIgnored) {
+        rigged = plan.keepMesh && model.rig != null && model.rig.jointCount > 0 ? model : null;
+        if (rigged != null) {
+            AppLog.info("npc mesh file: rigged (joints=" + model.rig.jointCount + " clips=" + model.rig.clips.size() + " morphs=" + model.rig.morphs.size()
+                + "), animated in AR");
+        } else if (model.motionIgnored) {
             AppLog.info("npc mesh file: skins, animations or morph targets ignored, the static pose is shown");
         }
         if (model.primitivesSkipped > 0) {

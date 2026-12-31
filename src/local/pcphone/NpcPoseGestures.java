@@ -363,9 +363,9 @@ final class NpcPoseGestures {
             return false;
         }
         double length = torsoLength(s);
-        double perPixel = s.unitsPerPixel();
+        double perPixel = s.unitsPerPixel(depth);
         double radiusPx = TORSO_RADIUS * length / perPixel;
-        double[] toward = s.towardsViewer();
+        double[] toward = s.towardsViewer(x, y, depth);
         for (int[] bone : torso) {
             if (behind(s, x, y, depth, NpcIk.position(s.world, bone[0]), NpcIk.position(s.world, bone[1]), radiusPx, perPixel, toward)) {
                 return true;
@@ -377,8 +377,8 @@ final class NpcPoseGestures {
     // The same against the body's own trunk capsules (pelvis, abdomen, chest), placed as the figure stands now.
     private boolean hiddenByBody(NpcScreen s, float x, float y, float depth) {
         body.place(s.world, bodyEnds);
-        double perPixel = s.unitsPerPixel();
-        double[] toward = s.towardsViewer();
+        double perPixel = s.unitsPerPixel(depth);
+        double[] toward = s.towardsViewer(x, y, depth);
         for (int i = 0; i < body.capsules.size(); i++) {
             NpcBody.Capsule capsule = body.capsules.get(i);
             if (capsule.trunk() && behind(s, x, y, depth, i * 6, capsule.radius / perPixel, perPixel, toward)) {
@@ -509,8 +509,8 @@ final class NpcPoseGestures {
             float midX = (a.x + b.x) / 2;
             float midY = (a.y + b.y) / 2;
             double[] point = s.glb(pinch.nodeX + midX - pinch.midX, pinch.nodeY + midY - pinch.midY, pinch.depth);
-            double pull = (spread / pinch.spread - 1) * DEPTH_PIXELS * s.unitsPerPixel();
-            double[] toward = s.towardsViewer();
+            double pull = (spread / pinch.spread - 1) * DEPTH_PIXELS * s.unitsPerPixel(pinch.depth);
+            double[] toward = s.towardsViewer(pinch.nodeX, pinch.nodeY, pinch.depth);
             actions.drag(PINCH_FINGER, new double[] {point[0] + toward[0] * pull, point[1] + toward[1] * pull, point[2] + toward[2] * pull});
             return;
         }

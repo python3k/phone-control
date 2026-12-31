@@ -1,10 +1,11 @@
 package local.pcphone;
 
-// One drawn frame of an NPC as the pose controls see it: the matrix from glTF to the chip's clip space (affine, as the
-// full-screen view's straight-on projection is; NpcFrame), the view's size in pixels and the bones' world matrices
-// (glTF) of the pose that frame shows. Any view that draws the NPC (the full-screen view now, the AR camera view later)
-// hands the controls these; screen and glb convert between glTF points and pixels (x right, y down, depth -1 near to 1
-// far). Plain Java.
+// One drawn frame of an NPC as the pose controls see it: the matrix from glTF to the chip's clip space (affine for the
+// full-screen view's straight-on projection, NpcFrame; a perspective one for the AR camera view, the camera model's
+// pinhole through the anchor, ArNpcMath), the view's size in pixels and the bones' world matrices (glTF) of the pose
+// that frame shows. Any view that draws the NPC hands the controls these; screen and glb convert between glTF points
+// and pixels (x right, y down, depth -1 near to 1 far). A fixed depth is a plane facing the camera in both: under a
+// perspective the depth only depends on the distance along the line of sight. Plain Java.
 final class NpcScreen {
 
     final float[] mvp;
@@ -53,16 +54,26 @@ final class NpcScreen {
         return new double[] {gx / gw, gy / gw, gz / gw};
     }
 
-    // The unit direction in glTF that points at the viewer (towards smaller depth).
+    // The unit direction in glTF that points at the viewer (towards smaller depth) along the middle of the view.
     double[] towardsViewer() {
-        double[] a = glb(width / 2.0, height / 2.0, 0);
-        double[] b = glb(width / 2.0, height / 2.0, -0.5);
+        return towardsViewer(width / 2.0, height / 2.0, 0);
+    }
+
+    // The same through pixel (x, y) from depth: under a perspective, along the ray from that point to the camera.
+    double[] towardsViewer(double x, double y, double depth) {
+        double[] a = glb(x, y, depth);
+        double[] b = glb(x, y, depth - Math.max(1e-4, (1 + depth) / 4));
         double[] u = NpcTestMotion.unit(NpcIk.minus(b, a));
         return u == null ? new double[] {0, 0, 1} : u;
     }
 
     // glTF units per pixel near depth 0 (for turning a pinch into a distance).
     double unitsPerPixel() {
-        return NpcIk.length(NpcIk.minus(glb(width / 2.0 + 100, height / 2.0, 0), glb(width / 2.0, height / 2.0, 0))) / 100;
+        return unitsPerPixel(0);
+    }
+
+    // The same at this depth: the same everywhere under the affine view, smaller nearer the camera under a perspective.
+    double unitsPerPixel(double depth) {
+        return NpcIk.length(NpcIk.minus(glb(width / 2.0 + 100, height / 2.0, depth), glb(width / 2.0, height / 2.0, depth))) / 100;
     }
 }

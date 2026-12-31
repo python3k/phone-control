@@ -154,6 +154,8 @@ final class ArVision implements Runnable {
     private long speedFromMs;
     private float[] speedFrom;
     private ArGlRenderer renderer;
+    // Steps the placed animated figures once per frame (AR thread).
+    private final ArNpcMotion npcMotion = new ArNpcMotion();
     private volatile boolean gpu;
     private int imageWidth = DISPLAY_HEIGHT;
     private int imageHeight = DISPLAY_WIDTH;
@@ -938,25 +940,33 @@ final class ArVision implements Runnable {
     // Each placed figure's feet and head in the picture through the CPU image's camera model, as the overlay and the
     // long press see them, farthest first; the movable one, and only that one, outlined. A figure with a live mesh the
     // renderer can draw goes as its mesh (MeshLive.modelMatrix) with its front picture for the outline, shadow and feet
-    // trim; any other figure goes with the views nearest the camera's direction.
+    // trim; an animated one (a rigged GLB's NpcActor) is stepped here (ArNpcMotion) and goes skinned in the same place;
+    // any other figure goes with the views nearest the camera's direction.
     private List<ArGlRenderer.Figure> figures(float[] pose, ArCameraModel model) {
         List<ArGlRenderer.Figure> figures = new ArrayList<>(npcAnchors.size());
         float[] cameraAt = ArMath.translation(pose);
         long outlinedId = -1;
         Map<Long, float[]> points = npcPoints();
         Set<FigureMesh> kept = new HashSet<>();
+        Set<NpcActor> actors = new HashSet<>();
+        long stepNanos = 0;
         for (Long id : NpcMath.farthestFirst(points, cameraAt)) {
             float[] feet = points.get(id);
             FigureMesh mesh = NpcStage.shared.liveMeshFor(id);
             if (mesh != null) {
                 kept.add(mesh);
             }
+            NpcActor actor = NpcStage.shared.actorFor(id);
+            if (actor != null) {
+                actors.add(actor);
+            }
             // A hidden figure is not drawn nor counted for occlusion; its mesh stays loaded for when it shows again.
             if (NpcStage.shared.hiddenNow(id)) {
                 continue;
             }
-            boolean asMesh = mesh != null && renderer.drawsMesh(mesh);
-            NpcFigure.Blend blend = asMesh ? NpcFigure.still(mesh.ground) : NpcStage.shared.blendFor(id, feet, cameraAt);
+            boolean animated = actor != null && renderer.drawsSkinned(actor);
+            boolean asMesh = !animated && mesh != null && renderer.drawsMesh(mesh);
+            NpcFigure.Blend blend = (animated || asMesh) && mesh != null ? NpcFigure.still(mesh.ground) : NpcStage.shared.blendFor(id, feet, cameraAt);
             double heightM = NpcStage.shared.heightFor(id);
             NpcMath.Billboard billboard = heightM <= 0 ? null : NpcMath.billboard(feet, heightM, pose, model, shownTurn);
             if (blend == null || billboard == null) {
@@ -972,18 +982,34 @@ final class ArVision implements Runnable {
             double feetDepthM = ArOcclusion.cameraDepthM(feet, pose);
             NpcGround.ProjectedShadow shadow = NpcShadow.under(id, picture, feet, heightM, pose, model, shownTurn);
             double[] footShift = NpcFeet.shift(id, picture);
-            if (asMesh) {
+            if (animated || asMesh) {
                 double widthPerHeight = NpcStage.Sprite.aspect(picture);
                 float[] place = MeshLive.modelMatrix(feet, heightM, MeshLive.yawDegrees(NpcStage.shared.frontAzimuthFor(id)), lean,
                     footShift, widthPerHeight, pose);
-                figures.add(new ArGlRenderer.Figure(billboard, blend, outlined, lean, feetDepthM, ArOcclusion.cameraDepthM(head, pose),
-                    shadow, footShift, id, mesh, place, MeshLive.depthRange(feetDepthM, heightM, mesh.reach, footShift, widthPerHeight)));
+                if (animated) {
+                    long from = System.nanoTime();
+                    npcMotion.step(actor, place, pose, from);
+                    float[] world = actor.worlds();
+                    stepNanos += System.nanoTime() - from;
+                    double reach = ArNpcMath.reach(mesh != null ? mesh.reach : actor.fit.reach);
+                    figures.add(new ArGlRenderer.Figure(billboard, blend, outlined, lean, feetDepthM, ArOcclusion.cameraDepthM(head, pose),
+                        shadow, footShift, id, actor, place, MeshLive.depthRange(feetDepthM, heightM, reach, footShift, widthPerHeight), world,
+                        mesh == null ? null : mesh.textures));
+                } else {
+                    figures.add(new ArGlRenderer.Figure(billboard, blend, outlined, lean, feetDepthM, ArOcclusion.cameraDepthM(head, pose),
+                        shadow, footShift, id, mesh, place, MeshLive.depthRange(feetDepthM, heightM, mesh.reach, footShift, widthPerHeight)));
+                }
             } else {
                 figures.add(new ArGlRenderer.Figure(billboard, blend, outlined, lean, feetDepthM, ArOcclusion.cameraDepthM(head, pose),
                     shadow, footShift));
             }
         }
         renderer.keepMeshes(kept);
+        renderer.keepActors(actors);
+        npcMotion.keepOnly(actors);
+        if (stepNanos > 0) {
+            ArMeter.npcStep.add(stepNanos);
+        }
         if (outlinedId != outlinedShown) {
             outlinedShown = outlinedId;
             AppLog.debug("ar gpu outline " + (outlinedId < 0 ? "none" : "id=" + outlinedId));
@@ -994,6 +1020,12 @@ final class ArVision implements Runnable {
     // After a GL frame: which figures showed as live meshes (status) and what their draw calls cost (ar mesh line).
     private void meshesShown() {
         Set<Long> drawn = renderer.meshesDrawn();
+        Set<Long> skinned = renderer.skinnedDrawn();
+        drawn.addAll(skinned);
+        if (!skinned.isEmpty()) {
+            ArMeter.npcDraw.add(renderer.skinnedNanos());
+            ArMeter.npcCount = skinned.size();
+        }
         NpcStage.shared.meshesDrawn(drawn);
         if (renderer.meshTriangles() > 0) {
             ArMeter.mesh.add(renderer.meshNanos());
@@ -1175,6 +1207,11 @@ final class ArVision implements Runnable {
         String splatLine = ArMeter.splatLine();
         if (splatLine != null) {
             AppLog.debug(splatLine);
+        }
+        String npcLine = ArMeter.npcLine();
+        if (npcLine != null) {
+            // Also without debug logging: the frame cost of an animated figure is what the phone budget is checked by.
+            AppLog.info(npcLine);
         }
         String steadyLine = ArMeter.steadyLine();
         if (steadyLine != null) {

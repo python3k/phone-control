@@ -25,6 +25,12 @@ final class ArMeter {
     static final ArTiming splat = new ArTiming();
     static final ArTiming splatSort = new ArTiming();
     static volatile int splatCount;
+    // Animated NPCs (ArNpcMotion's steps on the AR thread, ArGlRenderer's skinned draw calls).
+    static final ArTiming npcStep = new ArTiming();
+    static final ArTiming npcDraw = new ArTiming();
+    static volatile int npcCount;
+    static volatile double npcStepMs;
+    static volatile double npcDrawMs;
     static final ArShake shake = new ArShake();
     private static final AtomicInteger shown = new AtomicInteger();
     private static final AtomicInteger frames = new AtomicInteger();
@@ -65,6 +71,8 @@ final class ArMeter {
         mesh.take();
         splat.take();
         splatSort.take();
+        npcStep.take();
+        npcDraw.take();
         shake.reset();
         shown.set(0);
         frames.set(0);
@@ -121,6 +129,24 @@ final class ArMeter {
         }
         return String.format(Locale.ROOT, "ar splat frames=%d splats=%d ms avg/max draw=%.2f/%.2f sort=%.2f/%.2f (n=%d)", draws.count, splatCount,
             draws.averageMs, draws.maxMs, sorts.averageMs, sorts.maxMs, sorts.count);
+    }
+
+    // The animated NPCs' line for the same interval: frames with one stepped, how many the latest such frame had, the
+    // time of their steps (animator: clips, layers, IK, limits, collisions, correctives) and of their skinned draw calls
+    // per frame (AR thread; the chip's own work shows in gl and the fps, repeated here from line(), which runs first, so
+    // the budget can be read without debug logging); null when none was animated.
+    static String npcLine() {
+        ArTiming.Reading steps = npcStep.take();
+        ArTiming.Reading draws = npcDraw.take();
+        if (steps.count == 0) {
+            npcStepMs = 0;
+            npcDrawMs = 0;
+            return null;
+        }
+        npcStepMs = steps.averageMs;
+        npcDrawMs = draws.averageMs;
+        return String.format(Locale.ROOT, "ar npc frames=%d animated=%d ms avg/max step=%.2f/%.2f draw=%.2f/%.2f (n=%d) fps shown=%.1f frames=%.1f gl_ms=%.1f cpu=%.0f%%",
+            steps.count, npcCount, steps.averageMs, steps.maxMs, draws.averageMs, draws.maxMs, draws.count, shownFps, frameFps, glMs, cpuPercent);
     }
 
     // The steady picture's shake line for the same interval, or null with CPU drawing (no GL frame measured).

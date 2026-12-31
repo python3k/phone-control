@@ -106,6 +106,8 @@ final class NpcCommand {
                 .put("ar_draw", ArDrawSettings.drawCode(context != null && ArDrawSettings.gpuOn(context)))
                 .put("ar_occlusion", context != null && ArDrawSettings.occlusionOn(context))
                 .put("ar_occluding", CameraService.arOccluding()).put("ar_ms_occl", ArMeter.rounded(ArMeter.occlMs))
+                .put("npc_animated", stage.animatedNow()).put("ar_ms_npc_step", ArMeter.rounded(ArMeter.npcStepMs))
+                .put("ar_ms_npc_draw", ArMeter.rounded(ArMeter.npcDrawMs))
                 .put("ar_steady", context != null && ArDrawSettings.steadyOn(context)).put("ar_steadying", CameraService.arSteadying())
                 .put("ar_shake_raw_px", ArMeter.rounded(ArMeter.shakeRawPx)).put("ar_shake_steady_px", ArMeter.rounded(ArMeter.shakeSteadyPx))
                 .put("npc_shadow", NpcGroundSettings.shadow).put("npc_feet_trim", NpcGroundSettings.feetTrim)
