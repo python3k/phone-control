@@ -97,13 +97,23 @@ final class NpcPoseGestures {
     private final int[] link;
     private final int[] limb;
     private final int[][] torso;
+    private final NpcBody body;
+    private final double[] bodyEnds;
     private final boolean[] trunk;
     private final Map<Integer, Finger> fingers = new LinkedHashMap<>();
     private Pinch pinch;
     private NpcScreen screen;
 
     NpcPoseGestures(GlbRig rig, float pixelsPerDp, Actions actions) {
+        this(rig, null, pixelsPerDp, actions);
+    }
+
+    // body: the figure's fitted capsules (NpcBodyFit), whose trunk hides what lies behind it; null or empty: capsules
+    // of TORSO_RADIUS round the trunk's bones stand in.
+    NpcPoseGestures(GlbRig rig, NpcBody body, float pixelsPerDp, Actions actions) {
         this.rig = rig;
+        this.body = body;
+        this.bodyEnds = body == null ? null : new double[body.capsules.size() * 6];
         this.actions = actions;
         this.hitPx = HIT_DP * pixelsPerDp;
         this.slopPx = SLOP_DP * pixelsPerDp;
@@ -321,7 +331,8 @@ final class NpcPoseGestures {
         return length;
     }
 
-    // The torso as capsules round its bones (the trunk below the neck), radius TORSO_RADIUS of the trunk's length.
+    // The torso as capsules round its bones (the trunk below the neck), radius TORSO_RADIUS of the trunk's length: its
+    // length sets the near-side tolerance, and it hides parts behind it when the figure has no fitted body (NpcBody).
     static final double TORSO_RADIUS = 0.25;
 
     static int[][] torso(GlbRig rig) {
@@ -342,7 +353,13 @@ final class NpcPoseGestures {
 
     // A point of part node at pixel (x, y), depth, lies behind the torso's front surface there.
     boolean hidden(NpcScreen s, int node, float x, float y, float depth) {
-        if (torso.length == 0 || trunk[node]) {
+        if (trunk[node]) {
+            return false;
+        }
+        if (body != null && !body.capsules.isEmpty()) {
+            return hiddenByBody(s, x, y, depth);
+        }
+        if (torso.length == 0) {
             return false;
         }
         double length = torsoLength(s);
@@ -350,26 +367,51 @@ final class NpcPoseGestures {
         double radiusPx = TORSO_RADIUS * length / perPixel;
         double[] toward = s.towardsViewer();
         for (int[] bone : torso) {
-            double[] a = NpcIk.position(s.world, bone[0]);
-            double[] b = NpcIk.position(s.world, bone[1]);
-            float[] pa = s.screen(a[0], a[1], a[2]);
-            float[] pb = s.screen(b[0], b[1], b[2]);
-            double vx = pb[0] - pa[0];
-            double vy = pb[1] - pa[1];
-            double l2 = vx * vx + vy * vy;
-            double t = l2 < 1e-6 ? 0 : Math.max(0, Math.min(1, ((x - pa[0]) * vx + (y - pa[1]) * vy) / l2));
-            double off = Math.hypot(pa[0] + t * vx - x, pa[1] + t * vy - y);
-            if (off >= radiusPx) {
-                continue;
-            }
-            double[] c = {a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])};
-            double out = Math.sqrt(radiusPx * radiusPx - off * off) * perPixel;
-            float front = s.screen(c[0] + toward[0] * out, c[1] + toward[1] * out, c[2] + toward[2] * out)[2];
-            if (depth > front + 1e-4) {
+            if (behind(s, x, y, depth, NpcIk.position(s.world, bone[0]), NpcIk.position(s.world, bone[1]), radiusPx, perPixel, toward)) {
                 return true;
             }
         }
         return false;
+    }
+
+    // The same against the body's own trunk capsules (pelvis, abdomen, chest), placed as the figure stands now.
+    private boolean hiddenByBody(NpcScreen s, float x, float y, float depth) {
+        body.place(s.world, bodyEnds);
+        double perPixel = s.unitsPerPixel();
+        double[] toward = s.towardsViewer();
+        for (int i = 0; i < body.capsules.size(); i++) {
+            NpcBody.Capsule capsule = body.capsules.get(i);
+            if (capsule.trunk() && behind(s, x, y, depth, i * 6, capsule.radius / perPixel, perPixel, toward)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The point (x, y) at depth lies behind the front of the capsule whose axis is at bodyEnds[at..at+5] (radius in
+    // pixels).
+    private boolean behind(NpcScreen s, float x, float y, float depth, int at, double radiusPx, double perPixel, double[] toward) {
+        double[] a = {bodyEnds[at], bodyEnds[at + 1], bodyEnds[at + 2]};
+        double[] b = {bodyEnds[at + 3], bodyEnds[at + 4], bodyEnds[at + 5]};
+        return behind(s, x, y, depth, a, b, radiusPx, perPixel, toward);
+    }
+
+    private static boolean behind(NpcScreen s, float x, float y, float depth, double[] a, double[] b, double radiusPx, double perPixel,
+                                  double[] toward) {
+        float[] pa = s.screen(a[0], a[1], a[2]);
+        float[] pb = s.screen(b[0], b[1], b[2]);
+        double vx = pb[0] - pa[0];
+        double vy = pb[1] - pa[1];
+        double l2 = vx * vx + vy * vy;
+        double t = l2 < 1e-6 ? 0 : Math.max(0, Math.min(1, ((x - pa[0]) * vx + (y - pa[1]) * vy) / l2));
+        double off = Math.hypot(pa[0] + t * vx - x, pa[1] + t * vy - y);
+        if (off >= radiusPx) {
+            return false;
+        }
+        double[] c = {a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])};
+        double out = Math.sqrt(radiusPx * radiusPx - off * off) * perPixel;
+        float front = s.screen(c[0] + toward[0] * out, c[1] + toward[1] * out, c[2] + toward[2] * out)[2];
+        return depth > front + 1e-4;
     }
 
     // ---- fingers ----

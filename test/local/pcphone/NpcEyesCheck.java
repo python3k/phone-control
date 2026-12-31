@@ -68,14 +68,34 @@ public final class NpcEyesCheck {
             null, morphs, new float[morphNames.length], new int[] {-1, -1, -1, -1, -1}, new int[5], Collections.<GlbClip>emptyList());
     }
 
+    // The materials list of a GLB's JSON chunk.
+    private static List<Object> materialsWritten(byte[] glb) {
+        int length = (glb[12] & 0xff) | (glb[13] & 0xff) << 8 | (glb[14] & 0xff) << 16 | (glb[15] & 0xff) << 24;
+        Map<?, ?> json = (Map<?, ?>) JsonText.parse(new String(glb, 20, length, StandardCharsets.UTF_8).trim());
+        Object materials = json.get("materials");
+        return materials instanceof List ? new ArrayList<>((List<?>) materials) : new ArrayList<>();
+    }
+
     private static void alpha() throws IOException {
         expect("alpha: glTF words", "2 1 0 0", GlbModel.alphaMode("BLEND") + " " + GlbModel.alphaMode("MASK") + " " + GlbModel.alphaMode("OPAQUE") + " "
             + GlbModel.alphaMode(null));
         if (Files.exists(RILEY)) {
             byte[] bytes = Files.readAllBytes(RILEY);
             GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb;
-            expect("alpha: Riley's eyelashes blend, her eyes are opaque", "2 0", model.materials.get(2).alphaMode + " " + model.materials.get(3).alphaMode);
-            expect("alpha: the default cutoff", "0.5", String.valueOf(model.materials.get(3).alphaCutoff));
+            // Each material's alpha mode and cutoff as the file itself writes them (the eyes' material changes with the model).
+            List<Object> written = materialsWritten(bytes);
+            expect("alpha: every material read", written.size(), model.materials.size());
+            int lashes = -1;
+            for (int i = 0; i < written.size() && i < model.materials.size(); i++) {
+                Map<?, ?> m = (Map<?, ?>) written.get(i);
+                expect("alpha: material " + m.get("name") + " as written", GlbModel.alphaMode(m.get("alphaMode")), model.materials.get(i).alphaMode);
+                double cutoff = m.get("alphaCutoff") instanceof Double ? (Double) m.get("alphaCutoff") : 0.5;
+                expect("alpha: material " + m.get("name") + " cutoff as written (0.5 by default)", (float) cutoff, model.materials.get(i).alphaCutoff);
+                if (String.valueOf(m.get("name")).toLowerCase(Locale.ROOT).contains("lash")) {
+                    lashes = i;
+                }
+            }
+            expect("alpha: Riley's eyelashes blend", GlbModel.ALPHA_BLEND, lashes < 0 ? -1 : model.materials.get(lashes).alphaMode);
         }
         // A perspective camera looking down -z: the group at z = -5 is farther than the one at z = -1.
         float n = 0.1f;

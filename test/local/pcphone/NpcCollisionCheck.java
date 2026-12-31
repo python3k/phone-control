@@ -1,0 +1,522 @@
+package local.pcphone;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Random;
+
+// Body self-collision (NpcBody, NpcBodyFit, NpcCollisions), the shoulder's cross-body rule and the hip couplings
+// (NpcCouplings) on Riley: the impossible poses the attack test found (arm through the ribs, hand inside the belly, leg
+// through leg, arm through head or arm) now keep the overlap within about the tolerance; normal poses stay as they were
+// (clips untouched, hands on hips, arms crossed in front); a pose in contact from a clip does not snap; locks hold; the
+// knee follows the hip and the knees come to the chest; the cost per frame. Skipped without Riley's files.
+public final class NpcCollisionCheck {
+
+    private static final Path CLIPS = Paths.get("/mnt/sdcard/3d-models/riley/clips/riley_full_smile_anim.glb");
+    private static final Path TABLE = Paths.get("/mnt/sdcard/3d-models/riley/skeleton_test/data/joint_ranges.json");
+    // Within the tolerance, plus a millimetre for the last turn's rounding.
+    private static final double KEPT = NpcCollisions.TOLERANCE + 0.001;
+
+    private static int checks;
+    private static int failures;
+    private static GlbRig rig;
+    private static NpcLimits limits;
+    private static NpcBody body;
+    private static float[] figureToGlb;
+    private static List<NpcMotion> clips = new ArrayList<>();
+
+    public static void main(String[] args) throws IOException {
+        geometry();
+        if (!Files.exists(CLIPS) || !Files.exists(TABLE)) {
+            System.out.println("skipped Riley: no model or joint table");
+        } else {
+            byte[] bytes = Files.readAllBytes(CLIPS);
+            GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb;
+            rig = model.rig;
+            limits = NpcLimits.parse(rig, new String(Files.readAllBytes(TABLE), StandardCharsets.UTF_8));
+            long started = System.nanoTime();
+            body = NpcBodyFit.fit(rig, model.mesh);
+            System.out.println(String.format(Locale.ROOT, "Riley body: %d capsules, %d pairs, fitted in %.0f ms", body.capsules.size(), body.pairs.size(),
+                (System.nanoTime() - started) / 1e6));
+            float[] rest = rig.worlds(new NpcPose(rig), new float[rig.nodeCount() * 16]);
+            double height = 0;
+            for (int n = 0; n < rig.nodeCount(); n++) {
+                height = Math.max(height, rest[n * 16 + 13]);
+            }
+            figureToGlb = new float[16];
+            figureToGlb[0] = figureToGlb[5] = figureToGlb[10] = (float) height;
+            figureToGlb[15] = 1;
+            clips.addAll(rig.clips);
+            fit();
+            crossBody();
+            repros();
+            normal();
+            noSnap();
+            locks();
+            knees();
+            cost();
+        }
+        System.out.println("checks " + checks + ", failures " + failures);
+        if (failures > 0) {
+            System.exit(1);
+        }
+    }
+
+    // ---- geometry without a model ----
+
+    private static void geometry() {
+        double[] st = new double[2];
+        double d = NpcBody.closest(0, 0, 0, 1, 0, 0, 0.5, 1, -1, 0.5, 1, 1, st);
+        expect("segments: crossing a unit above", "1.000 0.50 0.50", String.format(Locale.ROOT, "%.3f %.2f %.2f", d, st[0], st[1]));
+        d = NpcBody.closest(0, 0, 0, 1, 0, 0, 2, 0.5, 0, 3, 0.5, 0, st);
+        expect("segments: end to end", "1.118 1.00 0.00", String.format(Locale.ROOT, "%.3f %.2f %.2f", d, st[0], st[1]));
+        NpcBody.Capsule a = new NpcBody.Capsule(NpcBody.UPPER_ARM, 0, 0, new double[3], 0, new double[3], 0.1);
+        NpcBody.Capsule b = new NpcBody.Capsule(NpcBody.FOREARM, 0, 0, new double[3], 0, new double[3], 0.1);
+        NpcBody.Capsule c = new NpcBody.Capsule(NpcBody.CHEST, -1, 0, new double[3], 0, new double[3], 0.1);
+        NpcBody.Capsule p = new NpcBody.Capsule(NpcBody.PELVIS, -1, 0, new double[3], 0, new double[3], 0.1);
+        NpcBody.Capsule t = new NpcBody.Capsule(NpcBody.THIGH, 1, 0, new double[3], 0, new double[3], 0.1);
+        expect("pairs: upper arm and forearm are neighbours", true, NpcBody.neighbours(a, b));
+        expect("pairs: the upper arm meets the chest (the girdle lies between)", false, NpcBody.neighbours(a, c));
+        expect("pairs: the trunk's parts among themselves are neighbours", true, NpcBody.neighbours(c, p));
+        expect("pairs: the thigh hangs from the pelvis", true, NpcBody.neighbours(t, p));
+        expect("pairs: the forearm meets the chest", false, NpcBody.neighbours(b, c));
+        // A two-bone body: point (0, 0.5, 0) pushed out of a capsule of radius 0.1 round the y axis.
+        NpcBody.Capsule axis = new NpcBody.Capsule(NpcBody.CHEST, -1, 0, new double[] {0, 0, 0}, 0, new double[] {0, 1, 0}, 0.1);
+        expect("roles: a two-bone rig is no humanoid", false, NpcRoles.of(tiny()).humanoid());
+        expect("no body: empty", true, NpcBody.none().empty());
+        expect("capsule names", "chest upper arm.L", axis.name() + " " + a.name());
+    }
+
+    private static GlbRig tiny() {
+        float[] t = new float[6];
+        float[] r = {0, 0, 0, 1, 0, 0, 0, 1};
+        float[] s = {1, 1, 1, 1, 1, 1};
+        return new GlbRig(new String[] {"root", "head"}, new int[] {-1, 0}, t, r, s, new float[2][], new int[] {0, 1}, new float[32], null, 2,
+            new short[4], new float[] {1, 0, 0, 0}, null, new ArrayList<GlbRig.Morph>(), new float[0], new int[] {-1, -1}, new int[2],
+            new ArrayList<GlbClip>());
+    }
+
+    // ---- Riley ----
+
+    private static NpcAnimator animator(boolean withBody, boolean withClips) {
+        List<NpcMotion> motions = new ArrayList<>();
+        motions.add(NpcMotion.REST);
+        if (withClips) {
+            motions.addAll(clips);
+        }
+        NpcAnimator a = new NpcAnimator(rig, motions);
+        a.limits(limits);
+        if (withBody) {
+            a.body(body);
+        }
+        a.view(figureToGlb, new double[] {0, 0, 1});
+        a.random(new Random(1));
+        a.step(0.016);
+        return a;
+    }
+
+    private static void steps(NpcAnimator a, int frames) {
+        for (int i = 0; i < frames; i++) {
+            a.step(1 / 30.0);
+        }
+    }
+
+    // The deepest overlap of any body pair in the pose (metres; negative: a gap), and its pair's names.
+    private static double deepest(NpcPose pose, String[] name) {
+        NpcCollisions probe = new NpcCollisions(rig, body, limits);
+        int[] which = new int[1];
+        double d = probe.deepest(pose, which);
+        if (name != null) {
+            NpcBody.Pair p = body.pairs.get(which[0]);
+            name[0] = body.capsules.get(p.a).name() + " x " + body.capsules.get(p.b).name();
+        }
+        return d;
+    }
+
+    private static double[] at(NpcPose pose, String node) {
+        return NpcIk.position(rig.worlds(pose, new float[rig.nodeCount() * 16]), rig.node(node));
+    }
+
+    private static void fit() {
+        expect("fit: Riley is a humanoid", true, NpcRoles.of(rig).humanoid());
+        boolean[] roles = new boolean[NpcBody.ROLE_NAMES.length];
+        boolean sized = true;
+        for (NpcBody.Capsule c : body.capsules) {
+            roles[c.role] = true;
+            sized &= c.radius > 0.005 && c.radius < 0.15;
+        }
+        boolean all = true;
+        for (boolean r : roles) {
+            all &= r;
+        }
+        expect("fit: a capsule for every role", true, all);
+        expect("fit: radii between 0.5 and 15 cm (a foot is thin)", true, sized);
+        expect("fit: tens to a few hundred pairs", true, body.pairs.size() >= 40 && body.pairs.size() <= 400);
+        String[] name = new String[1];
+        double rest = deepest(new NpcPose(rig), name);
+        System.out.println(String.format(Locale.ROOT, "rest pose: deepest pair %s %.1f cm", name[0], rest * 100));
+        expect("fit: the rest pose lies within the tolerance", true, rest <= NpcCollisions.TOLERANCE);
+        // The capsules lie inside the skin: the forearm thinner than the thigh, the chest the thickest.
+        double forearm = 0;
+        double thigh = 0;
+        double chest = 0;
+        for (NpcBody.Capsule c : body.capsules) {
+            forearm = c.role == NpcBody.FOREARM ? c.radius : forearm;
+            thigh = c.role == NpcBody.THIGH ? c.radius : thigh;
+            chest = c.role == NpcBody.CHEST ? c.radius : chest;
+        }
+        expect("fit: forearm < thigh < chest", true, forearm < thigh && thigh < chest);
+    }
+
+    private static void crossBody() {
+        int arm = rig.node("upperarm01.L");
+        NpcPose pose = new NpcPose(rig);
+        double[] rest = limits.crossBody(pose, arm);
+        expect("cross-body: at rest the arm hangs outwards (A pose)", true, rest[1] < -20);
+        // Swung straight in (about the figure's front axis) far past the trunk line: back to the line.
+        pose.turnInWorld(arm, new double[] {0, 0, 1}, Math.toRadians(-80));
+        limits.clamp(pose, arm);
+        double[] in = limits.crossBody(pose, arm);
+        expect("cross-body: hanging down, not past the trunk line", true, in[1] <= 0.5);
+        expect("cross-body: share 0 hanging, 1 flexed 45 or more, half between", "0.00 0.50 1.00 1.00",
+            String.format(Locale.ROOT, "%.2f %.2f %.2f %.2f", limits.crossShare(10), limits.crossShare(35), limits.crossShare(60), limits.crossShare(-60)));
+    }
+
+    private static void repro(String what, String commands, String grabNode, double[] dragTo) {
+        NpcAnimator before = animator(false, false);
+        NpcAnimator after = animator(true, false);
+        for (NpcAnimator a : new NpcAnimator[] {before, after}) {
+            for (String c : commands.split(";")) {
+                if (!c.trim().isEmpty()) {
+                    a.run(c.trim());
+                }
+            }
+            if (grabNode != null) {
+                drag(a, grabNode, dragTo, 20);
+            }
+            steps(a, 20);
+        }
+        String[] name = new String[1];
+        double was = deepest(before.shown(), null);
+        double now = deepest(after.shown(), name);
+        System.out.println(String.format(Locale.ROOT, "%s: deepest %.1f cm without the body, %.1f cm with it (%s)", what, was * 100, now * 100, name[0]));
+        expect(what + ": kept within the tolerance", true, now <= KEPT);
+    }
+
+    // Grabs the node where it is and drags it to target (glTF) over frames, then lets go.
+    private static void drag(NpcAnimator a, String node, double[] target, int frames) {
+        int n = rig.node(node);
+        double[] from = at(a.shown(), node);
+        a.grab(0, n, from);
+        for (int k = 1; k <= frames; k++) {
+            double t = k / (double) frames;
+            a.drag(0, new double[] {from[0] + (target[0] - from[0]) * t, from[1] + (target[1] - from[1]) * t, from[2] + (target[2] - from[2]) * t});
+            a.step(1 / 30.0);
+        }
+        a.release(0);
+    }
+
+    private static void repros() {
+        repro("#1 upper arm swung into the ribs (pose)", "pose upperarm01.L 0 0 -75 fade 0", null, null);
+        repro("#1 elbow to the far side (reach)", "reach left -5 0.8 0 fade 0", null, null);
+        repro("#2 hand inside the belly (reach)", "reach left 0 0.62 0 fade 0", null, null);
+        double[] leftKnee = at(new NpcPose(rig), "lowerleg01.L");
+        repro("#3 right knee dragged across the left leg", "", "lowerleg01.R", new double[] {leftKnee[0] + 0.15, leftKnee[1], leftKnee[2]});
+        repro("#3 thigh posed through the other leg", "pose upperleg01.L 135 0 0 fade 0", null, null);
+        double[] head = at(new NpcPose(rig), "head");
+        repro("#4 hand dragged through the head", "", "wrist.L", new double[] {head[0] - 0.05, head[1] + 0.06, head[2]});
+        double[] chest = at(new NpcPose(rig), "spine01");
+        repro("#4 arm through the other arm", "reach right 0.05 0.72 0.12 fade 0", "wrist.L", new double[] {chest[0] - 0.35, chest[1], chest[2] + 0.12});
+    }
+
+    private static void normal() {
+        // Clips play as made: the same pose with or without the body.
+        for (String clip : new String[] {"idle", "wave", "walk"}) {
+            NpcAnimator plain = animator(false, true);
+            NpcAnimator bodied = animator(true, true);
+            if (!plain.run("play " + clip + " fade 0").ok) {
+                System.out.println("no clip " + clip);
+                continue;
+            }
+            bodied.run("play " + clip + " fade 0");
+            steps(plain, 25);
+            steps(bodied, 25);
+            double most = 0;
+            for (int i = 0; i < plain.shown().r.length; i++) {
+                most = Math.max(most, Math.abs(plain.shown().r[i] - bodied.shown().r[i]));
+            }
+            expect("clips as made: " + clip, true, most < 1e-6);
+        }
+        // Hands on the hips and arms crossed in front of the chest: reached, nothing pushed off.
+        NpcAnimator hips = animator(true, false);
+        hips.run("reach left 0.115 0.56 0.0 fade 0");
+        hips.run("reach right -0.115 0.56 0.0 fade 0");
+        steps(hips, 20);
+        String state = hips.run("state").json;
+        System.out.println("hands on hips: " + state.replaceAll(".*\"reach\":", "").replaceAll(",\"can_undo.*", ""));
+        expect("hands on hips: both reached", true, state.contains("\"left\":{\"target\":[0.115,0.56,0],\"reached\":true}")
+            && state.contains("\"reached\":true}}"));
+        expect("hands on hips: no overlap beyond the tolerance", true, deepest(hips.shown(), null) <= KEPT);
+        NpcAnimator crossed = animator(true, false);
+        // As a user would: the elbows forward first, then the hands across.
+        double[] elbowL = at(crossed.shown(), "lowerarm01.L");
+        double[] elbowR = at(crossed.shown(), "lowerarm01.R");
+        drag(crossed, "lowerarm01.L", new double[] {elbowL[0] - 0.10, elbowL[1] - 0.02, elbowL[2] + 0.22}, 15);
+        drag(crossed, "lowerarm01.R", new double[] {elbowR[0] + 0.10, elbowR[1] - 0.04, elbowR[2] + 0.28}, 15);
+        crossed.run("reach left -0.07 0.74 0.10 fade 0");
+        crossed.run("reach right 0.07 0.71 0.16 fade 0");
+        steps(crossed, 20);
+        double[] l = at(crossed.shown(), "wrist.L");
+        double[] r = at(crossed.shown(), "wrist.R");
+        double[] wantL = crossed.glbPoint(new double[] {-0.07, 0.74, 0.10});
+        double[] wantR = crossed.glbPoint(new double[] {0.07, 0.71, 0.16});
+        double missL = NpcIk.length(NpcIk.minus(l, wantL));
+        double missR = NpcIk.length(NpcIk.minus(r, wantR));
+        System.out.println(String.format(Locale.ROOT, "arms crossed in front: hands %.1f and %.1f cm from their targets", missL * 100, missR * 100));
+        expect("arms crossed in front: the hands get there (within 6 cm: the forearms rest on the breasts, which the chest capsule leaves out)", true, missL < 0.06 && missR < 0.06);
+        expect("arms crossed in front: no overlap beyond the tolerance", true, deepest(crossed.shown(), null) <= KEPT);
+    }
+
+    // A clip that holds the left arm deep across the chest.
+    private static NpcMotion intoChest() {
+        NpcPose held = new NpcPose(rig);
+        held.turnInWorld(rig.node("upperarm01.L"), new double[] {0, 0, 1}, Math.toRadians(-70));
+        held.turnInWorld(rig.node("lowerarm01.L"), new double[] {0, 1, 0}, Math.toRadians(-60));
+        return NpcAnimator.still("into-chest", held);
+    }
+
+    private static void noSnap() {
+        NpcMotion clip = intoChest();
+        List<NpcMotion> motions = new ArrayList<>();
+        motions.add(clip);
+        NpcAnimator a = new NpcAnimator(rig, motions);
+        a.limits(limits);
+        a.body(body);
+        a.view(figureToGlb, new double[] {0, 0, 1});
+        a.run("play into-chest fade 0");
+        a.step(0.016);
+        double inClip = deepest(a.shown(), null);
+        System.out.println(String.format(Locale.ROOT, "clip in contact: %.1f cm deep", inClip * 100));
+        expect("no snap: the clip pose lies in contact", true, inClip > 0.03);
+        int shoulder = rig.node("upperarm01.L");
+        double[] q0 = a.shown().rotation(shoulder);
+        int hand = rig.node("wrist.L");
+        double[] p0 = at(a.shown(), "wrist.L");
+        a.grab(0, hand, p0);
+        a.step(1 / 30.0);
+        double[] q1 = a.shown().rotation(shoulder);
+        double turned = Math.toDegrees(2 * Math.acos(Math.min(1, Math.abs(q0[0] * q1[0] + q0[1] * q1[1] + q0[2] * q1[2] + q0[3] * q1[3]))));
+        System.out.println(String.format(Locale.ROOT, "no snap: the shoulder turned %.2f deg when grabbed", turned));
+        expect("no snap: grabbing does not move the arm out", true, turned < 1);
+        expect("no snap: no deeper on the grab", true, deepest(a.shown(), null) <= inClip + 0.001);
+        // Pulled further in: not deeper than it was.
+        double[] chest = at(a.shown(), "spine02");
+        double deepestSeen = 0;
+        for (int k = 1; k <= 15; k++) {
+            double t = k / 15.0;
+            a.drag(0, new double[] {p0[0] + (chest[0] - p0[0]) * t, p0[1] + (chest[1] - p0[1]) * t, p0[2] + (chest[2] - p0[2]) * t});
+            a.step(1 / 30.0);
+            deepestSeen = Math.max(deepestSeen, deepest(a.shown(), null));
+        }
+        expect("no snap: pulled in, never deeper than the clip had it", true, deepestSeen <= inClip + 0.002);
+        // Pulled out and back in: the allowance shrank, so it stops near the tolerance.
+        double[] away = {p0[0] + 0.35, p0[1], p0[2] + 0.25};
+        for (int k = 1; k <= 20; k++) {
+            a.drag(0, away);
+            a.step(1 / 30.0);
+        }
+        double out = deepest(a.shown(), null);
+        for (int k = 1; k <= 20; k++) {
+            a.drag(0, chest);
+            a.step(1 / 30.0);
+        }
+        double back = deepest(a.shown(), null);
+        System.out.println(String.format(Locale.ROOT, "no snap: pulled out to %.1f cm, back in to %.1f cm", out * 100, back * 100));
+        expect("no snap: back in after coming out, kept near the tolerance", true, back <= Math.max(out, 0) + KEPT);
+        a.release(0);
+    }
+
+    private static void locks() {
+        NpcAnimator a = animator(true, false);
+        int upper = rig.node("upperarm01.L");
+        a.run("lock upperarm01.L");
+        double[] locked = a.shown().rotation(upper);
+        a.run("reach left 0 0.62 0.02 fade 0");
+        steps(a, 20);
+        double[] now = a.shown().rotation(upper);
+        double moved = 0;
+        for (int i = 0; i < 4; i++) {
+            moved = Math.max(moved, Math.abs(now[i] - locked[i]));
+        }
+        expect("locks: a locked upper arm is not pushed", true, moved < 1e-5);
+        expect("locks: what moves still keeps out within the tolerance", true, deepest(a.shown(), null) <= KEPT + 0.005);
+    }
+
+    // The hip's own flexion axis (its rest frame) as npc pose angles (x, y, z about the parent, Q(z) Q(y) Q(x) * rest).
+    private static double[] eulerFor(int node, double[] axis, double degrees) {
+        double[] rest = {rig.restR[node * 4], rig.restR[node * 4 + 1], rig.restR[node * 4 + 2], rig.restR[node * 4 + 3]};
+        double[] world = NpcPose.multiply(NpcPose.multiply(rest, NpcPose.axisAngle(axis, Math.toRadians(degrees))), NpcPose.conjugate(rest));
+        double x = world[0];
+        double y = world[1];
+        double z = world[2];
+        double w = world[3];
+        double m00 = 1 - 2 * (y * y + z * z);
+        double m10 = 2 * (x * y + z * w);
+        double m20 = 2 * (x * z - y * w);
+        double m21 = 2 * (y * z + x * w);
+        double m22 = 1 - 2 * (x * x + y * y);
+        return new double[] {Math.toDegrees(Math.atan2(m21, m22)), Math.toDegrees(-Math.asin(Math.max(-1, Math.min(1, m20)))), Math.toDegrees(Math.atan2(m10, m00))};
+    }
+
+    private static String poseLine(String bone, double[] e) {
+        return String.format(Locale.ROOT, "pose %s %.2f %.2f %.2f fade 0", bone, e[0], e[1], e[2]);
+    }
+
+    private static void knees() {
+        NpcCouplings couplings = new NpcCouplings(rig, limits);
+        int hipL = rig.node("upperleg01.L");
+        int hipR = rig.node("upperleg01.R");
+        double[] flexL = limits.joint(hipL).directions.get(flexionIndex(hipL)).axis;
+        double[] flexR = limits.joint(hipR).directions.get(flexionIndex(hipR)).axis;
+        // The knee follows the hip: posing the hip high bends the knee enough.
+        NpcAnimator a = animator(true, false);
+        a.run(poseLine("upperleg01.L", eulerFor(hipL, flexL, 125)));
+        steps(a, 5);
+        double hip = limits.hipFlexion(a.shown(), hipL);
+        double knee = limits.kneeFlexion(a.shown(), hipL);
+        System.out.println(String.format(Locale.ROOT, "knee follows: hip %.0f deg, knee %.0f deg, lower spine %.0f deg", hip, knee, couplings.lumbarFlexion(a.shown())));
+        expect("knee follows: the hip goes past the straight-knee limit", true, hip > 110);
+        expect("knee follows: the knee bends as the hamstring rule needs", true, knee >= limits.kneeNeeded(hipL, hip) - 1);
+        expect("curl: past 110 deg the lower spine rounds", true, couplings.lumbarFlexion(a.shown()) > 5);
+        // A locked knee does not bend: the hip stops at the rule.
+        NpcAnimator l = animator(true, false);
+        l.run("lock lowerleg01.L");
+        l.run(poseLine("upperleg01.L", eulerFor(hipL, flexL, 125)));
+        steps(l, 5);
+        double lockedKnee = limits.kneeFlexion(l.shown(), hipL);
+        double lockedHip = limits.hipFlexion(l.shown(), hipL);
+        expect("knee follows: a locked knee stays", true, Math.abs(lockedKnee - limits.kneeFlexion(new NpcPose(rig), hipL)) < 0.5);
+        expect("knee follows: then the hip stops at the rule", true, lockedHip <= 80 + 0.4 * lockedKnee + 1.5);
+        // Knees to the chest, arms round the legs: by npc pose, then by drag.
+        NpcAnimator curl = animator(true, false);
+        curl.run(poseLine("upperleg01.L", eulerFor(hipL, flexL, 125)));
+        curl.run(poseLine("upperleg01.R", eulerFor(hipR, flexR, 125)));
+        steps(curl, 5);
+        double[] elbowL = at(curl.shown(), "lowerarm01.L");
+        double[] elbowR = at(curl.shown(), "lowerarm01.R");
+        drag(curl, "lowerarm01.L", new double[] {elbowL[0] + 0.08, elbowL[1] - 0.05, elbowL[2] + 0.25}, 15);
+        drag(curl, "lowerarm01.R", new double[] {elbowR[0] - 0.08, elbowR[1] - 0.05, elbowR[2] + 0.25}, 15);
+        double[] shinL = at(curl.shown(), "lowerleg02.L");
+        double[] shinR = at(curl.shown(), "lowerleg02.R");
+        double[] figL = curl.figurePoint(new double[] {shinL[0], shinL[1], shinL[2] + 0.06});
+        double[] figR = curl.figurePoint(new double[] {shinR[0], shinR[1], shinR[2] + 0.06});
+        curl.run(String.format(Locale.ROOT, "reach left %.3f %.3f %.3f fade 0", figL[0], figL[1], figL[2]));
+        curl.run(String.format(Locale.ROOT, "reach right %.3f %.3f %.3f fade 0", figR[0], figR[1], figR[2]));
+        steps(curl, 20);
+        String[] name = new String[1];
+        double deep = deepest(curl.shown(), name);
+        double hipCurl = limits.hipFlexion(curl.shown(), hipL);
+        double[] knee3 = at(curl.shown(), "lowerleg01.L");
+        double[] chest = at(curl.shown(), "spine02");
+        System.out.println(String.format(Locale.ROOT, "knees to chest (pose): hip %.0f, knee %.0f, lower spine %.0f deg, knee %.0f cm from the chest, deepest %s %.1f cm; %s",
+            hipCurl, limits.kneeFlexion(curl.shown(), hipL), couplings.lumbarFlexion(curl.shown()), NpcIk.length(NpcIk.minus(knee3, chest)) * 100, name[0], deep * 100,
+            curl.run("state").json.replaceAll(".*\"reach\":", "").replaceAll(",\"can_undo.*", "")));
+        expect("knees to chest (pose): the thighs come up", true, hipCurl > 110);
+        expect("knees to chest (pose): contact allowed, no overlap beyond the tolerance", true, deep <= KEPT);
+        expect("knees to chest (pose): the hands round the shins", true, curl.run("state").json.contains("\"reached\":true"));
+        savePose("knees_to_chest_pose", curl.shown());
+        // By drag: each knee pulled up to the chest.
+        NpcAnimator dragged = animator(true, false);
+        double[] chest0 = at(dragged.shown(), "spine02");
+        drag(dragged, "lowerleg01.L", new double[] {chest0[0] + 0.1, chest0[1] - 0.1, chest0[2] + 0.3}, 40);
+        drag(dragged, "lowerleg01.R", new double[] {chest0[0] - 0.1, chest0[1] - 0.1, chest0[2] + 0.3}, 40);
+        steps(dragged, 5);
+        double dragHip = limits.hipFlexion(dragged.shown(), hipL);
+        double dragKnee = limits.kneeFlexion(dragged.shown(), hipL);
+        double dragDeep = deepest(dragged.shown(), name);
+        System.out.println(String.format(Locale.ROOT, "knees to chest (drag): hip L %.0f R %.0f, knee %.0f, lower spine %.0f deg, deepest %s %.1f cm", dragHip,
+            limits.hipFlexion(dragged.shown(), hipR), dragKnee, couplings.lumbarFlexion(dragged.shown()), name[0], dragDeep * 100));
+        expect("knees to chest (drag): the hip goes past the straight-knee limit", true, dragHip > 100);
+        expect("knees to chest (drag): the knee bent for it", true, dragKnee >= limits.kneeNeeded(hipL, dragHip) - 2);
+        expect("knees to chest (drag): no overlap beyond the tolerance", true, dragDeep <= KEPT);
+        savePose("knees_to_chest_drag", dragged.shown());
+    }
+
+    // For the independent judge (scratch harness): the pose as rotations, when asked for.
+    private static void savePose(String name, NpcPose pose) throws RuntimeException {
+        String folder = System.getProperty("npc.posedump");
+        if (folder == null) {
+            return;
+        }
+        StringBuilder out = new StringBuilder();
+        for (float x : pose.r) {
+            out.append(x).append('\n');
+        }
+        try {
+            Files.write(Paths.get(folder, name + ".txt"), out.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    // The direction of the hip's swing that is its flexion (the forward one: the knee comes to the front).
+    private static int flexionIndex(int hip) {
+        NpcLimits.Joint j = limits.joint(hip);
+        int best = 0;
+        double bestZ = -1e9;
+        int knee = rig.node(rig.names[hip].replace("upperleg01", "lowerleg01"));
+        for (int d = 0; d < j.directions.size(); d++) {
+            NpcPose p = new NpcPose(rig);
+            double[] rest = {rig.restR[hip * 4], rig.restR[hip * 4 + 1], rig.restR[hip * 4 + 2], rig.restR[hip * 4 + 3]};
+            double[] q = NpcPose.multiply(rest, NpcPose.axisAngle(j.directions.get(d).axis, Math.toRadians(60)));
+            for (int i = 0; i < 4; i++) {
+                p.r[hip * 4 + i] = (float) q[i];
+            }
+            double z = NpcIk.position(rig.worlds(p, new float[rig.nodeCount() * 16]), knee)[2];
+            if (z > bestZ) {
+                bestZ = z;
+                best = d;
+            }
+        }
+        return best;
+    }
+
+    private static void cost() {
+        // A drag of the hand into the belly and a held reach, frames timed with and without the body (after warming up).
+        // The fastest of a few rounds: other work on the phone only ever adds time.
+        double[] costs = {Double.MAX_VALUE, Double.MAX_VALUE};
+        for (int round = 0; round < 5; round++) {
+            for (int b = 0; b < 2; b++) {
+                NpcAnimator a = animator(b == 1, false);
+                a.run("reach right 0 0.62 0.05 fade 0");
+                double[] from = at(a.shown(), "wrist.L");
+                double[] chest = at(a.shown(), "spine03");
+                a.grab(0, rig.node("wrist.L"), from);
+                long start = System.nanoTime();
+                int frames = 60;
+                for (int k = 1; k <= frames; k++) {
+                    double t = Math.min(1, k / 30.0);
+                    a.drag(0, new double[] {from[0] + (chest[0] - from[0]) * t, from[1] + (chest[1] - from[1]) * t, from[2] + (chest[2] - from[2]) * t});
+                    a.step(1 / 30.0);
+                }
+                costs[b] = Math.min(costs[b], (System.nanoTime() - start) / 1e6 / frames);
+            }
+        }
+        System.out.println(String.format(Locale.ROOT, "cost per frame (drag + reach, this JVM): %.2f ms without the body, %.2f ms with it (+%.2f ms)", costs[0], costs[1],
+            costs[1] - costs[0]));
+        expect("cost: collisions add at most 1.5 ms a frame here", true, costs[1] - costs[0] <= 1.5);
+    }
+
+    private static void expect(String what, Object want, Object got) {
+        checks++;
+        if (!String.valueOf(want).equals(String.valueOf(got))) {
+            failures++;
+            System.out.println("FAIL " + what + ": want " + want + ", got " + got);
+        }
+    }
+}

@@ -310,7 +310,9 @@ public final class NpcApiCheck {
         expect("Riley limits: the rest pose is within the limits", 0, restMoved);
         NpcCorrectives drivers = NpcCorrectives.parse(rig, new String(Files.readAllBytes(DATA.resolve("corrective_drivers.json")), StandardCharsets.UTF_8));
         System.out.println(String.format(Locale.ROOT, "Riley correctives: %d used, %d skipped (morphs this file lacks)", drivers.count(), drivers.skipped));
-        expect("Riley correctives: all drivers read", 16, drivers.count() + drivers.skipped);
+        String driverText = new String(Files.readAllBytes(DATA.resolve("corrective_drivers.json")), StandardCharsets.UTF_8);
+        Object driverList = ((Map<?, ?>) JsonText.parse(driverText.trim())).get("drivers");
+        expect("Riley correctives: every driver in the file read", driverList instanceof List ? ((List<?>) driverList).size() : -1, drivers.count() + drivers.skipped);
         List<NpcMotion> motions = new ArrayList<>(Arrays.asList(new NpcTestMotion(rig), NpcMotion.REST));
         NpcAnimator a = new NpcAnimator(rig, motions);
         a.limits(limits);

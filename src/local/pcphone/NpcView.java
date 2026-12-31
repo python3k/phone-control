@@ -177,6 +177,10 @@ final class NpcView extends GLSurfaceView {
             motions.add(NpcMotion.REST);
             NpcAnimator animator = new NpcAnimator(model.rig, motions);
             NpcAnimCommand.prepare(app, hash, animator);
+            long bodyStarted = SystemClock.elapsedRealtime();
+            NpcBody body = NpcBodyFit.fit(model.rig, model.mesh);
+            animator.body(body);
+            AppLog.info("npc body capsules=" + body.capsules.size() + " pairs=" + body.pairs.size() + " fit_ms=" + (SystemClock.elapsedRealtime() - bodyStarted));
             Bitmap[] pictures = new Bitmap[model.images.size()];
             int maxPx = Math.min(FigureTextureSettings.maxPx, 4096);
             for (int i = 0; i < pictures.length; i++) {

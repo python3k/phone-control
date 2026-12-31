@@ -73,6 +73,13 @@ final class NpcLimits {
         double base = 80;
         double perKnee = 0.4;
         double cap = 125;
+        // The cross-body rule on a shoulder (armSide: +1 the arm hangs to +x, -1 to -x, 0 no rule): how far (degrees) the
+        // humerus may point past the trunk line towards the middle when flexed or extended enough, its direction in its own
+        // frame, and its parent's rest turn in the world.
+        int armSide;
+        double crossMax;
+        double[] bone;
+        double[] parentRest;
 
         Joint(boolean free, double[] along) {
             this.free = free;
@@ -405,9 +412,104 @@ final class NpcLimits {
         return joint;
     }
 
+    // The cross-body rule (by role, from the table's shoulder rows; user-approved 2026-12-31): the humerus may point past
+    // the trunk line towards the middle (anatomical adduction beyond 0) only when the arm is flexed forward (or extended
+    // back) at least CROSS_FROM_DEG, fully from CROSS_FULL_DEG on, like the hamstring rule; hanging down it stops at the
+    // trunk line, so it cannot swing straight into the ribs. Measured with the parent at rest (glTF: +y up, +z front),
+    // as far as the adduction row's own range allows past the line. A table rule "shoulder_cross_body" may set from_deg
+    // and full_deg.
+    static final double CROSS_FROM_DEG = 25;
+    static final double CROSS_FULL_DEG = 45;
+    private double crossFrom = CROSS_FROM_DEG;
+    private double crossFull = CROSS_FULL_DEG;
+
+    @SuppressWarnings("unchecked")
+    private void crossBody(List<Map<String, Object>> rowList, List<Map<String, Object>> rules) {
+        for (Map<String, Object> rule : rules) {
+            if ("shoulder_cross_body".equals(rule.get("rule"))) {
+                crossFrom = rule.get("from_deg") instanceof Double ? (Double) rule.get("from_deg") : crossFrom;
+                crossFull = rule.get("full_deg") instanceof Double ? (Double) rule.get("full_deg") : crossFull;
+            }
+        }
+        NpcPose rest = new NpcPose(rig);
+        float[] world = rig.worlds(rest, new float[rig.nodeCount() * 16]);
+        for (Map<String, Object> row : rowList) {
+            Map<String, Object> axes = (Map<String, Object>) row.get("axes");
+            double[] range = pair(row.get("range_deg"));
+            if (!"shoulder".equals(row.get("joint")) || !"adduction".equals(row.get("motion")) || axes.size() != 1 || range == null) {
+                continue;
+            }
+            int node = rig.node(axes.keySet().iterator().next());
+            int parent = node < 0 ? -1 : rig.parents[node];
+            int child = -1;
+            for (int n = 0; n < rig.nodeCount() && node >= 0; n++) {
+                if (rig.parents[n] == node) {
+                    child = n;
+                    break;
+                }
+            }
+            if (parent < 0 || child < 0 || joints[node].free) {
+                continue;
+            }
+            double[] bone = NpcTestMotion.unit(new double[] {rig.restT[child * 3], rig.restT[child * 3 + 1], rig.restT[child * 3 + 2]});
+            double x = NpcIk.position(world, child)[0] - NpcIk.position(world, node)[0];
+            if (bone == null || Math.abs(x) < 1e-6) {
+                continue;
+            }
+            Joint j = joints[node];
+            j.armSide = x > 0 ? 1 : -1;
+            j.crossMax = Math.max(0, -range[0]);
+            j.bone = bone;
+            j.parentRest = rest.worldRotation(parent);
+        }
+    }
+
+    // The cross-body rule's share of crossMax allowed at this flexion (degrees, either way): 0 up to crossFrom, 1 from
+    // crossFull, straight between.
+    double crossShare(double flexion) {
+        double f = Math.abs(flexion);
+        return f <= crossFrom ? 0 : f >= crossFull ? 1 : (f - crossFrom) / (crossFull - crossFrom);
+    }
+
+    // The arm's direction with its parent at rest (world axes).
+    private static double[] armDirection(Joint j, double[] q) {
+        return NpcPose.rotate(j.parentRest, NpcPose.rotate(q, j.bone));
+    }
+
+    // {flexion forward from hanging down, degrees past the trunk line towards the middle} of a shoulder with the rule.
+    double[] crossBody(NpcPose pose, int node) {
+        Joint j = joints[node];
+        double[] d = armDirection(j, pose.rotation(node));
+        return new double[] {Math.toDegrees(Math.atan2(d[2], -d[1])), Math.toDegrees(Math.asin(Math.max(-1, Math.min(1, -j.armSide * d[0]))))};
+    }
+
+    // The degrees the shoulder lies past what the cross-body rule allows now (0 when within or no rule).
+    private double crossBeyond(Joint j, double[] q) {
+        if (j.armSide == 0) {
+            return 0;
+        }
+        double[] d = armDirection(j, q);
+        double flexion = Math.toDegrees(Math.atan2(d[2], -d[1]));
+        double across = Math.toDegrees(Math.asin(Math.max(-1, Math.min(1, -j.armSide * d[0]))));
+        return Math.max(0, across - j.crossMax * crossShare(flexion));
+    }
+
+    // q turned outwards (about the axis across the arm and the side) by degrees, in the parent's rest frame.
+    private static double[] crossTurn(Joint j, double[] q, double degrees) {
+        double[] d = armDirection(j, q);
+        double[] axis = NpcTestMotion.unit(NpcTestMotion.cross(d, new double[] {j.armSide, 0, 0}));
+        if (axis == null) {
+            return q;
+        }
+        double[] world = NpcPose.axisAngle(axis, Math.toRadians(degrees));
+        double[] local = NpcPose.multiply(NpcPose.multiply(NpcPose.conjugate(j.parentRest), world), j.parentRest);
+        return NpcPose.multiply(local, q);
+    }
+
     // The hamstring coupling (per side: the hip's flexion row and the knee's row) and the arm-raise split.
     @SuppressWarnings("unchecked")
     private void rules(List<Map<String, Object>> rowList, List<Map<String, Object>> rules) {
+        crossBody(rowList, rules);
         for (Map<String, Object> rule : rules) {
             String name = String.valueOf(rule.get("rule"));
             if (name.equals("hamstring_coupling")) {
@@ -621,6 +723,42 @@ final class NpcLimits {
         return j.kneeBind + st[0] * j.kneeAxis[0] + st[1] * j.kneeAxis[1] + st[2] * j.kneeAxis[2];
     }
 
+    // The knee of a hip with the hamstring rule, else -1.
+    int kneeOf(int hip) {
+        return hip >= 0 && hip < joints.length ? joints[hip].knee : -1;
+    }
+
+    // The hip's anatomical flexion in this pose (degrees, along its flexion row), whatever its limits; NaN without the rule.
+    double hipFlexion(NpcPose pose, int hip) {
+        Joint j = joints[hip];
+        if (j.knee < 0) {
+            return Double.NaN;
+        }
+        double[] st = swingTwist(pose, hip);
+        double[] axis = j.directions.get(j.flexion).axis;
+        return j.flexionBind + st[0] * axis[0] + st[1] * axis[1] + st[2] * axis[2];
+    }
+
+    // The knee flexion (anatomical degrees) the hamstring rule needs for this hip flexion: none below its base, up to
+    // where the hip reaches its cap.
+    double kneeNeeded(int hip, double hipFlexion) {
+        Joint j = joints[hip];
+        double hip2 = Math.min(j.cap, hipFlexion);
+        return j.perKnee <= 0 ? 0 : Math.max(0, (hip2 - j.base) / j.perKnee);
+    }
+
+    // Bends the hip's knee further by degrees (about its flexion axis, in its rest frame), kept within its limits.
+    void bendKnee(NpcPose pose, int hip, double degrees) {
+        Joint j = joints[hip];
+        if (j.knee < 0 || degrees <= 0) {
+            return;
+        }
+        double[] rest = rest(j.knee);
+        double[] turn = NpcPose.multiply(NpcPose.multiply(rest, NpcPose.axisAngle(j.kneeAxis, Math.toRadians(degrees))), NpcPose.conjugate(rest));
+        write(pose, j.knee, NpcPose.multiply(turn, pose.rotation(j.knee)));
+        clampOne(pose, j.knee, false);
+    }
+
     // How far the bone may swing towards direction d now (the hamstring rule lowers a hip's flexion).
     private double maxOf(NpcPose pose, Joint joint, int node, int d) {
         double max = joint.directions.get(d).max;
@@ -741,6 +879,7 @@ final class NpcLimits {
         double[] st = swingTwist(q, rest, joint.along);
         double[] s = {st[0], st[1], st[2]};
         soft.start(node, NpcIk.length(NpcIk.minus(s, limitSwing(pose, node, s))), joint.twistMin - st[3], st[3] - joint.twistMax);
+        soft.startRule(node, crossBeyond(joint, q));
     }
 
     // Degrees q is turned from rest.
@@ -784,12 +923,32 @@ final class NpcLimits {
             soft.settle(node, NpcSoftBounds.TWIST_HIGH, twist - joint.twistMax);
             soft.settle(node, NpcSoftBounds.SWING, Math.min(beyond, allowed));
         }
-        if (Math.abs(twist - st[3]) < TOLERANCE_DEG && NpcIk.length(NpcIk.minus(limited, s)) < TOLERANCE_DEG) {
+        boolean moved = false;
+        if (Math.abs(twist - st[3]) >= TOLERANCE_DEG || NpcIk.length(NpcIk.minus(limited, s)) >= TOLERANCE_DEG) {
+            double size = NpcIk.length(limited);
+            double[] swing = size < 1e-9 ? new double[] {0, 0, 0, 1} : NpcPose.axisAngle(scale(limited, 1 / size), Math.toRadians(size));
+            write(pose, node, NpcPose.multiply(rest, NpcPose.multiply(swing, NpcPose.axisAngle(joint.along, Math.toRadians(twist)))));
+            moved = true;
+        }
+        return clampCross(pose, node, strict) || moved;
+    }
+
+    // The cross-body rule on a shoulder, within what it was allowed when taken over (soften) unless strict.
+    private boolean clampCross(NpcPose pose, int node, boolean strict) {
+        Joint joint = joints[node];
+        if (joint.armSide == 0) {
             return false;
         }
-        double size = NpcIk.length(limited);
-        double[] swing = size < 1e-9 ? new double[] {0, 0, 0, 1} : NpcPose.axisAngle(scale(limited, 1 / size), Math.toRadians(size));
-        write(pose, node, NpcPose.multiply(rest, NpcPose.multiply(swing, NpcPose.axisAngle(joint.along, Math.toRadians(twist)))));
+        double[] q = pose.rotation(node);
+        double beyond = crossBeyond(joint, q);
+        double allowed = strict ? 0 : soft.allowed(node, NpcSoftBounds.RULE);
+        if (!strict) {
+            soft.settle(node, NpcSoftBounds.RULE, beyond);
+        }
+        if (beyond <= allowed + TOLERANCE_DEG) {
+            return false;
+        }
+        write(pose, node, crossTurn(joint, q, beyond - allowed));
         return true;
     }
 

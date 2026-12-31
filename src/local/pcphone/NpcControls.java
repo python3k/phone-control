@@ -262,7 +262,7 @@ final class NpcControls extends FrameLayout {
             return true;
         }
         if (gestures == null) {
-            gestures = new NpcPoseGestures(animator.rig, dp, new Moves(animator));
+            gestures = new NpcPoseGestures(animator.rig, animator.body(), dp, new Moves(animator));
         }
         gestures.frame(host.screen());
         long now = SystemClock.uptimeMillis();

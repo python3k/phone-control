@@ -230,7 +230,10 @@ public final class NpcLimitsCheck {
         turnOwn(pose, upper, flexion.axis, 0.95 * flexion.max);
         expect("shoulder: 95 % of flexion alone is allowed", false, limits.clamp(pose, upper));
         turnOwn(pose, upper, adduction.axis, 0.95 * adduction.max);
-        expect("shoulder: 95 % of adduction alone is allowed", false, limits.clamp(pose, upper));
+        // The direction table allows it, but with the arm not flexed forward it swings the elbow across the trunk line,
+        // which the cross-body joint rule cuts back (NpcLimits.crossBody; checked in detail in NpcCollisionCheck).
+        expect("shoulder: 95 % of adduction alone, the arm not flexed: the cross-body rule cuts it back", true, limits.clamp(pose, upper));
+        expect("shoulder: and then it is within every rule", false, limits.clamp(pose, upper));
         double[] both = NpcIk.minus(new double[] {flexion.axis[0] * 0.8 * flexion.max, flexion.axis[1] * 0.8 * flexion.max, flexion.axis[2] * 0.8 * flexion.max},
             new double[] {-adduction.axis[0] * 0.8 * adduction.max, -adduction.axis[1] * 0.8 * adduction.max, -adduction.axis[2] * 0.8 * adduction.max});
         turnOwn(pose, upper, both, NpcIk.length(both));

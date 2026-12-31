@@ -5,7 +5,7 @@ package local.pcphone;
 // (upper arm, forearm) that bends the elbow to the distance of the target (law of cosines, in the plane the arm bends in
 // now) and then turns the shoulder so the hand lands on it, a few passes. Both turn bones in the world (NpcPose.
 // turnInWorld) and keep each bone within the joint limits (NpcLimits) after every turn; a locked bone is not turned;
-// the shoulder's turn is shared with the shoulder girdle (turn).
+// the shoulder's turn is shared with the shoulder girdle (turn), and a hip's brings its neighbours along (NpcCouplings).
 // weight 0 to 1 blends from the clip's pose to the full aim. Plain Java.
 final class NpcIk {
 
@@ -70,13 +70,23 @@ final class NpcIk {
     // Two-bone IK: root a (shoulder side), mid b (elbow), end c (the hand), all nodes of one chain. True when the hand
     // reached the target within tolerance (it may stop short at the arm's length or a joint limit).
     static boolean reach(NpcPose pose, int a, int b, int c, double[] target, double weight, NpcLimits limits, boolean[] locked) {
+        return reach(pose, a, b, c, target, weight, limits, locked, REACH_PASSES, null);
+    }
+
+    // The same in a given number of passes, with afterPass (may be null) run after each one (the body pushed out of
+    // itself, NpcCollisions: the next pass aims the hand again from there, so the elbow swings round the body).
+    static boolean reach(NpcPose pose, int a, int b, int c, double[] target, double weight, NpcLimits limits, boolean[] locked, int passes,
+                         Runnable afterPass) {
         GlbRig rig = pose.rig;
         float[] world = new float[rig.nodeCount() * 16];
         NpcPose start = new NpcPose(rig);
         start.set(pose);
         boolean lockA = locked != null && locked[a];
         boolean lockB = locked != null && locked[b];
-        for (int pass = 0; pass < REACH_PASSES; pass++) {
+        for (int pass = 0; pass < passes; pass++) {
+            if (pass > 0 && afterPass != null) {
+                afterPass.run();
+            }
             rig.worlds(pose, world);
             double[] pa = position(world, a);
             double[] pb = position(world, b);
@@ -123,10 +133,21 @@ final class NpcIk {
     // Turns node about a world axis and keeps it within the limits; an upper arm (the lead of the arm-raise rule) shares
     // the turn with the shoulder girdle, each bone its share about the same axis. Locked bones are not turned.
     static void turn(NpcPose pose, int node, double[] axis, double angle, NpcLimits limits, boolean[] locked) {
+        turn(pose, node, axis, angle, limits, locked, null);
+    }
+
+    // The same, with the neighbours a joint brings along (couplings, may be null: the knee follows the hip).
+    static void turn(NpcPose pose, int node, double[] axis, double angle, NpcLimits limits, boolean[] locked, NpcCouplings couplings) {
         int[] nodes = limits.splitNodes(node);
         if (nodes == null) {
             pose.turnInWorld(node, axis, angle);
+            if (couplings != null) {
+                couplings.beforeClamp(pose, node, locked);
+            }
             limits.clamp(pose, node);
+            if (couplings != null) {
+                couplings.afterClamp(pose, node, locked);
+            }
             return;
         }
         double[] shares = limits.splitShares(node);

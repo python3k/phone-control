@@ -15,7 +15,11 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 // reach (NpcIk), expression weights, the automatic blink, then the pose corrective morphs
 // (NpcCorrectives) - each fading in and out over its fade time, the poses and aims kept within the joint limits
 // (NpcLimits; a bone a clip left outside them keeps that excess when taken over, no more, so nothing snaps; a pose
-// fading out to the clip is not held; locks and saved poses keep only what is within). Commands are text lines (run),
+// fading out to the clip is not held; locks and saved poses keep only what is within). With a fitted body (NpcBody,
+// set by body()) the posed, dragged, reaching and looking bones also keep out of the body itself (NpcCollisions: after
+// each IK pass and at the end of the frame, a contact from the clip kept as it is), and the leg's couplings
+// (NpcCouplings: the knee bends as the hip flexes past what the hamstrings allow, the lower back rounds as the thigh
+// comes up to the chest) follow the hip. Clips play as made. Commands are text lines (run),
 // answered with JSON text; changes to the layers can be undone and redone,
 // reset clears them (itself undoable) and hands every limb back to the clip. Not thread safe by itself: other threads
 // hand work in through submit, and the GL thread runs it at the start of each step. Positions in commands are in the
@@ -104,11 +108,20 @@ final class NpcAnimator implements NpcPlayer.Driver {
     private boolean lookCamera;
     private final Layer[] reach = new Layer[2];
     private final boolean[] reached = new boolean[2];
+    // The reach went on at full strength last frame (its arm can start from there).
+    private final boolean[] reachWarm = new boolean[2];
     private final Deque<Snapshot> undo = new ArrayDeque<>();
     private final Deque<Snapshot> redo = new ArrayDeque<>();
     private final NpcPose shown;
     private final boolean[] locked;
     private NpcLimits limits;
+    // The body keeps out of itself for the layers (NpcCollisions; none until a body is fitted), and a hip brings the knee
+    // and lower spine along (NpcCouplings). movable: the bones the layers drive this frame.
+    private NpcCollisions collisions;
+    private NpcCouplings couplings;
+    private final boolean[] movable;
+    // Of the movable bones, those solved now (drags, reach, look-at): they give way before held poses (NpcCollisions).
+    private final boolean[] active;
     // The user's drags (NpcPoseGestures through the view): finger -> the part it pulls, where to, and the bones that turn.
     private final Map<Integer, Grab> grabs = new LinkedHashMap<>();
     private final boolean[] base;
@@ -118,6 +131,8 @@ final class NpcAnimator implements NpcPlayer.Driver {
     volatile int[] grabbedNow = new int[0];
 
     static final int DRAG_PASSES = 6;
+    // A reach takes more passes when the body keeps out of itself: each pass aims again after the push.
+    static final int REACH_PASSES_COLLIDING = 6;
     static final double TRUNK_STIFFNESS = 0.25;
     // Within this share of the figure's height a grabbed part has reached its target; the limb is stuck when its last
     // pass brings the part less than GRAB_STALL nearer.
@@ -130,11 +145,14 @@ final class NpcAnimator implements NpcPlayer.Driver {
         final int node;
         final int[] chain;
         double[] target;
+        // The target this frame: moved onto the body's surface when it lies inside (NpcCollisions.outside).
+        double[] aim;
 
         Grab(int node, int[] chain, double[] target) {
             this.node = node;
             this.chain = chain;
             this.target = target;
+            this.aim = target;
         }
     }
     private NpcCorrectives correctives;
@@ -158,7 +176,10 @@ final class NpcAnimator implements NpcPlayer.Driver {
         this.motions.addAll(motions);
         this.shown = new NpcPose(rig);
         this.locked = new boolean[rig.nodeCount()];
+        this.movable = new boolean[rig.nodeCount()];
+        this.active = new boolean[rig.nodeCount()];
         this.limits = NpcLimits.none(rig);
+        this.couplings = new NpcCouplings(rig, limits);
         player.driver(this);
         headChain = chain(rig, new String[][] {{"neck01", "mixamorig:neck", "neck"}, {"neck02"}, {"neck03"}, {"head", "mixamorig:head"}});
         eyes = chain(rig, new String[][] {{"eye.L", "eye.l", "mixamorig:lefteye", "lefteye", "eye_l"}, {"eye.R", "eye.r", "mixamorig:righteye", "righteye", "eye_r"}});
@@ -234,6 +255,26 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     void limits(NpcLimits limits) {
         this.limits = limits;
+        this.couplings = new NpcCouplings(rig, limits);
+        if (collisions != null) {
+            collisions.limits(limits);
+        }
+    }
+
+    // The body's capsules (NpcBodyFit, from the model's skin): from now on poses, drags, reach and look-at keep the body
+    // out of itself.
+    void body(NpcBody body) {
+        this.collisions = body == null || body.empty() ? null : new NpcCollisions(rig, body, limits);
+    }
+
+    // The body's capsules, or null when none are known.
+    NpcBody body() {
+        return collisions == null ? null : collisions.body;
+    }
+
+    // For checks: the collision keeper, or null.
+    NpcCollisions collisions() {
+        return collisions;
     }
 
     void correctives(NpcCorrectives correctives) {
@@ -304,14 +345,28 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     @Override
     public void drive(NpcPose pose, float[] world) {
+        couplings.clearTouched();
         for (Map.Entry<Integer, Layer> entry : poses.entrySet()) {
             int n = entry.getKey();
             Layer layer = entry.getValue();
             float[] target = {(float) layer.shown[0], (float) layer.shown[1], (float) layer.shown[2], (float) layer.shown[3]};
             NpcPose.slerp(pose.r, n * 4, target, 0, (float) layer.strength, pose.r, n * 4);
-            // A layer fading out hands the bone back to the clip (trusted): not held within the limits on the way.
-            if (!layer.leaving) {
-                limits.clamp(pose, n);
+        }
+        // A layer fading out hands the bone back to the clip (trusted): not held within the limits on the way. The knee
+        // bends for its hip first (all layers set), then every held bone is kept within its limits, then the spine curls.
+        for (Map.Entry<Integer, Layer> entry : poses.entrySet()) {
+            if (!entry.getValue().leaving) {
+                couplings.beforeClamp(pose, entry.getKey(), locked);
+            }
+        }
+        for (Map.Entry<Integer, Layer> entry : poses.entrySet()) {
+            if (!entry.getValue().leaving) {
+                limits.clamp(pose, entry.getKey());
+            }
+        }
+        for (Map.Entry<Integer, Layer> entry : poses.entrySet()) {
+            if (!entry.getValue().leaving) {
+                couplings.afterClamp(pose, entry.getKey(), locked);
             }
         }
         for (Map.Entry<Integer, double[]> entry : locks.entrySet()) {
@@ -328,11 +383,29 @@ final class NpcAnimator implements NpcPlayer.Driver {
             NpcIk.aim(pose, headChain, frontOf(pose, head), headTarget(pose, head, target), look.strength, limits, locked);
             aimEyes(pose, target, look.strength);
         }
+        boolean collide = collisions != null && markMovable();
         for (int side = 0; side < 2; side++) {
             if (reach[side] != null && arms[side] != null) {
                 int[] arm = arms[side];
-                reached[side] = NpcIk.reach(pose, arm[0], arm[1], arm[2], reach[side].shown, reach[side].strength, limits, locked);
+                if (collide) {
+                    // At full strength the arm goes on from where the last frame left it (the elbow keeps its way round
+                    // the body), so the reach settles over frames; while it fades in or out it starts from the clip.
+                    if (reachWarm[side] && reach[side].strength >= 1 && !reach[side].leaving) {
+                        for (int n : reachBones(side)) {
+                            System.arraycopy(shown.r, n * 4, pose.r, n * 4, 4);
+                        }
+                    }
+                    reachWarm[side] = reach[side].strength >= 1 && !reach[side].leaving;
+                    double[] aim = collisions.outside(pose, reach[side].shown, collisions.partOf(arm[2]));
+                    reached[side] = NpcIk.reach(pose, arm[0], arm[1], arm[2], aim, reach[side].strength, limits, locked, REACH_PASSES_COLLIDING,
+                        () -> collisions.resolve(pose, movable, active, locked, 1, false));
+                } else {
+                    reached[side] = NpcIk.reach(pose, arm[0], arm[1], arm[2], reach[side].shown, reach[side].strength, limits, locked);
+                }
             }
+        }
+        if (collisions != null && markMovable()) {
+            collisions.resolve(pose, movable, active, locked, NpcCollisions.SWEEPS, true);
         }
         if (correctives != null) {
             rig.worlds(pose, world);
@@ -350,6 +423,62 @@ final class NpcAnimator implements NpcPlayer.Driver {
             }
         }
         shown.set(pose);
+    }
+
+    // The bones a reach turns: the arm and the shoulder girdle that shares its raise.
+    private int[] reachBones(int side) {
+        int[] girdle = limits.splitNodes(arms[side][0]);
+        if (girdle == null) {
+            return arms[side];
+        }
+        int[] out = java.util.Arrays.copyOf(arms[side], arms[side].length + girdle.length);
+        System.arraycopy(girdle, 0, out, arms[side].length, girdle.length);
+        return out;
+    }
+
+    // Marks the bones the layers drive now (held poses, drags, reach, look-at, what the couplings bent); false for none.
+    private boolean markMovable() {
+        java.util.Arrays.fill(movable, false);
+        java.util.Arrays.fill(active, false);
+        boolean any = false;
+        for (Map.Entry<Integer, Layer> entry : poses.entrySet()) {
+            if (!entry.getValue().leaving) {
+                movable[entry.getKey()] = true;
+                any = true;
+            }
+        }
+        for (Grab grab : grabs.values()) {
+            movable[grab.node] = true;
+            active[grab.node] = true;
+            for (int n : grab.chain) {
+                movable[n] = true;
+                active[n] = true;
+            }
+            any = true;
+        }
+        for (int side = 0; side < 2; side++) {
+            if (reach[side] != null && arms[side] != null && !reach[side].leaving) {
+                for (int n : reachBones(side)) {
+                    movable[n] = true;
+                    active[n] = true;
+                }
+                any = true;
+            }
+        }
+        if (look != null && !look.leaving) {
+            for (int n : headChain) {
+                movable[n] = true;
+                active[n] = true;
+            }
+            any = true;
+        }
+        for (int n = 0; n < movable.length; n++) {
+            if (couplings.touched[n]) {
+                movable[n] = true;
+                any = true;
+            }
+        }
+        return any;
     }
 
     // ---- the eyes lead the look ----
@@ -513,13 +642,16 @@ final class NpcAnimator implements NpcPlayer.Driver {
         for (int n = rig.parents[node]; n >= 0 && !base[n] && !locked[n]; n = rig.parents[n]) {
             chain.add(n);
         }
-        int[] bones = new int[chain.size()];
-        for (int i = 0; i < bones.length; i++) {
+        int[] bones = new int[chain.size() + 1];
+        for (int i = 0; i < chain.size(); i++) {
             bones[i] = chain.get(i);
-            soften(shown, bones[i]);
-            hold(bones[i], shown.rotation(bones[i]));
         }
-        soften(shown, node);
+        bones[chain.size()] = node;
+        soften(shown, bones);
+        bones = java.util.Arrays.copyOf(bones, chain.size());
+        for (int b : bones) {
+            hold(b, shown.rotation(b));
+        }
         hold(node, shown.rotation(node));
         grabs.put(finger, new Grab(node, bones, target));
         publishGrabs();
@@ -551,6 +683,9 @@ final class NpcAnimator implements NpcPlayer.Driver {
         for (int n : nodes) {
             limits.soften(from, n);
         }
+        if (collisions != null) {
+            collisions.start(from);
+        }
     }
 
     // A joint pose at full strength at once.
@@ -574,6 +709,10 @@ final class NpcAnimator implements NpcPlayer.Driver {
     // then stiffly (TRUNK_STIFFNESS), each spine bone within its share of the spine's range. The result is kept as joint
     // poses, so it stays when the finger lets go.
     private void solveGrabs(NpcPose pose, float[] world) {
+        boolean collide = collisions != null && markMovable();
+        for (Grab grab : grabs.values()) {
+            grab.aim = collide ? collisions.outside(pose, grab.target, collisions.partOf(grab.node)) : grab.target;
+        }
         double before = Double.MAX_VALUE;
         for (int phase = 0; phase < 2; phase++) {
             if (phase == 1) {
@@ -594,18 +733,30 @@ final class NpcAnimator implements NpcPlayer.Driver {
                         }
                         rig.worldsAlong(pose, grab.node, world);
                         double[] joint = NpcIk.position(world, bone);
-                        double[] turn = NpcIk.fromTo(NpcIk.minus(NpcIk.position(world, grab.node), joint), NpcIk.minus(grab.target, joint));
+                        double[] turn = NpcIk.fromTo(NpcIk.minus(NpcIk.position(world, grab.node), joint), NpcIk.minus(grab.aim, joint));
                         if (turn == null) {
                             continue;
                         }
-                        NpcIk.turn(pose, bone, new double[] {turn[0], turn[1], turn[2]}, turn[3] * (trunk[bone] ? TRUNK_STIFFNESS : 1), limits, locked);
+                        NpcIk.turn(pose, bone, new double[] {turn[0], turn[1], turn[2]}, turn[3] * (trunk[bone] ? TRUNK_STIFFNESS : 1), limits, locked,
+                            couplings);
                     }
+                }
+                // Each step ends outside the body: what went in slides back out along the surface.
+                if (collide) {
+                    markMovable();
+                    collisions.resolve(pose, movable, active, locked, 1, false);
                 }
             }
         }
         for (Grab grab : grabs.values()) {
             for (int bone : grab.chain) {
                 hold(bone, pose.rotation(bone));
+            }
+        }
+        // What the couplings bent (the knee for its hip, the lower spine) stays with the drag too.
+        for (int n = 0; n < couplings.touched.length; n++) {
+            if (couplings.touched[n] && !locked[n]) {
+                hold(n, pose.rotation(n));
             }
         }
     }
@@ -629,7 +780,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
         double miss = 0;
         for (Grab grab : grabs.values()) {
             rig.worldsAlong(pose, grab.node, world);
-            miss = Math.max(miss, NpcIk.length(NpcIk.minus(NpcIk.position(world, grab.node), grab.target)));
+            miss = Math.max(miss, NpcIk.length(NpcIk.minus(NpcIk.position(world, grab.node), grab.aim)));
         }
         return miss;
     }

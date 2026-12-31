@@ -148,15 +148,20 @@ public final class ChatModelCheck {
         expect("turning back wraps below 0", 270.0, turn.azimuth);
         turn.drag(0, 500, 1000, 2000);
         expect("dragging down shows it from above", 45.0, turn.elevation);
-        turn.drag(0, 2000, 1000, 2000);
-        expect("elevation stops at straight above", 90.0, turn.elevation);
-        turn.drag(0, -4000, 1000, 2000);
-        expect("elevation stops at -80 below", -80.0, turn.elevation);
+        turn.drag(0, 1000, 1000, 2000);
+        expect("the vertical turn goes on past straight above", 135.0, turn.elevation);
+        turn.drag(0, 1000, 1000, 2000);
+        expect("and round under (kept between -180 and 180)", -135.0, turn.elevation);
+        turn.drag(0, -2000, 1000, 2000);
+        expect("back up the other way, no stop", -315.0 + 360, turn.elevation + 0.0);
+        turn.drag(0, 3000, 1000, 2000);
+        expect("a full turn and more comes round to the same view", 45.0 + 270 - 360, turn.elevation);
+        double before = turn.elevation;
         turn.drag(10, 10, 0, 0);
-        expect("no size, no turn", -80.0, turn.elevation);
+        expect("no size, no turn", before, turn.elevation);
         expect("wrap", 10.0, ModelTurn.wrap(370));
         expect("wrap negative", 350.0, ModelTurn.wrap(-10));
-        expect("clamp in between", 30.0, ModelTurn.clampElevation(30));
+        overThePoles();
         turn.pinch(10f);
         expect("zoom at most the cap", ModelTurn.MOST_ZOOM, turn.zoom);
         turn.pinch(0.01f);
@@ -286,6 +291,33 @@ public final class ChatModelCheck {
         both.panTo(520, 1000);
         expect("pinch, twist and pan together: zoomed", 1.5f, both.zoom);
         expect("pinch, twist and pan together: banked", 20.0, both.roll, 1e-9);
+    }
+
+    // Turning over the top is smooth: the picture of a point moves a little for a little turn at the pole, the figure
+    // fits the view at every elevation, and seen from past the top it stands upside down.
+    private static void overThePoles() {
+        double reach = 0.2;
+        double worst = 0;
+        boolean fits = true;
+        for (double e = -180; e < 180; e += 0.5) {
+            double[] a = NpcFrame.screen(0.1, 1, 0.1, reach, state(e), 1000, 2000);
+            double[] b = NpcFrame.screen(0.1, 1, 0.1, reach, state(e + 0.5), 1000, 2000);
+            worst = Math.max(worst, Math.hypot(a[0] - b[0], a[1] - b[1]));
+            for (double[] p : new double[][] {{reach, 0, 0}, {-reach, 1, 0}, {0, 1, reach}, {0, 0, -reach}}) {
+                double[] q = NpcFrame.screen(p[0], p[1], p[2], reach, state(e), 1000, 2000);
+                fits &= q[1] >= -1 && q[1] <= 2001 && q[0] >= -1 && q[0] <= 1001;
+            }
+        }
+        expect("over the poles a half-degree step moves a point only a little (px)", true, worst < 40);
+        expect("the figure stays in the view at every elevation", true, fits);
+        double[] head = NpcFrame.screen(0, 1, 0, reach, state(180), 1000, 2000);
+        double[] feet = NpcFrame.screen(0, 0, 0, reach, state(180), 1000, 2000);
+        expect("from past the top the head is below the feet", true, head[1] > feet[1]);
+        expect("level from the far side spans the same height as from the front", NpcFrame.span(reach, 0), NpcFrame.span(reach, 180), 1e-9);
+    }
+
+    private static NpcFrame.ModelTurnState state(double elevation) {
+        return new NpcFrame.ModelTurnState(0, elevation, 1, 0, 0, 0);
     }
 
     private static void twisting() {

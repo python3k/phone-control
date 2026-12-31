@@ -78,12 +78,13 @@ final class NpcFrame {
     // The fitted figure's picture height at this elevation (MeshRaster.spanAt, top 1 and bottom 0).
     static double span(double reach, double elevationDegrees) {
         double e = Math.toRadians(elevationDegrees);
-        return Math.cos(e) + 2 * reach * Math.abs(Math.sin(e));
+        return Math.abs(Math.cos(e)) + 2 * reach * Math.abs(Math.sin(e));
     }
 
     static double top(double reach, double elevationDegrees) {
         double e = Math.toRadians(elevationDegrees);
-        return Math.cos(e) + reach * Math.abs(Math.sin(e));
+        // Past the top (|elevation| > 90) the figure is seen upside down: its feet are then the picture's top.
+        return Math.max(0, Math.cos(e)) + reach * Math.abs(Math.sin(e));
     }
 
     // Screen pixels per fitted unit: the bounding cylinder's picture fitted in the view, times the zoom.

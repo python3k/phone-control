@@ -118,12 +118,13 @@ final class MeshRaster {
     // The picture's top, in the view's upward direction, of the bounding cylinder at this elevation.
     private float topAt(double elevationDegrees) {
         double e = Math.toRadians(elevationDegrees);
-        return (float) (top * Math.cos(e) + reach * Math.abs(Math.sin(e)));
+        // Past the top (|elevation| > 90) the figure is seen upside down: its bottom is then the picture's top.
+        return (float) (Math.max(top * Math.cos(e), bottom * Math.cos(e)) + reach * Math.abs(Math.sin(e)));
     }
 
     private float spanAt(double elevationDegrees) {
         double e = Math.toRadians(elevationDegrees);
-        return (float) ((top - bottom) * Math.cos(e) + 2 * reach * Math.abs(Math.sin(e)));
+        return (float) ((top - bottom) * Math.abs(Math.cos(e)) + 2 * reach * Math.abs(Math.sin(e)));
     }
 
     Picture draw(double angleDegrees, int height) {
