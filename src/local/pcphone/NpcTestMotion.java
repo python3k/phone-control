@@ -4,7 +4,8 @@ import java.util.Locale;
 
 // The built-in test motion, computed from a rig's rest pose so a rigged figure can be checked before it has clips: over
 // PERIOD seconds the head turns left and right (and nods a little), and the right arm rises sideways, waves with the
-// forearm while up, and comes down again; it loops without a jump. The joints are found by name (MakeHuman, Mixamo,
+// forearm while up, and comes down again, while a morph target named like a smile goes from 0 to 1 and back; it loops
+// without a jump. The joints are found by name (MakeHuman, Mixamo,
 // Quaternius and Blender's Rigify style); a part it cannot find stays still. The arm rises in the plane of its own rest
 // direction and the world's up, so it works for A and T rest poses and either facing. Plain Java, no Android types.
 final class NpcTestMotion implements NpcMotion {
@@ -20,6 +21,8 @@ final class NpcTestMotion implements NpcMotion {
     final int head;
     final int upperArm;
     final int lowerArm;
+    // The morph target named like a smile, -1 when none: it goes from 0 to 1 and back once per period.
+    final int smile;
     // About this axis (world) the arm rises: its rest direction crossed with up; null without both arm joints.
     final double[] raiseAxis;
     private final double[] across;
@@ -28,6 +31,13 @@ final class NpcTestMotion implements NpcMotion {
         head = find(rig, "head", "mixamorig:head", "def-head", "head_jnt");
         upperArm = find(rig, "upperarm01.r", "upperarm.r", "upper_arm.r", "mixamorig:rightarm", "def-upper_arm.r", "upperarm_r", "rightarm", "arm.r");
         lowerArm = find(rig, "lowerarm01.r", "lowerarm.r", "forearm.r", "mixamorig:rightforearm", "def-forearm.r", "lowerarm_r", "rightforearm", "forearm_r");
+        int found = -1;
+        for (int m = 0; m < rig.morphs.size() && found < 0; m++) {
+            if (rig.morphs.get(m).name.toLowerCase(Locale.ROOT).contains("smile")) {
+                found = m;
+            }
+        }
+        smile = found;
         NpcPose rest = new NpcPose(rig);
         float[] world = rig.worlds(rest, new float[rig.nodeCount() * 16]);
         double[] axis = null;
@@ -64,6 +74,9 @@ final class NpcTestMotion implements NpcMotion {
         double turn = Math.sin(2 * Math.PI * seconds / PERIOD);
         out.turnInWorld(head, UP, Math.toRadians(HEAD_TURN_DEGREES * turn));
         out.turnInWorld(head, across, Math.toRadians(HEAD_NOD_DEGREES * Math.sin(4 * Math.PI * seconds / PERIOD)));
+        if (smile >= 0) {
+            out.weights[smile] = (float) raise(seconds);
+        }
         if (raiseAxis == null) {
             return;
         }

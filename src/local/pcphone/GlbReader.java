@@ -20,7 +20,7 @@ import java.util.Set;
 // triangles, as for OBJ and PLY. Each material gives its base colour factor (folded into the vertex colours), its
 // base colour texture (an embedded JPEG or PNG) and whether it is unlit (KHR_materials_unlit, as the texture bake
 // writes). Refused with a message for the user: compressed meshes (Draco, meshopt), external files (.bin, pictures),
-// sparse accessors, other required extensions and pictures that are not JPEG or PNG. The mesh is the rest pose (a
+// other required extensions and pictures that are not JPEG or PNG. The mesh is the rest pose (a
 // skinned primitive in its bind pose, without its node's transform, as glTF says). A file with skins or animations
 // also gives a GlbRig: nodes, palette, joints and weights per vertex, its NORMALs, morph targets and animations, for the
 // animated GPU view (NpcView); the processor's views show the rest pose.
@@ -826,6 +826,8 @@ final class GlbReader {
         final int start;
         final int stride;
         final boolean zeros;
+        // A sparse accessor's numbers, all of them, as floats (its base with the sparse values written over it).
+        float[] dense;
 
         Accessor(int count, int components, int componentType, boolean normalized, int start, int stride, boolean zeros) {
             this.count = count;
@@ -838,6 +840,9 @@ final class GlbReader {
         }
 
         float get(int element, int component) {
+            if (dense != null) {
+                return dense[element * components + component];
+            }
             if (zeros) {
                 return 0;
             }
@@ -876,9 +881,6 @@ final class GlbReader {
 
     Accessor accessor(int index) throws MeshFileException {
         Map<String, Object> accessor = map(at(list(json, "accessors"), index, "accessor"));
-        if (accessor.containsKey("sparse")) {
-            throw new MeshFileException("The GLB uses sparse accessors, which are not supported");
-        }
         int type = integer(accessor, "componentType", -1);
         int size = size(type);
         if (size == 0) {
@@ -893,9 +895,80 @@ final class GlbReader {
             throw broken("accessor " + index + " has no count");
         }
         boolean normalized = Boolean.TRUE.equals(accessor.get("normalized"));
+        if (accessor.containsKey("sparse")) {
+            return sparse(accessor, index, count, components, type, normalized);
+        }
         if (!accessor.containsKey("bufferView")) {
             return new Accessor(count, components, type, normalized, 0, 0, true);
         }
+        int[] view = view(integer(accessor, "bufferView", -1));
+        int element = size * components;
+        int stride = view[2] > 0 ? view[2] : element;
+        long start = (long) view[0] + integer(accessor, "byteOffset", 0);
+        long end = count == 0 ? start : start + (long) stride * (count - 1) + element;
+        if (end > (long) view[0] + view[1]) {
+            throw broken("accessor " + index + " runs past its buffer view");
+        }
+        return new Accessor(count, components, type, normalized, (int) start, stride, false);
+    }
+
+    // A sparse accessor (as Blender writes morph targets): the base (its buffer view, or zeros) with the listed elements
+    // replaced, read whole into floats; only used for vertex data and morph offsets, not for indices.
+    private Accessor sparse(Map<String, Object> accessor, int index, int count, int components, int type, boolean normalized) throws MeshFileException {
+        Map<String, Object> base = new java.util.HashMap<>(accessor);
+        base.remove("sparse");
+        if ((long) count * components > (long) maxVertices * 16) {
+            throw broken("sparse accessor " + index + " is too large");
+        }
+        float[] dense = new float[count * components];
+        if (base.containsKey("bufferView")) {
+            Accessor plain = accessorOf(base, index, count, components, type, normalized);
+            for (int e = 0; e < count; e++) {
+                for (int c = 0; c < components; c++) {
+                    dense[e * components + c] = plain.get(e, c);
+                }
+            }
+        }
+        Map<String, Object> sparse = map(accessor.get("sparse"));
+        int listed = integer(sparse, "count", -1);
+        Map<String, Object> indices = map(sparse.get("indices"));
+        Map<String, Object> values = map(sparse.get("values"));
+        if (listed < 0 || !indices.containsKey("bufferView") || !values.containsKey("bufferView")) {
+            throw broken("sparse accessor " + index + " is incomplete");
+        }
+        int indexType = integer(indices, "componentType", -1);
+        Accessor where = new Accessor(listed, 1, indexType, false, viewStart(indices, listed * size(indexType), index), size(indexType), false);
+        Accessor what = new Accessor(listed, components, type, normalized, viewStart(values, listed * size(type) * components, index),
+            size(type) * components, false);
+        for (int i = 0; i < listed; i++) {
+            long element = where.index(i);
+            if (element >= count) {
+                throw broken("sparse accessor " + index + " names element " + element + " of " + count);
+            }
+            for (int c = 0; c < components; c++) {
+                dense[(int) element * components + c] = what.get(i, c);
+            }
+        }
+        Accessor out = new Accessor(count, components, type, normalized, 0, 0, true);
+        out.dense = dense;
+        return out;
+    }
+
+    // Where a sparse part's numbers start in BIN, checked to fit its buffer view.
+    private int viewStart(Map<String, Object> part, int length, int index) throws MeshFileException {
+        if (size(integer(part, "componentType", Accessor.FLOAT)) == 0) {
+            throw broken("sparse accessor " + index + " has a bad component type");
+        }
+        int[] view = view(integer(part, "bufferView", -1));
+        long start = (long) view[0] + integer(part, "byteOffset", 0);
+        if (start + length > (long) view[0] + view[1]) {
+            throw broken("sparse accessor " + index + " runs past its buffer view");
+        }
+        return (int) start;
+    }
+
+    private Accessor accessorOf(Map<String, Object> accessor, int index, int count, int components, int type, boolean normalized) throws MeshFileException {
+        int size = size(type);
         int[] view = view(integer(accessor, "bufferView", -1));
         int element = size * components;
         int stride = view[2] > 0 ? view[2] : element;

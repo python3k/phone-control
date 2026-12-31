@@ -30,6 +30,7 @@ public final class NpcAnimationCheck {
         frame();
         sources();
         riley();
+        rileySmile();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -275,6 +276,7 @@ public final class NpcAnimationCheck {
     private static void testMotion() {
         GlbRig rig = arms();
         NpcTestMotion motion = new NpcTestMotion(rig);
+        expect("no smile morph in this rig", -1, motion.smile);
         expect("joints found by name", "1 2 3", motion.head + " " + motion.upperArm + " " + motion.lowerArm);
         NpcPose pose = new NpcPose(rig);
         motion.pose(0, pose);
@@ -384,6 +386,31 @@ public final class NpcAnimationCheck {
             && viewer.contains("NpcView.rigged(app, hash)"));
         expect("the viewer still draws its frames off the main thread", true, viewer.contains("worker.execute(") && viewer.contains("model.draw("));
         expect("the sniff reads only the JSON", true, source("src/local/pcphone/GlbReader.java").contains("static boolean moves(java.io.File file)"));
+    }
+
+    private static final Path RILEY_SMILE = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/ship/riley_full_smile.glb");
+
+    private static void rileySmile() throws IOException {
+        if (!Files.exists(RILEY_SMILE)) {
+            System.out.println("skipped: no " + RILEY_SMILE);
+            return;
+        }
+        byte[] bytes = Files.readAllBytes(RILEY_SMILE);
+        GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb;
+        GlbRig rig = model.rig;
+        NpcTestMotion motion = new NpcTestMotion(rig);
+        expect("Riley smile: 163 joints and a smile morph found", true, rig.jointCount == 163 && motion.smile >= 0);
+        GlbRig.Morph smile = rig.morphs.get(motion.smile);
+        NpcPose pose = new NpcPose(rig);
+        motion.pose(NpcTestMotion.PERIOD / 2, pose);
+        expect("Riley smile: the test motion smiles fully halfway", "1.000", String.format(Locale.ROOT, "%.3f", pose.weights[motion.smile]));
+        double biggest = 0;
+        for (float d : smile.deltas) {
+            biggest = Math.max(biggest, Math.abs(d));
+        }
+        System.out.println(String.format(Locale.ROOT, "Riley smile: morph %s vertices %d..%d default %.2f largest offset %.4f, %d vertices",
+            smile.name, smile.start, smile.end, rig.morphDefaults[motion.smile], biggest, model.mesh.vertexCount()));
+        expect("Riley smile: the morph moves something", true, biggest > 1e-4);
     }
 
     private static void riley() throws IOException {
