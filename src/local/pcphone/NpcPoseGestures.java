@@ -9,7 +9,10 @@ import java.util.Map;
 // Pose mode's fingers, whatever view draws the NPC (it hands in NpcScreen frames and raw finger events in pixels and
 // milliseconds): where the fingers land decides the gesture (user, 2026-12-30).
 //  - A finger that lands ON a body part (a joint, or the bone between two, within HIT_DP of the finger) drags it; two
-//    fingers on two parts drag both; two fingers on the same limb are one drag (the first finger's).
+//    fingers on parts of two limbs drag both.
+//  - Two fingers on the same limb twist and bend it (user, 2026-12-31; NpcTwistBend does the turning): on two of its
+//    parts, turning the pair turns the limb's upper joint about its own axis and moving them closer or apart bends or
+//    straightens its middle joint; both on one part, turning the pair turns that part about its own axis.
 //  - Two fingers in the air with a body part between them pinch it: spreading pulls it towards the viewer, closing
 //    pushes it away, moving the pair drags it.
 //  - One finger on a part and one in the air: only the drag; the air finger is ignored.
@@ -35,6 +38,28 @@ final class NpcPoseGestures {
         void toggleLock(int node);
 
         void hint(String text);
+
+        // A twist or bend of the parts under two fingers (the same part for a turn about its own axis): degrees the
+        // pair's turn on screen since it began (counter-clockwise positive), spread its distance over the starting one,
+        // toward the direction to the viewer (glTF).
+        void twist(int node, int other, double degrees, double spread, double[] toward);
+
+        void twistEnd();
+    }
+
+    // Two fingers on the same limb.
+    private static final class Twist {
+        final int a;
+        final int b;
+        final double angle;
+        final double distance;
+
+        Twist(int a, int b, double angle, double distance) {
+            this.a = a;
+            this.b = b;
+            this.angle = angle;
+            this.distance = distance;
+        }
     }
 
     private static final class Finger {
@@ -102,6 +127,7 @@ final class NpcPoseGestures {
     private final boolean[] trunk;
     private final Map<Integer, Finger> fingers = new LinkedHashMap<>();
     private Pinch pinch;
+    private Twist twist;
     private NpcScreen screen;
 
     NpcPoseGestures(GlbRig rig, float pixelsPerDp, Actions actions) {
@@ -461,13 +487,15 @@ final class NpcPoseGestures {
         finger.node = hit(x, y);
         fingers.put(id, finger);
         if (finger.node >= 0) {
+            if (pinch != null || twist != null) {
+                finger.ignored = true;
+                return;
+            }
             for (Finger other : fingers.values()) {
                 if (other != finger && !other.ignored && other.node >= 0 && limb[other.node] == limb[finger.node]) {
-                    finger.ignored = true;
+                    startTwist(other, finger);
+                    return;
                 }
-            }
-            if (pinch != null) {
-                finger.ignored = true;
             }
             return;
         }
@@ -490,6 +518,39 @@ final class NpcPoseGestures {
         if (air.size() == 2) {
             startPinch(air.get(0), air.get(1));
         }
+    }
+
+    // The second finger on the same limb: the first one's drag (if it began) ends, and the pair twists and bends.
+    private void startTwist(Finger first, Finger second) {
+        if (first.grabbing) {
+            actions.release(first.id);
+            first.grabbing = false;
+        }
+        double dx = second.x - first.x;
+        double dy = second.y - first.y;
+        double distance = Math.hypot(dx, dy);
+        twist = new Twist(first.id, second.id, Math.atan2(dy, dx), Math.max(distance, 1));
+    }
+
+    private void moveTwist() {
+        Finger a = fingers.get(twist.a);
+        Finger b = fingers.get(twist.b);
+        NpcScreen s = screen;
+        if (a == null || b == null || s == null) {
+            return;
+        }
+        double dx = b.x - a.x;
+        double dy = b.y - a.y;
+        double turn = Math.atan2(dy, dx) - twist.angle;
+        while (turn > Math.PI) {
+            turn -= 2 * Math.PI;
+        }
+        while (turn < -Math.PI) {
+            turn += 2 * Math.PI;
+        }
+        double spread = Math.hypot(dx, dy) / twist.distance;
+        float[] at = s.node(a.node);
+        actions.twist(a.node, b.node, -Math.toDegrees(turn), spread, s.towardsViewer(at[0], at[1], at[2]));
     }
 
     private void startPinch(Finger a, Finger b) {
@@ -542,6 +603,10 @@ final class NpcPoseGestures {
         if (s == null || finger.ignored) {
             return;
         }
+        if (twist != null && (id == twist.a || id == twist.b)) {
+            moveTwist();
+            return;
+        }
         if (pinch != null && (id == pinch.a || id == pinch.b)) {
             Finger a = fingers.get(pinch.a);
             Finger b = fingers.get(pinch.b);
@@ -573,6 +638,15 @@ final class NpcPoseGestures {
         if (finger == null) {
             return;
         }
+        if (twist != null && (id == twist.a || id == twist.b)) {
+            actions.twistEnd();
+            NpcPoseGestures.Finger other = fingers.get(id == twist.a ? twist.b : twist.a);
+            if (other != null) {
+                other.ignored = true;
+            }
+            twist = null;
+            return;
+        }
         if (pinch != null && (id == pinch.a || id == pinch.b)) {
             actions.release(PINCH_FINGER);
             Finger other = fingers.get(id == pinch.a ? pinch.b : pinch.a);
@@ -598,14 +672,19 @@ final class NpcPoseGestures {
         if (pinch != null) {
             actions.release(PINCH_FINGER);
         }
+        if (twist != null) {
+            actions.twistEnd();
+        }
         fingers.clear();
         pinch = null;
+        twist = null;
     }
 
     // Call often (every frame or ~50 ms) while fingers are down: the long press.
     void tick(long ms) {
         for (Finger finger : fingers.values()) {
-            if (finger.node >= 0 && !finger.ignored && !finger.moved && !finger.grabbing && ms - finger.downMs >= LONG_PRESS_MS) {
+            boolean twisting = twist != null && (finger.id == twist.a || finger.id == twist.b);
+            if (finger.node >= 0 && !finger.ignored && !twisting && !finger.moved && !finger.grabbing && ms - finger.downMs >= LONG_PRESS_MS) {
                 finger.ignored = true;
                 actions.toggleLock(finger.node);
             }

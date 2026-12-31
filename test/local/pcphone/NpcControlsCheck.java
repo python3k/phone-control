@@ -86,6 +86,21 @@ public final class NpcControlsCheck {
         public void hint(String text) {
             calls.add("hint");
         }
+
+        double twistDegrees;
+        double twistSpread;
+
+        @Override
+        public void twist(int node, int other, double degrees, double spread, double[] toward) {
+            calls.add("twist " + node + " " + other);
+            twistDegrees = degrees;
+            twistSpread = spread;
+        }
+
+        @Override
+        public void twistEnd() {
+            calls.add("twist end");
+        }
     }
 
     private static void gestures() {
@@ -122,12 +137,27 @@ public final class NpcControlsCheck {
         log.calls.clear();
         g.down(0, wrist[0], wrist[1], 2000);
         g.down(1, lower[0], lower[1], 2010);
-        g.move(1, lower[0] + 50, lower[1], 2050);
-        expect("same limb: the second finger does nothing", "[]", log.calls.toString());
-        g.move(0, wrist[0] + 50, wrist[1], 2060);
-        expect("same limb: the first finger drags", "[grab 0 4, drag 0]", log.calls.toString());
+        double startAngle = Math.atan2(lower[1] - wrist[1], lower[0] - wrist[0]);
+        double radius = Math.hypot(lower[0] - wrist[0], lower[1] - wrist[1]);
+        double turned = startAngle - Math.toRadians(30);
+        g.move(1, (float) (wrist[0] + radius * Math.cos(turned)), (float) (wrist[1] + radius * Math.sin(turned)), 2050);
+        expect("same limb, two parts: a twist of the two (no drag)", "[twist 4 3]", log.calls.toString());
+        expect("same limb: turning the pair 30 deg counter-clockwise on screen", "30.0", String.format(Locale.ROOT, "%.1f", log.twistDegrees));
+        expect("same limb: the same distance, no bend", "1.00", String.format(Locale.ROOT, "%.2f", log.twistSpread));
+        g.move(1, (float) (wrist[0] + radius * 0.5 * Math.cos(turned)), (float) (wrist[1] + radius * 0.5 * Math.sin(turned)), 2060);
+        expect("same limb: closer together, spread 0.5", "0.50", String.format(Locale.ROOT, "%.2f", log.twistSpread));
         g.up(1, 2100);
+        g.move(0, wrist[0] + 50, wrist[1], 2105);
         g.up(0, 2110);
+        expect("same limb: lifting a finger ends it; the other does not drag", "[twist 4 3, twist 4 3, twist end]", log.calls.toString());
+
+        log.calls.clear();
+        g.down(0, wrist[0], wrist[1], 2200);
+        g.down(1, wrist[0] + 6, wrist[1] + 6, 2210);
+        g.move(1, wrist[0] + 12, wrist[1], 2250);
+        g.up(0, 2300);
+        g.up(1, 2310);
+        expect("one part, two fingers: a turn of that part about its own axis", "[twist 4 4, twist end]", log.calls.toString());
 
         log.calls.clear();
         g.down(0, wrist[0], wrist[1], 3000);
@@ -255,7 +285,7 @@ public final class NpcControlsCheck {
         g.down(1, nearElbow[0], nearElbow[1], 10);
         g.move(1, nearElbow[0] + 40, nearElbow[1], 30);
         g.move(0, nearHand[0] + 40, nearHand[1], 40);
-        expect("side view: two fingers on one arm are one drag", "[grab 0 8, drag 0]", log.calls.toString());
+        expect("side view: two fingers on one arm twist it (no drag)", "[twist 8 7, twist 8 7]", log.calls.toString());
         g.up(1, 50);
         g.up(0, 60);
         log.calls.clear();

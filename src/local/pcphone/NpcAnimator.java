@@ -169,6 +169,9 @@ final class NpcAnimator implements NpcPlayer.Driver {
     private final NpcFreePose free;
     // The fingers' poses (NpcHandPoses).
     private final NpcHandPoses hands;
+    // Pose mode's twist and bend gestures (NpcTwistBend), and the pose shown when one began.
+    private final NpcTwistBend twistBend;
+    private NpcPose twistStart;
     private double[] cameraGlb = {0, 0, 1};
     private final int[] headChain;
     private final int[] eyes;
@@ -190,6 +193,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
         player.driver(this);
         free = new NpcFreePose(rig, new FreeHost());
         hands = new NpcHandPoses(rig);
+        twistBend = new NpcTwistBend(rig);
         NpcRoles roles = NpcRoles.of(rig);
         headChain = headChain(roles);
         eyes = present(roles.eye);
@@ -707,6 +711,29 @@ final class NpcAnimator implements NpcPlayer.Driver {
         grabs.put(finger, new Grab(node, bones, target));
         publishGrabs();
         return true;
+    }
+
+    // A twist or bend gesture (NpcPoseGestures): node and other the parts under the two fingers (the same for a turn of
+    // that part), degrees their turn on screen, spread their distance over the starting one, toward the direction to the
+    // viewer. The first call of a gesture is one undo step; the moved bones are held as poses.
+    void twist(int node, int other, double degrees, double spread, double[] toward) {
+        if (node < 0 || other < 0 || node >= rig.nodeCount() || other >= rig.nodeCount()) {
+            return;
+        }
+        if (twistStart == null) {
+            remember();
+            twistStart = new NpcPose(rig);
+            twistStart.set(shown);
+        }
+        for (Map.Entry<Integer, double[]> e : twistBend.apply(twistStart, node, other, degrees, spread, toward, limits).entrySet()) {
+            if (!locked[e.getKey()]) {
+                hold(e.getKey(), e.getValue());
+            }
+        }
+    }
+
+    void twistEnd() {
+        twistStart = null;
     }
 
     void drag(int finger, double[] target) {

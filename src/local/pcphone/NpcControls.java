@@ -468,6 +468,19 @@ final class NpcControls extends FrameLayout {
         public void hint(String text) {
             show(text);
         }
+
+        @Override
+        public void twist(int node, int other, double degrees, double spread, double[] toward) {
+            animator.submit(() -> animator.twist(node, other, degrees, spread, toward));
+            host.wake();
+        }
+
+        @Override
+        public void twistEnd() {
+            animator.submit(animator::twistEnd);
+            host.wake();
+            NpcAnimCommand.announce();
+        }
     }
 
     // ---- drawing ----
