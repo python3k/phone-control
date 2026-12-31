@@ -22,6 +22,7 @@ final class NpcGenericProfile {
     private final GlbRig rig;
     private final NpcRoles roles;
     private final NpcRestFrame frame;
+    private final NpcHandFrame[] hands = new NpcHandFrame[2];
     private final List<Object> rows = new ArrayList<>();
     private final List<Object> rules = new ArrayList<>();
     private final Map<String, Object> along = new LinkedHashMap<>();
@@ -136,6 +137,8 @@ final class NpcGenericProfile {
         if (hinge != null) {
             swing(side, "elbow", "flexion", NpcJointRanges.ELBOW_FLEXION, hinge[1][0], new int[] {fore}, hinge[0], null, false);
         }
+        hands[s] = new NpcHandFrame(roles, frame, s);
+        longAxisWorld(hand, hands[s].along);
         int[] pronating = append(append(new int[] {fore}, foreTwist), hand);
         Map<Integer, Double> shares = new LinkedHashMap<>();
         double ends = foreTwist.length == 0 ? 0.5 : NpcJointRanges.TWIST_FOREARM;
@@ -151,60 +154,25 @@ final class NpcGenericProfile {
         String side = side(s);
         int hand = roles.hand[s];
         int[][] fingers = roles.fingers[s];
-        double[] lateral = frame.lateral(s);
-        double[] down = NpcRestFrame.scale(frame.up, -1);
-        int middle = first(fingers[2], fingers[1], fingers[3]);
-        double[] h = middle >= 0 ? frame.direction(hand, middle) : null;
-        if (h == null) {
-            h = frame.direction(roles.forearm[s], hand);
-        }
-        if (h == null) {
-            h = down;
-        }
-        double[] thumbSide = fingers[1][0] >= 0 && fingers[4][0] >= 0 ? frame.direction(fingers[4][0], fingers[1][0]) : null;
-        if (thumbSide == null) {
-            thumbSide = frame.front;
-        }
-        thumbSide = NpcTestMotion.unit(NpcIk.minus(thumbSide, NpcRestFrame.scale(h, NpcIk.dot(thumbSide, h))));
-        if (thumbSide == null) {
-            thumbSide = frame.front;
-        }
-        double[] palm = NpcRestFrame.scale(NpcTestMotion.cross(h, thumbSide), s == NpcRoles.LEFT ? 1 : -1);
-        if (NpcIk.dot(palm, lateral) > 0.9) {
-            palm = NpcRestFrame.scale(lateral, -1);
-        }
-        longAxisWorld(hand, h);
-        swing(side, "wrist", "flexion", NpcJointRanges.WRIST_FLEXION, 0, new int[] {hand}, cross(h, palm), null, false);
-        swing(side, "wrist", "radial_deviation", NpcJointRanges.WRIST_RADIAL, 0, new int[] {hand}, cross(h, thumbSide), null, false);
+        NpcHandFrame shape = hands[s];
+        swing(side, "wrist", "flexion", NpcJointRanges.WRIST_FLEXION, 0, new int[] {hand}, cross(shape.along, shape.palm), null, false);
+        swing(side, "wrist", "radial_deviation", NpcJointRanges.WRIST_RADIAL, 0, new int[] {hand}, cross(shape.along, shape.thumbSide), null, false);
         for (int f = 0; f < 5; f++) {
-            int[] bones = fingers[f];
-            double[] previous = h;
             for (int p = 0; p < 3; p++) {
-                int n = bones[p];
+                int n = fingers[f][p];
                 if (n < 0) {
                     break;
                 }
-                double[] d = p + 1 < 3 && bones[p + 1] >= 0 ? frame.direction(n, bones[p + 1]) : null;
-                if (d == null) {
-                    d = previous;
-                }
-                previous = d;
-                longAxisWorld(n, d);
-                double[] towards = f == 0 ? NpcTestMotion.unit(NpcIk.minus(palm, thumbSide)) : palm;
+                longAxisWorld(n, shape.direction[f][p]);
                 double[][] range = f == 0 ? NpcJointRanges.THUMB_FLEXION : NpcJointRanges.FINGER_FLEXION;
-                double[] axis = cross(d, f == 0 && p == 0 ? NpcRestFrame.scale(thumbSide, -1) : towards);
-                if (axis != null) {
-                    swing(side, f == 0 ? "thumb" : "fingers", "flexion_" + p, range[p], 0, new int[] {n}, axis, null, false);
+                if (shape.curl[f][p] != null) {
+                    swing(side, f == 0 ? "thumb" : "fingers", "flexion_" + p, range[p], 0, new int[] {n}, shape.curl[f][p], null, false);
                 }
-                if (p == 0 && f == 0) {
-                    double[] out = cross(d, palm);
-                    if (out != null) {
-                        swing(side, "thumb", "abduction", NpcJointRanges.THUMB_ABDUCTION, 0, new int[] {n}, out, null, false);
-                    }
-                } else if (p == 0 && f != 2) {
-                    double[] away = cross(d, f == 1 ? thumbSide : NpcRestFrame.scale(thumbSide, -1));
-                    if (away != null) {
-                        swing(side, "fingers", "abduction", NpcJointRanges.FINGER_SPREAD, 0, new int[] {n}, away, null, false);
+                if (p == 0 && shape.spread[f] != null) {
+                    if (f == 0) {
+                        swing(side, "thumb", "abduction", NpcJointRanges.THUMB_ABDUCTION, 0, new int[] {n}, shape.spread[f], null, false);
+                    } else {
+                        swing(side, "fingers", "abduction", NpcJointRanges.FINGER_SPREAD, 0, new int[] {n}, shape.spread[f], null, false);
                     }
                 }
             }
@@ -439,15 +407,6 @@ final class NpcGenericProfile {
         for (int n = 0; n < rig.nodeCount(); n++) {
             if (rig.parents[n] == node) {
                 return n;
-            }
-        }
-        return -1;
-    }
-
-    private static int first(int[]... candidates) {
-        for (int[] c : candidates) {
-            if (c[0] >= 0) {
-                return c[0];
             }
         }
         return -1;

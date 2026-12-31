@@ -95,6 +95,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
         boolean lookCamera;
         final double[][] reach = new double[2][];
         NpcFreePose.Saved free;
+        double[][] hands;
     }
 
     final GlbRig rig;
@@ -166,6 +167,8 @@ final class NpcAnimator implements NpcPlayer.Driver {
     private float[] figureToGlb = GlbReader.identity();
     // The root, contacts, planted feet, floor and pose timelines (NpcFreePose).
     private final NpcFreePose free;
+    // The fingers' poses (NpcHandPoses).
+    private final NpcHandPoses hands;
     private double[] cameraGlb = {0, 0, 1};
     private final int[] headChain;
     private final int[] eyes;
@@ -186,6 +189,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
         this.couplings = new NpcCouplings(rig, limits);
         player.driver(this);
         free = new NpcFreePose(rig, new FreeHost());
+        hands = new NpcHandPoses(rig);
         NpcRoles roles = NpcRoles.of(rig);
         headChain = headChain(roles);
         eyes = present(roles.eye);
@@ -334,6 +338,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
         advanceBlink(dt);
         advance(poses, dt);
         advance(expressions, dt);
+        hands.advance(dt);
         if (look != null) {
             look.advance(dt);
             if (look.gone()) {
@@ -361,7 +366,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     // Something changes over time: a motion, a fade going on, or a live aim (look-at the camera follows the view).
     boolean moving() {
-        if (player.moving() || !grabs.isEmpty() || look != null || reach[0] != null || reach[1] != null || blinkPhase >= 0 || free.moving()) {
+        if (player.moving() || !grabs.isEmpty() || look != null || reach[0] != null || reach[1] != null || blinkPhase >= 0 || free.moving() || hands.fading()) {
             return true;
         }
         for (Layer layer : poses.values()) {
@@ -439,6 +444,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
                 }
             }
         }
+        hands.apply(pose, limits, locked);
         free.afterLayers(pose, limits, locked);
         if (collisions != null && markMovable()) {
             collisions.resolve(pose, movable, active, locked, NpcCollisions.SWEEPS, true);
@@ -951,6 +957,8 @@ final class NpcAnimator implements NpcPlayer.Driver {
                     return history(redo, undo, "nothing to redo");
                 case "save-pose":
                     return savePose(w);
+                case "hand":
+                    return hand(w);
                 case "root":
                 case "foot":
                 case "contact":
@@ -970,7 +978,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
     static final String USAGE = "say npc state, clips, expressions, joints [TEXT], play CLIP [loop|once] [speed S] [fade SEC], stop [fade SEC], "
         + "pause, resume, blend CLIP W|off, expression NAME W|off [fade SEC], look-at camera|X Y Z|off [weight W] [fade SEC], "
         + "pose JOINT RX RY RZ|off|clear [fade SEC], reach left|right X Y Z|off [fade SEC], blink on|off, lock JOINT, unlock JOINT|all, reset, undo, redo, "
-        + "save-pose NAME, " + NpcFreePose.USAGE;
+        + "save-pose NAME, hand left|right relaxed|fist|point|grip|open [WEIGHT] [FADE]|off [FADE], " + NpcFreePose.USAGE;
 
     private Result play(String[] w) {
         if (w.length < 2) {
@@ -1208,6 +1216,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     private void clearLayers(double fade) {
         free.clear(fade);
+        hands.clear(fade);
         for (Layer layer : poses.values()) {
             layer.leaving = true;
             layer.fade = fade;
@@ -1247,6 +1256,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
         s.locks.putAll(locks);
         s.free = free.save();
+        s.hands = hands.save();
         if (look != null && !look.leaving) {
             s.look = look.target.clone();
             s.lookCamera = lookCamera;
@@ -1262,6 +1272,9 @@ final class NpcAnimator implements NpcPlayer.Driver {
     private void restore(Snapshot s) {
         if (s.free != null) {
             free.restore(s.free);
+        }
+        if (s.hands != null) {
+            hands.restore(s.hands);
         }
         poses.clear();
         NpcPose restored = new NpcPose(rig);
@@ -1503,6 +1516,45 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     // A sequence's hand poses for a side (built with the hand poses).
     private void sequenceHands(String side, List<Object[]> blend) {
+        int s = "left".equalsIgnoreCase(side) ? 0 : "right".equalsIgnoreCase(side) ? 1 : -1;
+        if (s >= 0) {
+            hands.hold(s, blend);
+        }
+    }
+
+    // npc hand left|right relaxed|fist|point|grip|open [WEIGHT] [FADE], or off [FADE] (or weight W, fade SEC).
+    private Result hand(String[] w) {
+        if (w.length < 3 || (!"left".equalsIgnoreCase(w[1]) && !"right".equalsIgnoreCase(w[1]))) {
+            return error("say npc hand left|right " + String.join("|", NpcHandPoses.NAMES) + "|off [WEIGHT 0-1] [FADE SEC]");
+        }
+        int side = "left".equalsIgnoreCase(w[1]) ? 0 : 1;
+        int pose = NpcHandPoses.index(w[2]);
+        if (pose < 0 && !"off".equalsIgnoreCase(w[2])) {
+            return error("no hand pose " + w[2] + " (" + String.join(", ", NpcHandPoses.NAMES) + ", off)");
+        }
+        if (!hands.has(side)) {
+            return error("this figure's " + w[1] + " hand has no finger bones");
+        }
+        int at = 3;
+        double weight = 1;
+        if (pose >= 0 && w.length > at && !isWord(w[at])) {
+            weight = parse(w[at++], "weight");
+        }
+        weight = number(w, "weight", weight);
+        double fade = number(w, "fade", w.length > at && !isWord(w[at]) ? parse(w[at], "fade") : DEFAULT_FADE);
+        if (weight < 0 || weight > 1) {
+            return error("weight must be 0 to 1");
+        }
+        if (fade > NpcHandPoses.MAX_FADE_S) {
+            return error("fade must be 0 to " + (int) NpcHandPoses.MAX_FADE_S);
+        }
+        remember();
+        hands.set(side, pose, weight, fade);
+        return ok("");
+    }
+
+    private static boolean isWord(String text) {
+        return !text.isEmpty() && Character.isLetter(text.charAt(0));
     }
 
     int morph(String name) {
@@ -1622,7 +1674,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
             out.append(first ? "" : ",").append(quote(name));
             first = false;
         }
-        out.append("],").append(free.json()).append(",\"limits_rows\":").append(limits.rows).append(",\"correctives\":").append(correctives == null ? 0 : correctives.count())
+        out.append("],\"hands\":").append(hands.json()).append(',').append(free.json()).append(",\"limits_rows\":").append(limits.rows).append(",\"correctives\":").append(correctives == null ? 0 : correctives.count())
             .append(",\"fps\":").append(quote(fps)).append(",\"blink\":").append(blinkOn).append(",\"blink_morphs\":").append(blinkMorphs.length);
         return out.toString();
     }
