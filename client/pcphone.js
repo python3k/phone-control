@@ -1280,8 +1280,11 @@ function arprobeCommand() {
   exitWithoutAnswerAfter(15000);
 }
 
-const NPC_ANIM_VERBS = ['open', 'close', 'state', 'clips', 'expressions', 'joints', 'play', 'stop', 'pause', 'resume', 'blend',
+// A function, not a const: the command dispatch near the top runs before a const further down is set.
+function npcAnimVerbs() {
+  return ['open', 'close', 'state', 'clips', 'expressions', 'joints', 'play', 'stop', 'pause', 'resume', 'blend',
   'expression', 'look-at', 'pose', 'reach', 'lock', 'unlock', 'save-pose'];
+}
 
 // pcphone npc: the AR figures' commands (status, clear, height, hide, show; undo, redo and reset while no NPC view is
 // open) answer with the npc event; the animation commands of the NPC in the full-screen 3D view answer with npc_anim.
@@ -1301,7 +1304,7 @@ function npcCommand() {
     npcSend([npcRigLine(rest[1])], 15000);
     return;
   }
-  if (NPC_ANIM_VERBS.includes(choice)) {
+  if (npcAnimVerbs().includes(choice)) {
     npcSend(['npc ' + rest.join(' ')], choice === 'open' ? 40000 : 15000);
     return;
   }

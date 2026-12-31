@@ -309,7 +309,7 @@ public final class NpcApiCheck {
         String client = source("client/pcphone.js");
         expect("client: npc load posts and opens", true, client.contains("function npcLoad()") && client.contains("'npc open ' + hash"));
         expect("client: the hash is the app's SHA-256", true, client.contains("createHash('sha256')"));
-        expect("client: animation verbs", true, client.contains("const NPC_ANIM_VERBS = ['open', 'close', 'state'"));
+        expect("client: animation verbs", true, client.contains("function npcAnimVerbs() {\n  return ['open', 'close', 'state'"));
         expect("command: undo, redo and reset go to the animator only while one is open", true,
             source("src/local/pcphone/NpcAnimCommand.java").contains("(SHARED.contains(verb) && animator != null)"));
     }
