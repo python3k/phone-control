@@ -4,7 +4,8 @@ package local.pcphone;
 // chain (neck to head) so the head's front points at a target, the turn spread over the chain; reach is a two-bone IK
 // (upper arm, forearm) that bends the elbow to the distance of the target (law of cosines, in the plane the arm bends in
 // now) and then turns the shoulder so the hand lands on it, a few passes. Both turn bones in the world (NpcPose.
-// turnInWorld) and keep each bone within the joint limits (NpcLimits) after every turn; a locked bone is not turned.
+// turnInWorld) and keep each bone within the joint limits (NpcLimits) after every turn; a locked bone is not turned;
+// the shoulder's turn is shared with the shoulder girdle (turn).
 // weight 0 to 1 blends from the clip's pose to the full aim. Plain Java.
 final class NpcIk {
 
@@ -99,8 +100,7 @@ final class NpcIk {
                 rig.worlds(pose, world);
                 double[] turn = fromTo(minus(position(world, c), position(world, a)), minus(target, position(world, a)));
                 if (turn != null) {
-                    pose.turnInWorld(a, new double[] {turn[0], turn[1], turn[2]}, turn[3]);
-                    limits.clamp(pose, a);
+                    turn(pose, a, new double[] {turn[0], turn[1], turn[2]}, turn[3], limits, locked);
                 }
             }
         }
@@ -108,11 +108,35 @@ final class NpcIk {
         double arm = length(minus(position(world, b), position(world, a))) + length(minus(position(world, c), position(world, b)));
         boolean reached = length(minus(position(world, c), target)) < 0.02 * arm;
         if (weight < 1) {
-            for (int n : new int[] {a, b}) {
+            int[] girdle = limits.splitNodes(a);
+            int[] moved = girdle == null ? new int[] {a, b} : java.util.Arrays.copyOf(girdle, girdle.length + 1);
+            if (girdle != null) {
+                moved[girdle.length] = b;
+            }
+            for (int n : moved) {
                 NpcPose.slerp(start.r, n * 4, pose.r, n * 4, (float) weight, pose.r, n * 4);
             }
         }
         return reached;
+    }
+
+    // Turns node about a world axis and keeps it within the limits; an upper arm (the lead of the arm-raise rule) shares
+    // the turn with the shoulder girdle, each bone its share about the same axis. Locked bones are not turned.
+    static void turn(NpcPose pose, int node, double[] axis, double angle, NpcLimits limits, boolean[] locked) {
+        int[] nodes = limits.splitNodes(node);
+        if (nodes == null) {
+            pose.turnInWorld(node, axis, angle);
+            limits.clamp(pose, node);
+            return;
+        }
+        double[] shares = limits.splitShares(node);
+        for (int i = 0; i < nodes.length; i++) {
+            if (locked != null && locked[nodes[i]]) {
+                continue;
+            }
+            pose.turnInWorld(nodes[i], axis, angle * shares[i]);
+            limits.clamp(pose, nodes[i]);
+        }
     }
 
     private static double clampUnit(double x) {

@@ -15,8 +15,9 @@ import java.util.Map;
 //  - One finger on a part and one in the air: only the drag; the air finger is ignored.
 //  - Holding a finger still on a part for LONG_PRESS_MS toggles that part's lock (no drag).
 // The results go to Actions in glTF points; the NPC's animator does the moving (NpcAnimator.grab, drag, release).
-// Body parts are the skin's joints, without the face (below the head), fingers, toes and the skeleton's base (dragging
-// never turns or moves the whole body). Plain Java.
+// Body parts are the skin's joints, without the face (below the head), fingers, toes, the skeleton's base (dragging
+// never turns or moves the whole body) and helper bones between two joints (a finger on the shin picks the knee or the
+// ankle, whichever end is nearer; the shin stays straight). Plain Java.
 final class NpcPoseGestures {
 
     static final float HIT_DP = 48;
@@ -93,6 +94,7 @@ final class NpcPoseGestures {
     private final float hitPx;
     private final float slopPx;
     final boolean[] grabbable;
+    private final int[] link;
     private final int[] limb;
     private final int[][] torso;
     private final boolean[] trunk;
@@ -106,6 +108,7 @@ final class NpcPoseGestures {
         this.hitPx = HIT_DP * pixelsPerDp;
         this.slopPx = SLOP_DP * pixelsPerDp;
         this.grabbable = grabbable(rig);
+        this.link = links(rig, grabbable);
         this.limb = limbs(rig);
         this.torso = torso(rig);
         this.trunk = base(rig);
@@ -131,7 +134,37 @@ final class NpcPoseGestures {
             boolean small = name.contains("finger") || name.contains("thumb") || name.contains("metacarpal") || name.contains("toe")
                 || name.contains("breast") || name.contains("index") || name.contains("pinky") || name.contains("ring") || name.contains("middle");
             boolean face = head >= 0 && n != head && descends(rig, n, head);
-            out[n] = !small && !face && !base[n];
+            out[n] = !small && !face && !base[n] && !helper(name);
+        }
+        return out;
+    }
+
+    // A helper bone between two real joints (the second upper arm, forearm, thigh and shin bones, which only twist or
+    // stay still; shoulder01, the girdle's middle bone; the pelvis bones beside the hips): no grab target of its own.
+    static boolean helper(String lowerName) {
+        String stem = lowerName.replaceAll("[._](l|r|left|right)$", "");
+        return stem.matches("(upperarm|lowerarm|upperleg|lowerleg)0[2-9]") || stem.equals("shoulder01") || stem.startsWith("pelvis");
+    }
+
+    // For each grab target, the nearest grab target above it (past helper bones), the other end of the bone the finger
+    // can land on; -1 for none.
+    static int[] links(GlbRig rig, boolean[] grabbable) {
+        int[] out = new int[rig.nodeCount()];
+        for (int n = 0; n < out.length; n++) {
+            out[n] = -1;
+            if (!grabbable[n]) {
+                continue;
+            }
+            for (int m = rig.parents[n]; m >= 0; m = rig.parents[m]) {
+                if (grabbable[m]) {
+                    out[n] = m;
+                    break;
+                }
+                String name = rig.names[m].toLowerCase(Locale.ROOT);
+                if (!helper(name)) {
+                    break;
+                }
+            }
         }
         return out;
     }
@@ -214,8 +247,8 @@ final class NpcPoseGestures {
             if (d < hitPx && !hidden(s, n, p[0], p[1], p[2])) {
                 found.add(new double[] {n, d, p[2]});
             }
-            int parent = rig.parents[n];
-            if (parent >= 0 && grabbable[parent]) {
+            int parent = link[n];
+            if (parent >= 0) {
                 float[] q = s.node(parent);
                 double vx = p[0] - q[0];
                 double vy = p[1] - q[1];

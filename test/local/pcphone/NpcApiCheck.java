@@ -62,24 +62,52 @@ public final class NpcApiCheck {
 
     private static void limits() {
         GlbRig rig = body();
-        String table = "{\"rows\":[{\"joint\":\"elbow\",\"range_deg\":[0,90],\"bind_offset_deg\":0,\"axes\":{\"lowerarm01.R\":[0,0,1]},\"note\":\"\"},"
-            + "{\"joint\":\"elbow\",\"motion\":\"extension\",\"range_deg\":[0,10],\"axes\":{\"lowerarm01.R\":[0,0,-1]},\"note\":\"\"},"
-            + "{\"joint\":\"neck\",\"range_deg\":[-40,40],\"axes\":{\"root\":[0,1,0],\"head\":[0,1,0]},\"note\":\"spread over the chain\"},"
-            + "{\"joint\":\"finger\",\"range_deg\":[[0,90],[0,80]],\"axes\":{\"wrist.R\":[1,0,0]}}]}";
+        String table = "{\"rows\":["
+            + "{\"joint\":\"elbow\",\"motion\":\"flexion\",\"range_deg\":[-10,90],\"bind_offset_deg\":0,\"axes\":{\"lowerarm01.R\":[0,0,1]},\"note\":\"hinge\"},"
+            + "{\"joint\":\"forearm\",\"motion\":\"pronation\",\"range_deg\":[-40,40],\"axes\":{\"lowerarm01.R\":[0,1,0],\"wrist.R\":[0,1,0]},"
+            + "\"note\":\"twist about own Y, spread\"},"
+            + "{\"joint\":\"shoulder\",\"motion\":\"flexion\",\"range_deg\":[-60,120],\"axes\":{\"upperarm01.R\":[1,0,0]},\"note\":\"\"},"
+            + "{\"joint\":\"shoulder\",\"motion\":\"extension\",\"range_deg\":[-60,120],\"axes\":{\"upperarm01.R\":[-0.6,0,-0.8]},\"note\":\"\"},"
+            + "{\"joint\":\"shoulder\",\"motion\":\"abduction\",\"range_deg\":[-30,90],\"axes\":{\"upperarm01.R\":[0,0,1]},\"note\":\"\"},"
+            + "{\"joint\":\"shoulder\",\"motion\":\"adduction\",\"range_deg\":[-30,90],\"axes\":{\"upperarm01.R\":[0,0,-1]},\"note\":\"\"},"
+            + "{\"joint\":\"finger\",\"range_deg\":[[0,90],[0,80]],\"axes\":{\"finger3-1.R\":[1,0,0]}}]}";
         NpcLimits limits = NpcLimits.parse(rig, table);
-        expect("limits: two rows used (the opposite axis and the nested finger row left out)", 2, limits.rows);
-        expect("limits: the forearm has one limit", 1, limits.of(3).size());
-        expect("limits: a spread row gives each bone half the range", "20.0", String.valueOf(limits.of(1).get(0).max));
-        expect("limits: the wrist is free", false, limits.limits(4));
+        expect("limits: six rows used (the finger row names no bone of this rig)", 6, limits.rows);
+        expect("limits: the forearm twists by its share, 20 each way", "-20.0 20.0", limits.joint(3).twistMin + " " + limits.joint(3).twistMax);
+        expect("limits: the elbow is a hinge, two directions", 2, limits.joint(3).directions.size());
+        expect("limits: the shoulder has four directions (extension on its own axis, not flexion's)", 4, limits.joint(2).directions.size());
+        expect("limits: a bone without rows is locked once a table is read", "true true", limits.fixed(1) + " " + limits.fixed(0));
+        expect("limits: without a table every bone is free", false, NpcLimits.none(rig).limits(1));
         NpcPose pose = new NpcPose(rig);
         setRotation(pose, 3, NpcPose.axisAngle(new double[] {0, 0, 1}, Math.toRadians(120)));
         expect("limits: 120 degrees is clamped", true, limits.clamp(pose, 3));
         expect("limits: back to 90", "90.0", String.format(Locale.ROOT, "%.1f", NpcLimits.twistDegrees(pose.rotation(3), new double[] {0, 0, 1})));
         setRotation(pose, 3, NpcPose.axisAngle(new double[] {0, 0, 1}, Math.toRadians(-30)));
         limits.clamp(pose, 3);
-        expect("limits: -30 degrees comes back to 0", "0.0", String.format(Locale.ROOT, "%.1f", Math.abs(NpcLimits.twistDegrees(pose.rotation(3), new double[] {0, 0, 1}))));
+        expect("limits: -30 degrees comes back to -10", "-10.0", String.format(Locale.ROOT, "%.1f", NpcLimits.twistDegrees(pose.rotation(3), new double[] {0, 0, 1})));
         setRotation(pose, 3, NpcPose.axisAngle(new double[] {0, 0, 1}, Math.toRadians(45)));
         expect("limits: 45 degrees stays", false, limits.clamp(pose, 3));
+        setRotation(pose, 3, NpcPose.axisAngle(new double[] {1, 0, 0}, Math.toRadians(30)));
+        expect("limits: a sideways elbow is turned back", true, limits.clamp(pose, 3));
+        expect("limits: no sideways bend left", "0.0", String.format(Locale.ROOT, "%.1f", Math.abs(NpcLimits.twistDegrees(pose.rotation(3), new double[] {1, 0, 0}))));
+        setRotation(pose, 3, NpcPose.axisAngle(new double[] {0, 1, 0}, Math.toRadians(60)));
+        limits.clamp(pose, 3);
+        expect("limits: the forearm twist stops at its share", "20.0", String.format(Locale.ROOT, "%.1f", NpcLimits.twistDegrees(pose.rotation(3), new double[] {0, 1, 0})));
+        setRotation(pose, 1, NpcPose.axisAngle(new double[] {0, 1, 0}, Math.toRadians(30)));
+        expect("limits: a locked bone goes back to rest", "true 1.0000", limits.clamp(pose, 1) + " " + String.format(Locale.ROOT, "%.4f", pose.rotation(1)[3]));
+        setRotation(pose, 2, NpcPose.axisAngle(new double[] {1, 0, 0}, Math.toRadians(110)));
+        expect("limits: shoulder flexion alone within its range stays", false, limits.clamp(pose, 2));
+        setRotation(pose, 2, NpcPose.axisAngle(new double[] {0, 0, 1}, Math.toRadians(85)));
+        expect("limits: shoulder abduction alone within its range stays", false, limits.clamp(pose, 2));
+        double[] both = {0.9 * 120, 0, 0.9 * 90};
+        double size = NpcIk.length(both);
+        setRotation(pose, 2, NpcPose.axisAngle(new double[] {both[0] / size, 0, both[2] / size}, Math.toRadians(size)));
+        expect("limits: 90 % of flexion and 90 % of abduction at once is cut back", true, limits.clamp(pose, 2));
+        double[] st = limits.swingTwist(pose, 2);
+        expect("limits: onto the ellipse through both", "1.00", String.format(Locale.ROOT, "%.2f", Math.hypot(st[0] / 120, st[2] / 90)));
+        setRotation(pose, 2, NpcPose.axisAngle(new double[] {-0.6, 0, -0.8}, Math.toRadians(70)));
+        limits.clamp(pose, 2);
+        expect("limits: extension on its own axis stops at 60", "60.0", String.format(Locale.ROOT, "%.1f", NpcIk.length(Arrays.copyOf(limits.swingTwist(pose, 2), 3))));
         expect("limits: twist of a quarter turn", "90.0", String.format(Locale.ROOT, "%.1f",
             NpcLimits.twistDegrees(NpcPose.axisAngle(new double[] {1, 0, 0}, Math.PI / 2), new double[] {1, 0, 0})));
         try {

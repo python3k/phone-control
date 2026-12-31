@@ -116,6 +116,12 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     static final int DRAG_PASSES = 6;
     static final double TRUNK_STIFFNESS = 0.25;
+    // Within this share of the figure's height a grabbed part has reached its target; the limb is stuck when its last
+    // pass brings the part less than GRAB_STALL nearer.
+    static final double GRAB_TOLERANCE = 0.005;
+    static final double GRAB_STALL = 0.0005;
+    // The figure's height at rest (glTF units), for tolerances.
+    private final double height;
 
     private static final class Grab {
         final int node;
@@ -154,6 +160,14 @@ final class NpcAnimator implements NpcPlayer.Driver {
         for (int n = headChain.length == 0 ? -1 : headChain[headChain.length - 1]; n >= 0 && !base[n]; n = rig.parents[n]) {
             trunk[n] = true;
         }
+        float[] restWorld = rig.worlds(new NpcPose(rig), new float[rig.nodeCount() * 16]);
+        double low = Double.MAX_VALUE;
+        double high = -Double.MAX_VALUE;
+        for (int n = 0; n < rig.nodeCount(); n++) {
+            low = Math.min(low, restWorld[n * 16 + 13]);
+            high = Math.max(high, restWorld[n * 16 + 13]);
+        }
+        height = high > low ? high - low : 1;
         if (!motions.isEmpty()) {
             player.play(motions.get(0), true, 1, 0);
         }
@@ -353,21 +367,38 @@ final class NpcAnimator implements NpcPlayer.Driver {
         layer.fade = 0;
     }
 
-    // Cyclic coordinate descent over every grab's chain, nearest bone first, the trunk stiffer than the limbs so the
-    // limb moves first and the spine bends only when pulled further; each turn kept within the joint limits. The result
-    // is kept as joint poses, so it stays when the finger lets go.
+    // Cyclic coordinate descent over every grab's chain, nearest bone first, each turn kept within the joint limits
+    // (bones the limits lock are skipped; an upper arm's turn is shared with the shoulder girdle by the arm-raise rule).
+    // First the limb alone; only when it cannot reach the target (at its length or its limits) does the trunk give, and
+    // then stiffly (TRUNK_STIFFNESS), each spine bone within its share of the spine's range. The result is kept as joint
+    // poses, so it stays when the finger lets go.
     private void solveGrabs(NpcPose pose, float[] world) {
-        for (int pass = 0; pass < DRAG_PASSES; pass++) {
-            for (Grab grab : grabs.values()) {
-                for (int bone : grab.chain) {
-                    rig.worldsAlong(pose, grab.node, world);
-                    double[] joint = NpcIk.position(world, bone);
-                    double[] turn = NpcIk.fromTo(NpcIk.minus(NpcIk.position(world, grab.node), joint), NpcIk.minus(grab.target, joint));
-                    if (turn == null) {
-                        continue;
+        double before = Double.MAX_VALUE;
+        for (int phase = 0; phase < 2; phase++) {
+            if (phase == 1) {
+                double after = grabsMiss(pose, world);
+                // The limb reached, or it still closes in (the next frames carry on): the trunk stays.
+                if (after <= GRAB_TOLERANCE * height || before - after > GRAB_STALL * height) {
+                    break;
+                }
+            }
+            for (int pass = 0; pass < DRAG_PASSES; pass++) {
+                if (phase == 0 && pass == DRAG_PASSES - 1) {
+                    before = grabsMiss(pose, world);
+                }
+                for (Grab grab : grabs.values()) {
+                    for (int bone : grab.chain) {
+                        if ((phase == 0 && trunk[bone]) || limits.fixed(bone) || follows(grab, bone)) {
+                            continue;
+                        }
+                        rig.worldsAlong(pose, grab.node, world);
+                        double[] joint = NpcIk.position(world, bone);
+                        double[] turn = NpcIk.fromTo(NpcIk.minus(NpcIk.position(world, grab.node), joint), NpcIk.minus(grab.target, joint));
+                        if (turn == null) {
+                            continue;
+                        }
+                        NpcIk.turn(pose, bone, new double[] {turn[0], turn[1], turn[2]}, turn[3] * (trunk[bone] ? TRUNK_STIFFNESS : 1), limits, locked);
                     }
-                    pose.turnInWorld(bone, new double[] {turn[0], turn[1], turn[2]}, turn[3] * (trunk[bone] ? TRUNK_STIFFNESS : 1));
-                    limits.clamp(pose, bone);
                 }
             }
         }
@@ -376,6 +407,30 @@ final class NpcAnimator implements NpcPlayer.Driver {
                 hold(bone, pose.rotation(bone));
             }
         }
+    }
+
+    // The bone shares the turn of a lead bone (the shoulder girdle with the upper arm) that this grab turns itself.
+    private boolean follows(Grab grab, int bone) {
+        int lead = limits.splitLead(bone);
+        if (lead < 0 || lead == bone) {
+            return false;
+        }
+        for (int n : grab.chain) {
+            if (n == lead) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The largest distance of a grabbed part from its target.
+    private double grabsMiss(NpcPose pose, float[] world) {
+        double miss = 0;
+        for (Grab grab : grabs.values()) {
+            rig.worldsAlong(pose, grab.node, world);
+            miss = Math.max(miss, NpcIk.length(NpcIk.minus(NpcIk.position(world, grab.node), grab.target)));
+        }
+        return miss;
     }
 
     private void publishLocks() {

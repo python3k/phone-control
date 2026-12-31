@@ -1,52 +1,134 @@
 package local.pcphone;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-// What a human body allows, per joint, for the poses the AI or the user set and for look-at and reach (not for clips,
-// which are trusted): limits read from a joint range table (the skeleton test's joint_ranges.json) as rows of
-// {side, joint, motion, range_deg [min, max], bind_offset_deg, axes {bone: [x, y, z]}, note}. A row's angle is
-// bind_offset + the turn of the bone about its axis, taken from its rotation relative to the rest pose by swing-twist
-// (rel = local * rest^-1, axis in the parent's frame, as the table's convention says; a row whose axis is the bone's own
-// +Y and whose note says so is a twist, rel = rest^-1 * local). A row spread over several bones ("spread", "split
-// 50/50") gives each bone its share of the range; a row over several bones without that (the shoulder's swing shared
-// with the clavicle) limits only its last bone, with the whole range. Of two rows with opposite axes (flexion and
-// extension) the first is kept: their range covers both directions. Rows with more than one range (fingers) are left
-// out. clamp turns a bone back into its range about each axis. Plain Java, no Android types.
+// What a human body allows, per joint, for the poses the AI or the user set and for drags, look-at and reach (not for
+// clips, which are trusted): limits read from a joint range table (the skeleton test's joint_ranges.json) as rows of
+// {side, joint, motion, range_deg [min, max], bind_offset_deg, axes {bone: [x, y, z]}, note} plus its "rules".
+// The table's axes are in each bone's own rest frame (Blender's pose-bone rotation, which the skeleton test turned:
+// rom_pose.py), so a bone's turn from rest is rel = rest^-1 * local. That turn is split by swing-twist about the bone's
+// twist axis (the axis of its twist or rotation row, such as the forearm's own +Y or the tilted spine's rotation axis;
+// its own +Y without one) into a twist and a swing:
+//  - twist: rows along the twist axis give one signed range (none: no twist);
+//  - swing: each other row gives directions across the twist axis with how far the bone may swing that way from rest
+//    (max - bind along the row's axis; for the second row of a pair, such as extension after flexion, bind - min along
+//    its own axis; a single row both ways). Between two neighbouring directions the limit is an ellipse through both,
+//    so combined extremes (forward and out at once) are cut back as a whole; where neighbouring directions are
+//    RAYS_ONLY_DEG or more apart (a hinge: only bend and straighten) the bone may only swing along them.
+// A row over several bones gives each its share: the percentages in the note, else the table's split rule for exactly
+// those bones (forearm 30/40/30, upper arm and thigh 50/50, spine and neck evenly), else evenly; the spine's and neck's
+// per-bone shares together keep the whole chain within the row's range. A bone with single-bone rows of its own joint
+// (the clavicle) takes no swing share of another joint's rows (the arm raise). Rows with one range per bone (fingers)
+// give each bone its range; fingers 2, 4 and 5, which the table lists by finger 3 only, borrow finger 3's rows.
+// Once a table is read, a bone without any row is locked at its rest rotation (helper bones such as lowerleg02, the
+// pelvis bones); without a table (none) every bone is free. The hamstring rule lowers the hip's flexion limit while the
+// knee is straight; the arm-raise rule names how a raise of the upper arm is shared with the shoulder girdle (split).
+// Plain Java, no Android types.
 final class NpcLimits {
 
-    static final class Limit {
-        final double[] axis;
-        final double min;
-        final double max;
-        final double bind;
-        final boolean own;
+    static final double SWING_EPS_DEG = 1e-3;
+    static final double RAYS_ONLY_DEG = 170;
+    static final double SAME_WAY_DEG = 1;
+    static final double TOLERANCE_DEG = 0.05;
+    // A row whose axis is at least this close to the bone's own +Y (cosine) is its twist.
+    static final double TWIST_AXIS_MIN = 0.8;
 
-        Limit(double[] axis, double min, double max, double bind, boolean own) {
+    // One direction a bone may swing, in its own rest frame, across its twist axis, and how far (degrees from rest).
+    static final class Direction {
+        final double[] axis;
+        final double max;
+        final double angle;
+
+        Direction(double[] axis, double max, double angle) {
             this.axis = axis;
-            this.min = min;
             this.max = max;
-            this.bind = bind;
-            this.own = own;
+            this.angle = angle;
         }
     }
 
-    private final List<List<Limit>> byNode;
+    // A bone's limits: free (no table), locked (no rows), or swing directions and a twist range.
+    static final class Joint {
+        final boolean free;
+        final double[] along;
+        final double[] e1;
+        final double[] e2;
+        final List<Direction> directions = new ArrayList<>();
+        double twistMin;
+        double twistMax;
+        // The hamstring rule on a hip: the knee and its bend direction, the flexion direction here, the anatomical offsets.
+        int knee = -1;
+        double[] kneeAxis;
+        double kneeBind;
+        int flexion = -1;
+        double flexionBind;
+        double base = 80;
+        double perKnee = 0.4;
+        double cap = 125;
+
+        Joint(boolean free, double[] along) {
+            this.free = free;
+            this.along = along;
+            double[] helper = Math.abs(along[0]) < 0.9 ? new double[] {1, 0, 0} : new double[] {0, 0, 1};
+            this.e1 = NpcTestMotion.unit(NpcTestMotion.cross(helper, along));
+            this.e2 = NpcTestMotion.cross(along, e1);
+        }
+
+        boolean locked() {
+            return !free && directions.isEmpty() && twistMin == 0 && twistMax == 0;
+        }
+    }
+
+    // A raw entry while reading: a swing direction (axis, hi = how far) or a twist range about the bone (lo, hi).
+    private static final class Entry {
+        final double[] axis;
+        final double lo;
+        final double hi;
+        final boolean twist;
+
+        Entry(double[] axis, double lo, double hi, boolean twist) {
+            this.axis = axis;
+            this.lo = lo;
+            this.hi = hi;
+            this.twist = twist;
+        }
+    }
+
+    private final GlbRig rig;
+    private final Joint[] joints;
+    private final int[] hipOfKnee;
+    private final int[] splitLead;
+    private final Map<Integer, int[]> splitNodes = new LinkedHashMap<>();
+    private final Map<Integer, double[]> splitShares = new LinkedHashMap<>();
     final int rows;
 
-    private NpcLimits(List<List<Limit>> byNode, int rows) {
-        this.byNode = byNode;
+    private NpcLimits(GlbRig rig, Joint[] joints, int rows) {
+        this.rig = rig;
+        this.joints = joints;
         this.rows = rows;
+        this.hipOfKnee = new int[joints.length];
+        this.splitLead = new int[joints.length];
+        Arrays.fill(hipOfKnee, -1);
+        Arrays.fill(splitLead, -1);
     }
 
     static NpcLimits none(GlbRig rig) {
-        List<List<Limit>> empty = new ArrayList<>();
-        for (int n = 0; n < rig.nodeCount(); n++) {
-            empty.add(new ArrayList<>());
+        Joint[] joints = new Joint[rig.nodeCount()];
+        for (int n = 0; n < joints.length; n++) {
+            joints[n] = new Joint(true, new double[] {0, 1, 0});
         }
-        return new NpcLimits(empty, 0);
+        return new NpcLimits(rig, joints, 0);
+    }
+
+    private static String stem(String bone) {
+        String lower = bone.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".l") || lower.endsWith(".r") ? lower.substring(0, lower.length() - 2) : lower;
     }
 
     // The table's JSON text for this rig; IllegalArgumentException when it is not a joint range table.
@@ -56,58 +138,361 @@ final class NpcLimits {
         if (!(parsed instanceof Map) || !(((Map<String, Object>) parsed).get("rows") instanceof List)) {
             throw new IllegalArgumentException("not a joint range table (no rows)");
         }
-        NpcLimits limits = none(rig);
+        Map<String, Object> table = (Map<String, Object>) parsed;
+        List<Map<String, Object>> rules = new ArrayList<>();
+        if (table.get("rules") instanceof List) {
+            for (Object rule : (List<Object>) table.get("rules")) {
+                if (rule instanceof Map) {
+                    rules.add((Map<String, Object>) rule);
+                }
+            }
+        }
+        List<Map<String, Object>> rowList = new ArrayList<>();
+        for (Object item : (List<Object>) table.get("rows")) {
+            if (item instanceof Map && ((Map<String, Object>) item).get("axes") instanceof Map) {
+                rowList.add((Map<String, Object>) item);
+            }
+        }
+        int count = rig.nodeCount();
+        double[][] along = new double[count][];
+        double[] best = new double[count];
+        for (int n = 0; n < count; n++) {
+            along[n] = new double[] {0, 1, 0};
+            best[n] = TWIST_AXIS_MIN;
+        }
+        for (Map<String, Object> row : rowList) {
+            if (!twistRow(row)) {
+                continue;
+            }
+            for (Map.Entry<String, Object> e : ((Map<String, Object>) row.get("axes")).entrySet()) {
+                int node = rig.node(e.getKey());
+                double[] axis = vector(e.getValue());
+                if (node >= 0 && axis != null && Math.abs(axis[1]) > best[node]) {
+                    best[node] = Math.abs(axis[1]);
+                    along[node] = axis[1] > 0 ? axis : negate(axis);
+                }
+            }
+        }
+        Map<Integer, String> ownJoint = new LinkedHashMap<>();
+        for (Map<String, Object> row : rowList) {
+            Map<String, Object> axes = (Map<String, Object>) row.get("axes");
+            if (axes.size() == 1) {
+                int node = rig.node(axes.keySet().iterator().next());
+                if (node >= 0) {
+                    ownJoint.put(node, String.valueOf(row.get("joint")));
+                }
+            }
+        }
+        List<List<Entry>> entries = new ArrayList<>();
+        for (int n = 0; n < count; n++) {
+            entries.add(new ArrayList<>());
+        }
         int used = 0;
-        for (Object item : (List<Object>) ((Map<String, Object>) parsed).get("rows")) {
-            if (!(item instanceof Map)) {
-                continue;
-            }
-            Map<String, Object> row = (Map<String, Object>) item;
+        boolean[] second = new boolean[rowList.size()];
+        for (int r = 1; r < rowList.size(); r++) {
+            second[r] = !second[r - 1] && pairs(rowList.get(r - 1), rowList.get(r));
+        }
+        for (int r = 0; r < rowList.size(); r++) {
+            Map<String, Object> row = rowList.get(r);
             Object range = row.get("range_deg");
-            Object axes = row.get("axes");
-            if (!(range instanceof List) || ((List<Object>) range).size() != 2 || !(((List<Object>) range).get(0) instanceof Double)
-                || !(((List<Object>) range).get(1) instanceof Double) || !(axes instanceof Map)) {
+            if (!(range instanceof List) || ((List<Object>) range).isEmpty()) {
                 continue;
             }
-            double min = (Double) ((List<Object>) range).get(0);
-            double max = (Double) ((List<Object>) range).get(1);
+            Map<String, Object> firstRow = second[r] ? rowList.get(r - 1) : null;
+            Map<String, Object> secondRow = r + 1 < rowList.size() && second[r + 1] ? rowList.get(r + 1) : null;
+            List<Object> ranges = (List<Object>) range;
+            boolean perBone = ranges.get(0) instanceof List;
             double bind = row.get("bind_offset_deg") instanceof Double ? (Double) row.get("bind_offset_deg") : 0;
-            String note = row.get("note") == null ? "" : String.valueOf(row.get("note")).toLowerCase(Locale.ROOT);
-            Map<String, Object> bones = (Map<String, Object>) axes;
-            boolean spread = note.contains("spread") || note.contains("split 50/50");
+            String note = row.get("note") == null ? "" : String.valueOf(row.get("note"));
+            String joint = String.valueOf(row.get("joint"));
+            Map<String, Object> bones = (Map<String, Object>) row.get("axes");
             List<String> names = new ArrayList<>(bones.keySet());
-            if (!spread && names.size() > 1) {
-                names = names.subList(names.size() - 1, names.size());
-            }
-            double share = spread ? 1.0 / names.size() : 1;
+            Map<String, Double> shares = shares(names, note, rules);
             boolean any = false;
-            for (String name : names) {
+            for (int i = 0; i < names.size(); i++) {
+                String name = names.get(i);
                 int node = rig.node(name);
                 double[] axis = vector(bones.get(name));
-                if (node < 0 || axis == null) {
+                double[] r2 = pair(perBone ? (i < ranges.size() ? ranges.get(i) : null) : range);
+                if (node < 0 || axis == null || r2 == null) {
                     continue;
                 }
-                boolean own = note.contains("own y") && Math.abs(axis[1]) > 0.999;
-                if (limits.add(node, new Limit(axis, min * share, max * share, bind * share, own))) {
+                double min = r2[0];
+                double max = r2[1];
+                double share = perBone ? 1 : shares.get(name);
+                double alongDot = NpcIk.dot(axis, along[node]);
+                if (twistRow(row) && Math.abs(alongDot) > 0.95) {
+                    // A twist: the first row's signed range covers both ways; its pair's second adds nothing.
+                    if (!second[r]) {
+                        double lo = (min - bind) * share;
+                        double hi = (max - bind) * share;
+                        entries.get(node).add(alongDot > 0 ? new Entry(along[node], lo, hi, true) : new Entry(along[node], -hi, -lo, true));
+                    }
                     any = true;
+                    continue;
                 }
+                if (names.size() > 1 && ownJoint.containsKey(node) && !ownJoint.get(node).equals(joint)) {
+                    continue;
+                }
+                if (second[r]) {
+                    double[] firstAxis = vector(((Map<String, Object>) firstRow.get("axes")).get(name));
+                    if (firstAxis == null || NpcIk.dot(firstAxis, axis) <= 0.999) {
+                        entries.get(node).add(new Entry(axis, 0, (bind - min) * share, false));
+                    }
+                } else {
+                    entries.get(node).add(new Entry(axis, 0, (max - bind) * share, false));
+                    double[] otherAxis = secondRow == null ? null : vector(((Map<String, Object>) secondRow.get("axes")).get(name));
+                    if (otherAxis == null || NpcIk.dot(otherAxis, axis) > 0.999) {
+                        entries.get(node).add(new Entry(negate(axis), 0, (bind - min) * share, false));
+                    }
+                }
+                any = true;
             }
             if (any) {
                 used++;
             }
         }
-        return new NpcLimits(limits.byNode, used);
+        borrowFingers(rig, entries);
+        Joint[] joints = new Joint[count];
+        for (int n = 0; n < count; n++) {
+            joints[n] = build(along[n], entries.get(n));
+        }
+        NpcLimits limits = new NpcLimits(rig, joints, used);
+        limits.rules(rowList, rules);
+        return limits;
     }
 
-    private boolean add(int node, Limit limit) {
-        for (Limit known : byNode.get(node)) {
-            double dot = known.axis[0] * limit.axis[0] + known.axis[1] * limit.axis[1] + known.axis[2] * limit.axis[2];
-            if (known.own == limit.own && (dot < -0.6 || dot > 0.999)) {
-                return false;
+    // A row that turns bones about their length: a twist about the own +Y, a rotation (hip, shoulder, spine, neck) or
+    // pronation; not the ankle's inversion, which the table gives as a single-bone swing about an oblique axis.
+    private static boolean twistRow(Map<String, Object> row) {
+        String motion = String.valueOf(row.get("motion")).toLowerCase(Locale.ROOT);
+        String note = String.valueOf(row.get("note")).toLowerCase(Locale.ROOT);
+        return note.contains("own y") || motion.contains("rotation") || motion.contains("pronation") || motion.contains("supination");
+    }
+
+    // b is the second row of a pair started by a: same side, joint and range (flexion, then extension).
+    private static boolean pairs(Map<String, Object> a, Map<String, Object> b) {
+        return same(a.get("side"), b.get("side")) && same(a.get("joint"), b.get("joint")) && same(a.get("range_deg"), b.get("range_deg"));
+    }
+
+    private static final Pattern PERCENT = Pattern.compile("([A-Za-z0-9_.:-]+)\\s+(\\d+(?:\\.\\d+)?)%");
+
+    // Each bone's share of a row: the note's percentages, else a split rule over exactly these bones, else evenly.
+    @SuppressWarnings("unchecked")
+    private static Map<String, Double> shares(List<String> names, String note, List<Map<String, Object>> rules) {
+        Map<String, Double> out = new LinkedHashMap<>();
+        Matcher m = PERCENT.matcher(note);
+        Map<String, Double> percent = new LinkedHashMap<>();
+        while (m.find()) {
+            percent.put(m.group(1), Double.parseDouble(m.group(2)) / 100);
+        }
+        if (percent.keySet().containsAll(names)) {
+            for (String name : names) {
+                out.put(name, percent.get(name));
+            }
+            return out;
+        }
+        if (names.size() > 1) {
+            for (Map<String, Object> rule : rules) {
+                if (!(rule.get("bones") instanceof Map) || ((Map<String, Object>) rule.get("bones")).size() != names.size()) {
+                    continue;
+                }
+                Map<String, Object> bones = (Map<String, Object>) rule.get("bones");
+                boolean all = true;
+                for (String name : names) {
+                    all &= bones.get(stem(name)) instanceof Double;
+                }
+                if (all) {
+                    for (String name : names) {
+                        out.put(name, (Double) bones.get(stem(name)));
+                    }
+                    return out;
+                }
             }
         }
-        byNode.get(node).add(limit);
-        return true;
+        for (String name : names) {
+            out.put(name, 1.0 / names.size());
+        }
+        return out;
+    }
+
+    // Fingers 2, 4 and 5 (fingerN-k.S) without swing rows of their own borrow finger 3's (finger3-k.S).
+    private static void borrowFingers(GlbRig rig, List<List<Entry>> entries) {
+        Pattern finger = Pattern.compile("(?i)finger([245])-(\\d)(\\..*)?");
+        for (int n = 0; n < rig.nodeCount(); n++) {
+            Matcher m = finger.matcher(rig.names[n]);
+            if (!m.matches()) {
+                continue;
+            }
+            int model = rig.node("finger3-" + m.group(2) + (m.group(3) == null ? "" : m.group(3)));
+            if (model < 0) {
+                continue;
+            }
+            boolean hinged = false;
+            for (Entry e : entries.get(n)) {
+                hinged |= !e.twist && NpcIk.dot(e.axis, entries.get(model).isEmpty() ? e.axis : entries.get(model).get(0).axis) > 0.5;
+            }
+            if (hinged) {
+                continue;
+            }
+            for (Entry e : entries.get(model)) {
+                if (!e.twist) {
+                    entries.get(n).add(e);
+                }
+            }
+        }
+    }
+
+    private static Joint build(double[] along, List<Entry> list) {
+        Joint joint = new Joint(false, along);
+        List<Direction> directions = new ArrayList<>();
+        for (Entry e : list) {
+            if (e.twist) {
+                joint.twistMin = Math.min(joint.twistMin, e.lo);
+                joint.twistMax = Math.max(joint.twistMax, e.hi);
+                continue;
+            }
+            double[] unit = NpcTestMotion.unit(NpcIk.minus(e.axis, scale(along, NpcIk.dot(e.axis, along))));
+            if (unit == null) {
+                continue;
+            }
+            double angle = Math.toDegrees(Math.atan2(NpcIk.dot(unit, joint.e2), NpcIk.dot(unit, joint.e1)));
+            directions.add(new Direction(unit, Math.max(0, e.hi), angle < 0 ? angle + 360 : angle));
+        }
+        directions.sort((a, b) -> Double.compare(a.angle, b.angle));
+        // Two rows the same way (a single row's other side and another row): the farther reach counts.
+        for (Direction d : directions) {
+            Direction last = joint.directions.isEmpty() ? null : joint.directions.get(joint.directions.size() - 1);
+            if (last != null && d.angle - last.angle < SAME_WAY_DEG) {
+                if (d.max > last.max) {
+                    joint.directions.set(joint.directions.size() - 1, d);
+                }
+            } else {
+                joint.directions.add(d);
+            }
+        }
+        if (joint.directions.size() > 1) {
+            Direction first = joint.directions.get(0);
+            Direction last = joint.directions.get(joint.directions.size() - 1);
+            if (first.angle + 360 - last.angle < SAME_WAY_DEG) {
+                joint.directions.remove(joint.directions.size() - 1);
+                if (last.max > first.max) {
+                    joint.directions.set(0, last);
+                }
+            }
+        }
+        return joint;
+    }
+
+    // The hamstring coupling (per side: the hip's flexion row and the knee's row) and the arm-raise split.
+    @SuppressWarnings("unchecked")
+    private void rules(List<Map<String, Object>> rowList, List<Map<String, Object>> rules) {
+        for (Map<String, Object> rule : rules) {
+            String name = String.valueOf(rule.get("rule"));
+            if (name.equals("hamstring_coupling")) {
+                String formula = rule.get("hip_max_deg") instanceof Map ? String.valueOf(((Map<String, Object>) rule.get("hip_max_deg")).get("formula")) : "";
+                Matcher m = Pattern.compile("min\\(\\s*([0-9.]+)\\s*,\\s*([0-9.]+)\\s*\\+\\s*([0-9.]+)").matcher(formula);
+                double cap = 125;
+                double base = 80;
+                double perKnee = 0.4;
+                if (m.find()) {
+                    cap = Double.parseDouble(m.group(1));
+                    base = Double.parseDouble(m.group(2));
+                    perKnee = Double.parseDouble(m.group(3));
+                }
+                for (Map<String, Object> hipRow : rowList) {
+                    Map<String, Object> hipAxes = (Map<String, Object>) hipRow.get("axes");
+                    if (!"hip".equals(hipRow.get("joint")) || !"flexion".equals(hipRow.get("motion")) || hipAxes.size() != 1) {
+                        continue;
+                    }
+                    String hipName = hipAxes.keySet().iterator().next();
+                    int hip = rig.node(hipName);
+                    for (Map<String, Object> kneeRow : rowList) {
+                        Map<String, Object> kneeAxes = (Map<String, Object>) kneeRow.get("axes");
+                        if (!"knee".equals(kneeRow.get("joint")) || !same(kneeRow.get("side"), hipRow.get("side")) || kneeAxes.size() != 1) {
+                            continue;
+                        }
+                        String kneeName = kneeAxes.keySet().iterator().next();
+                        int knee = rig.node(kneeName);
+                        double[] flexAxis = vector(hipAxes.get(hipName));
+                        double[] kneeAxis = vector(kneeAxes.get(kneeName));
+                        if (hip < 0 || knee < 0 || flexAxis == null || kneeAxis == null) {
+                            continue;
+                        }
+                        Joint j = joints[hip];
+                        double[] flexAcross = NpcTestMotion.unit(NpcIk.minus(flexAxis, scale(j.along, NpcIk.dot(flexAxis, j.along))));
+                        int best = -1;
+                        double bestDot = 0.9;
+                        for (int d = 0; flexAcross != null && d < j.directions.size(); d++) {
+                            double dot = NpcIk.dot(j.directions.get(d).axis, flexAcross);
+                            if (dot > bestDot) {
+                                bestDot = dot;
+                                best = d;
+                            }
+                        }
+                        double[] kneeAcross = NpcTestMotion.unit(NpcIk.minus(kneeAxis, scale(joints[knee].along, NpcIk.dot(kneeAxis, joints[knee].along))));
+                        if (best < 0 || kneeAcross == null) {
+                            continue;
+                        }
+                        j.knee = knee;
+                        j.kneeAxis = kneeAcross;
+                        j.kneeBind = kneeRow.get("bind_offset_deg") instanceof Double ? (Double) kneeRow.get("bind_offset_deg") : 0;
+                        j.flexion = best;
+                        j.flexionBind = hipRow.get("bind_offset_deg") instanceof Double ? (Double) hipRow.get("bind_offset_deg") : 0;
+                        j.base = base;
+                        j.perKnee = perKnee;
+                        j.cap = cap;
+                        hipOfKnee[knee] = hip;
+                        break;
+                    }
+                }
+            } else if (name.equals("arm_raise_split") && rule.get("bones") instanceof Map) {
+                Map<String, Object> bones = (Map<String, Object>) rule.get("bones");
+                for (String side : new String[] {".L", ".R", ""}) {
+                    List<Integer> nodes = new ArrayList<>();
+                    List<Double> shares = new ArrayList<>();
+                    int lead = -1;
+                    double leadShare = -1;
+                    for (Map.Entry<String, Object> e : bones.entrySet()) {
+                        int node = rig.node(e.getKey() + side);
+                        if (node < 0 || !(e.getValue() instanceof Double)) {
+                            continue;
+                        }
+                        nodes.add(node);
+                        shares.add((Double) e.getValue());
+                        if ((Double) e.getValue() > leadShare) {
+                            leadShare = (Double) e.getValue();
+                            lead = node;
+                        }
+                    }
+                    if (nodes.size() < 2) {
+                        continue;
+                    }
+                    int[] n = new int[nodes.size()];
+                    double[] s = new double[nodes.size()];
+                    for (int i = 0; i < n.length; i++) {
+                        n[i] = nodes.get(i);
+                        s[i] = shares.get(i);
+                        splitLead[n[i]] = lead;
+                    }
+                    splitNodes.put(lead, n);
+                    splitShares.put(lead, s);
+                }
+            }
+        }
+    }
+
+    private static boolean same(Object a, Object b) {
+        return a == null ? b == null : a.equals(b);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static double[] pair(Object value) {
+        if (!(value instanceof List) || ((List<Object>) value).size() != 2 || !(((List<Object>) value).get(0) instanceof Double)
+            || !(((List<Object>) value).get(1) instanceof Double)) {
+            return null;
+        }
+        return new double[] {(Double) ((List<Object>) value).get(0), (Double) ((List<Object>) value).get(1)};
     }
 
     @SuppressWarnings("unchecked")
@@ -130,53 +515,193 @@ final class NpcLimits {
         return new double[] {v[0] / length, v[1] / length, v[2] / length};
     }
 
+    private static double[] negate(double[] v) {
+        return new double[] {-v[0], -v[1], -v[2]};
+    }
+
+    private static double[] scale(double[] v, double k) {
+        return new double[] {v[0] * k, v[1] * k, v[2] * k};
+    }
+
+    // ---- questions ----
+
+    // The bone is limited (a table is read; locked bones count too).
     boolean limits(int node) {
-        return node >= 0 && node < byNode.size() && !byNode.get(node).isEmpty();
+        return node >= 0 && node < joints.length && !joints[node].free;
     }
 
-    List<Limit> of(int node) {
-        return byNode.get(node);
+    // The bone may not turn at all (a table is read and it has no row).
+    boolean fixed(int node) {
+        return node >= 0 && node < joints.length && joints[node].locked();
     }
 
-    static final int PASSES = 4;
-    static final double TOLERANCE_DEG = 0.05;
+    // The bone may only twist about its own long axis (helper bones such as upperarm02).
+    boolean twistOnly(int node) {
+        return limits(node) && !fixed(node) && joints[node].directions.isEmpty();
+    }
 
-    // The bone turned back into its range about each of its axes, a few passes (a turn about one axis can move the angle
-    // about another). True when it had to be moved.
+    Joint joint(int node) {
+        return joints[node];
+    }
+
+    // The arm-raise split: for its lead bone (the upper arm) the bones that share a raise and their shares; else null.
+    int[] splitNodes(int lead) {
+        return splitNodes.get(lead);
+    }
+
+    double[] splitShares(int lead) {
+        return splitShares.get(lead);
+    }
+
+    // The lead bone whose raise this bone shares (the lead itself too), or -1.
+    int splitLead(int node) {
+        return node >= 0 && node < splitLead.length ? splitLead[node] : -1;
+    }
+
+    // {sx, sy, sz, twist}: the bone's swing from rest as a rotation vector in degrees (its own rest frame), its twist in degrees.
+    double[] swingTwist(NpcPose pose, int node) {
+        return swingTwist(pose.rotation(node), rest(node), joints[node].along);
+    }
+
+    private double[] rest(int node) {
+        return new double[] {rig.restR[node * 4], rig.restR[node * 4 + 1], rig.restR[node * 4 + 2], rig.restR[node * 4 + 3]};
+    }
+
+    // rel = rest^-1 * q = swing * twist(along), in the bone's own rest frame.
+    static double[] swingTwist(double[] q, double[] rest, double[] along) {
+        double[] rel = NpcPose.multiply(NpcPose.conjugate(rest), q);
+        if (rel[3] < 0) {
+            rel = new double[] {-rel[0], -rel[1], -rel[2], -rel[3]};
+        }
+        double a = rel[0] * along[0] + rel[1] * along[1] + rel[2] * along[2];
+        double tl = Math.sqrt(a * a + rel[3] * rel[3]);
+        double[] twist = tl < 1e-9 ? new double[] {0, 0, 0, 1} : new double[] {along[0] * a / tl, along[1] * a / tl, along[2] * a / tl, rel[3] / tl};
+        double twistDeg = twistDegrees(rel, along);
+        double[] swing = NpcPose.multiply(rel, NpcPose.conjugate(twist));
+        if (swing[3] < 0) {
+            swing = new double[] {-swing[0], -swing[1], -swing[2], -swing[3]};
+        }
+        double sl = Math.sqrt(swing[0] * swing[0] + swing[1] * swing[1] + swing[2] * swing[2]);
+        if (sl < 1e-12) {
+            return new double[] {0, 0, 0, twistDeg};
+        }
+        double deg = Math.toDegrees(2 * Math.atan2(sl, swing[3]));
+        return new double[] {swing[0] / sl * deg, swing[1] / sl * deg, swing[2] / sl * deg, twistDeg};
+    }
+
+    // The anatomical knee flexion (degrees) of a hip's knee, for the hamstring rule.
+    double kneeFlexion(NpcPose pose, int hip) {
+        Joint j = joints[hip];
+        double[] st = swingTwist(pose, j.knee);
+        return j.kneeBind + st[0] * j.kneeAxis[0] + st[1] * j.kneeAxis[1] + st[2] * j.kneeAxis[2];
+    }
+
+    // How far the bone may swing towards direction d now (the hamstring rule lowers a hip's flexion).
+    private double maxOf(NpcPose pose, Joint joint, int node, int d) {
+        double max = joint.directions.get(d).max;
+        if (d == joint.flexion && joint.knee >= 0) {
+            double allowed = Math.min(joint.cap, joint.base + joint.perKnee * kneeFlexion(pose, node)) - joint.flexionBind;
+            max = Math.max(0, Math.min(max, allowed));
+        }
+        return max;
+    }
+
+    // The swing vector s (degrees, across the bone) brought within the directions' limits.
+    private double[] limitSwing(NpcPose pose, int node, double[] s) {
+        Joint joint = joints[node];
+        double[] flat = NpcIk.minus(s, scale(joint.along, NpcIk.dot(s, joint.along)));
+        List<Direction> ds = joint.directions;
+        if (ds.isEmpty()) {
+            return new double[] {0, 0, 0};
+        }
+        if (NpcIk.length(flat) < SWING_EPS_DEG) {
+            return flat;
+        }
+        double sx = NpcIk.dot(flat, joint.e1);
+        double sy = NpcIk.dot(flat, joint.e2);
+        double phi = Math.toDegrees(Math.atan2(sy, sx));
+        if (phi < 0) {
+            phi += 360;
+        }
+        int b = 0;
+        while (b < ds.size() && ds.get(b).angle <= phi) {
+            b++;
+        }
+        int ia = (b - 1 + ds.size()) % ds.size();
+        int ib = b % ds.size();
+        Direction da = ds.get(ia);
+        Direction db = ds.get(ib);
+        double gap = ds.size() == 1 ? 360 : db.angle - da.angle;
+        if (gap <= 0) {
+            gap += 360;
+        }
+        double ma = maxOf(pose, joint, node, ia);
+        double mb = maxOf(pose, joint, node, ib);
+        if (gap < RAYS_ONLY_DEG && ma > 1e-6 && mb > 1e-6) {
+            double ax = NpcIk.dot(da.axis, joint.e1);
+            double ay = NpcIk.dot(da.axis, joint.e2);
+            double bx = NpcIk.dot(db.axis, joint.e1);
+            double by = NpcIk.dot(db.axis, joint.e2);
+            double det = ax * by - ay * bx;
+            if (Math.abs(det) > 1e-9) {
+                double alpha = (sx * by - sy * bx) / det;
+                double beta = (ax * sy - ay * sx) / det;
+                double f = Math.sqrt((alpha / ma) * (alpha / ma) + (beta / mb) * (beta / mb));
+                return f <= 1 ? flat : scale(flat, 1 / f);
+            }
+        }
+        double pa = NpcIk.dot(flat, da.axis);
+        double pb = NpcIk.dot(flat, db.axis);
+        if (pa <= 0 && pb <= 0) {
+            return new double[] {0, 0, 0};
+        }
+        return pa >= pb ? scale(da.axis, Math.min(pa, ma)) : scale(db.axis, Math.min(pb, mb));
+    }
+
+    // The bone turned back within its limits (a locked bone back to rest). True when it had to be moved. A knee's hip is
+    // checked again too (the hamstring rule depends on the knee).
     boolean clamp(NpcPose pose, int node) {
         if (!limits(node)) {
             return false;
         }
-        boolean moved = false;
-        for (int pass = 0; pass < PASSES; pass++) {
-            if (!clampOnce(pose, node)) {
-                break;
-            }
-            moved = true;
+        boolean moved = clampOne(pose, node);
+        if (hipOfKnee[node] >= 0) {
+            clampOne(pose, hipOfKnee[node]);
         }
         return moved;
     }
 
-    private boolean clampOnce(NpcPose pose, int node) {
-        boolean moved = false;
-        double[] rest = {pose.rig.restR[node * 4], pose.rig.restR[node * 4 + 1], pose.rig.restR[node * 4 + 2], pose.rig.restR[node * 4 + 3]};
-        for (Limit limit : byNode.get(node)) {
-            double[] q = pose.rotation(node);
-            double[] rel = limit.own ? NpcPose.multiply(NpcPose.conjugate(rest), q) : NpcPose.multiply(q, NpcPose.conjugate(rest));
-            double angle = limit.bind + twistDegrees(rel, limit.axis);
-            double wanted = Math.max(limit.min, Math.min(limit.max, angle));
-            if (Math.abs(wanted - angle) < TOLERANCE_DEG) {
-                continue;
+    private boolean clampOne(NpcPose pose, int node) {
+        Joint joint = joints[node];
+        double[] rest = rest(node);
+        double[] q = pose.rotation(node);
+        if (joint.locked()) {
+            double[] off = NpcPose.multiply(NpcPose.conjugate(rest), q);
+            double sin = Math.sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]);
+            if (Math.toDegrees(2 * Math.atan2(sin, Math.abs(off[3]))) < TOLERANCE_DEG) {
+                return false;
             }
-            double[] fix = NpcPose.axisAngle(limit.axis, Math.toRadians(wanted - angle));
-            double[] turned = limit.own ? NpcPose.multiply(q, fix) : NpcPose.multiply(fix, q);
-            for (int i = 0; i < 4; i++) {
-                pose.r[node * 4 + i] = (float) turned[i];
-            }
-            NpcPose.normalize(pose.r, node * 4);
-            moved = true;
+            write(pose, node, rest);
+            return true;
         }
-        return moved;
+        double[] st = swingTwist(q, rest, joint.along);
+        double[] s = {st[0], st[1], st[2]};
+        double twist = Math.max(joint.twistMin, Math.min(joint.twistMax, st[3]));
+        double[] limited = limitSwing(pose, node, s);
+        if (Math.abs(twist - st[3]) < TOLERANCE_DEG && NpcIk.length(NpcIk.minus(limited, s)) < TOLERANCE_DEG) {
+            return false;
+        }
+        double size = NpcIk.length(limited);
+        double[] swing = size < 1e-9 ? new double[] {0, 0, 0, 1} : NpcPose.axisAngle(scale(limited, 1 / size), Math.toRadians(size));
+        write(pose, node, NpcPose.multiply(rest, NpcPose.multiply(swing, NpcPose.axisAngle(joint.along, Math.toRadians(twist)))));
+        return true;
+    }
+
+    private static void write(NpcPose pose, int node, double[] q) {
+        for (int i = 0; i < 4; i++) {
+            pose.r[node * 4 + i] = (float) q[i];
+        }
+        NpcPose.normalize(pose.r, node * 4);
     }
 
     // The angle (degrees, -180 to 180) of the twist of q about a unit axis (swing-twist decomposition).
