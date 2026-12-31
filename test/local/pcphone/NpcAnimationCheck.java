@@ -375,7 +375,7 @@ public final class NpcAnimationCheck {
         expect("integer joints", true, renderer.contains("glVertexAttribIPointer(4, 4, GLES20.GL_UNSIGNED_SHORT"));
         expect("32-bit indices", true, renderer.contains("GLES20.GL_UNSIGNED_INT, 0)"));
         expect("an OpenGL ES 3 context", true, view.contains("setEGLContextClientVersion(3)"));
-        expect("pinch zooms at the pinch point and pans", true, view.contains("turn.zoomAt(detector.getScaleFactor(), x, y") && view.contains("turn.pan(x - focusX, y - focusY)"));
+        expect("pinch zooms at the pinch point, two fingers pan", true, view.contains("turn.zoomAt(detector.getScaleFactor(), x, y") && view.contains("turn.panTo(x, y);"));
         expect("drag turns, two fingers bank, double tap zooms", true, view.contains("turn.drag(dx, dy") && view.contains("turn.twistTo(angle, x, y")
             && view.contains("ModelTurn.DOUBLE_TAP_ZOOM"));
         expect("the view matrix from the turn state each frame", true, view.contains("NpcFrame.view(model.fit.reach, view, width, height)"));
