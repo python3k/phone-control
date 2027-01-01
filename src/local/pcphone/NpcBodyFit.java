@@ -29,6 +29,9 @@ final class NpcBodyFit {
     static final double CLEAR = 0.002;
     static final double MAX_TRIM = 0.6;
     static final int MIN_VERTICES = 8;
+    // Where along the thigh (hip 0, knee 1) a skirt has ended, and how much thicker a thigh is than the leg there.
+    static final double BARE_FROM = 0.85;
+    static final double THIGH_OVER_KNEE = 1.35;
     // The hip flexion a thigh must clear the trunk at (the hamstring rule's cap).
     static final double FLEX_CLEAR_DEG = NpcJointRanges.HAMSTRING_CAP;
 
@@ -234,6 +237,9 @@ final class NpcBodyFit {
         if (section == null) {
             return;
         }
+        if (role == NpcBody.THIGH) {
+            section = withoutSkirt(section, points.get(key(role, side)), a, u, length);
+        }
         double r = section[7];
         double[] b2 = b;
         if (endAtJoint) {
@@ -241,6 +247,28 @@ final class NpcBodyFit {
             b2 = new double[] {b[0] - u[0] * pull, b[1] - u[1] * pull, b[2] - u[2] * pull};
         }
         add(out, rig, world, role, side, nodeA, a, nodeB, b2, section);
+    }
+
+    // A skirt follows the thigh bones, so its cloth would count as thigh: an arm then could not get round the legs (user,
+    // 2027-01-01). The leg just above the knee is mostly bare; a thigh found thicker than THIGH_OVER_KNEE times that is
+    // cloth, and gets one capsule of that thickness.
+    private static double[] withoutSkirt(double[] section, List<double[]> skin, double[] a, double[] u, double length) {
+        List<double[]> low = new ArrayList<>();
+        for (double[] p : skin) {
+            double[] d = NpcIk.minus(p, a);
+            double t = NpcIk.dot(d, u) / length;
+            if (t >= BARE_FROM && t <= 1) {
+                low.add(new double[] {d[0] - u[0] * t * length, d[1] - u[1] * t * length, d[2] - u[2] * t * length});
+            }
+        }
+        double[] bare = section(low, u);
+        if (bare == null || section[7] + section[6] <= THIGH_OVER_KNEE * (bare[7] + bare[6])) {
+            return section;
+        }
+        double[] out = section.clone();
+        out[6] = 0;
+        out[7] = THIGH_OVER_KNEE * bare[7];
+        return out;
     }
 
     // The skin round the hips: few vertices follow the hips bone itself (the skin there is shared with the spine and the
