@@ -17,7 +17,7 @@ import java.util.Map;
 // joint range and driver tables, and source checks for the protocol route, the viewer screen and the client.
 public final class NpcApiCheck {
 
-    private static final Path FIGURE = NpcTestFigure.file("smile");
+    private static final Path FIGURE = NpcTestFigure.file("latest");
     private static final Path DATA = NpcTestFigure.file("data");
 
     private static int checks;
@@ -216,7 +216,7 @@ public final class NpcApiCheck {
         expect("start: a file without clips opens standing still", "rest",
             String.valueOf(((Map<String, Object>) JsonText.parse("{" + waving.run("state").json + "}")).get("playing")).toLowerCase(Locale.ROOT));
         expect("start: the viewer's tap ring begins after the start motion", true,
-            source("src/local/pcphone/NpcView.java").contains("loaded.next = Math.max(0, start);"));
+            source("src/local/pcphone/NpcView.java").contains("ready.next = Math.max(0, start);"));
         expect("animator: unknown clip refused", false, a.run("play nothing").ok);
         expect("animator: unknown verb refused", false, a.run("dance").ok);
         expect("animator: bad number refused", false, a.run("pose head x 0 0").ok);

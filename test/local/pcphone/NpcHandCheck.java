@@ -13,7 +13,7 @@ import java.util.Locale;
 // from one pose to the next; on Mixamo- and VRM-named skeletons made in code and, when present, on a real figure.
 public final class NpcHandCheck {
 
-    private static final Path FIGURE = NpcTestFigure.file("smile");
+    private static final Path FIGURE = NpcTestFigure.file("latest");
 
     private static int checks;
     private static int failures;
@@ -45,22 +45,14 @@ public final class NpcHandCheck {
         }
     }
 
-    // How far a finger's tip came towards the palm: the angle between the hand's direction and the finger's last bone.
+    // How far a finger is curled from its rest: its joints' own turns added up. Not where its tip points: that needs a
+    // bone at the tip, which not every rig has, and depends on how the fingers are held at rest.
     private static double curl(NpcAnimator a, NpcRoles roles, int side, int finger) {
-        float[] w = a.rig.worlds(a.shown(), new float[a.rig.nodeCount() * 16]);
-        int[] bones = roles.fingers[side][finger];
-        int last = bones[2] >= 0 ? bones[2] : bones[1];
-        int tip = -1;
-        for (int n = 0; n < a.rig.nodeCount(); n++) {
-            if (a.rig.parents[n] == last) {
-                tip = n;
-            }
+        double sum = 0;
+        for (int n : roles.fingers[side][finger]) {
+            sum += n >= 0 ? NpcLimitsCheck.fromRest(a.shown(), n) : 0;
         }
-        double[] from = NpcIk.position(w, bones[0]);
-        double[] to = NpcIk.position(w, tip >= 0 ? tip : last);
-        double[] hand = NpcTestMotion.unit(NpcIk.minus(from, NpcIk.position(w, roles.hand[side])));
-        double[] bone = NpcTestMotion.unit(NpcIk.minus(to, from));
-        return Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, NpcIk.dot(hand, bone)))));
+        return sum;
     }
 
     private static int outside(NpcAnimator a, NpcRoles roles) {
@@ -97,11 +89,12 @@ public final class NpcHandCheck {
         double pointIndex = curl(a, roles, 0, 1);
         double pointMiddle = curl(a, roles, 0, 2);
         expect(who + ": point keeps the index straight and curls the rest", true, Math.abs(pointIndex - restIndex) < 5 && pointMiddle > restMiddle + 120);
+        double full = pointMiddle;
         a.run("hand left fist 0.5 0");
         steps(a, 2);
         double half = curl(a, roles, 0, 2);
         report(who + String.format(Locale.ROOT, ": fist at weight 0.5: the middle finger curls %.0f deg", half));
-        expect(who + ": a weight blends between the clip and the pose", true, half > restMiddle + 40 && half < restMiddle + 120);
+        expect(who + ": a weight blends between the clip and the pose", true, half > 0.4 * full && half < 0.6 * full);
         a.run("hand left off 0");
         steps(a, 2);
         expect(who + ": off gives the hand back to the clip", true, Math.abs(curl(a, roles, 0, 2) - restMiddle) < 1);

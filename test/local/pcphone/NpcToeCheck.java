@@ -12,7 +12,7 @@ import java.util.Locale;
 // her table as the override).
 public final class NpcToeCheck {
 
-    private static final Path FIGURE = NpcTestFigure.file("smile");
+    private static final Path FIGURE = NpcTestFigure.file("latest");
 
     private static int checks;
     private static int failures;

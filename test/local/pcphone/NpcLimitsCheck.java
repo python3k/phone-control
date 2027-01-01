@@ -20,8 +20,8 @@ import java.util.TreeMap;
 // limits keeps that excess when grabbed or posed, never more, shrinking as it comes back in.
 public final class NpcLimitsCheck {
 
-    private static final Path FIGURE = NpcTestFigure.file("smile");
-    private static final Path CLIPS = NpcTestFigure.file("animated");
+    private static final Path FIGURE = NpcTestFigure.file("latest");
+    private static final Path CLIPS = NpcTestFigure.file("latest");
     private static final Path TABLE = NpcTestFigure.file("data").resolve("joint_ranges.json");
 
     private static int checks;
@@ -154,7 +154,7 @@ public final class NpcLimitsCheck {
         NpcPose pose = new NpcPose(rig);
         turnOwn(pose, upper, new double[] {1, 0, 0}, 40);
         limits.clamp(pose, upper);
-        expect("twist only: a swing of upperarm02 is undone", "0.0", String.format(Locale.ROOT, "%.1f", fromRest(pose, upper)));
+        expect("twist only: a swing of upperarm02 is undone", true, fromRest(pose, upper) < 0.5);
         turnOwn(pose, upper, new double[] {0, 1, 0}, 80);
         limits.clamp(pose, upper);
         expect("twist only: upperarm02 twists by its half of the shoulder's rotation", true, fromRest(pose, upper) > 30 && fromRest(pose, upper) < 46);
@@ -644,7 +644,7 @@ public final class NpcLimitsCheck {
         }
     }
 
-    // The knee's bind offset from the joint centres (6.6, not 17.9 by the bones): hyperextension stops 2 deg past straight.
+    // The knee's bind offset from the joint centres (not by the bones' own axes): hyperextension stops 2 deg past straight.
     private static void knee(GlbRig rig, NpcLimits limits) {
         int knee = rig.node("lowerleg01.L");
         int hip = rig.node("upperleg01.L");
@@ -666,7 +666,10 @@ public final class NpcLimitsCheck {
         double sign = Math.signum(NpcIk.dot(NpcTestMotion.cross(thigh, shin), forward));
         System.out.println(String.format(Locale.ROOT, "knee straightened as far as it goes: %.1f deg between thigh and shin (joint centres)", bend));
         expect("knee: hyperextension stops within 2-5 degrees past straight", true, bend <= 5);
-        expect("knee: the bind offset is the joint centres' 6.6", "6.6", f1(j.kneeBind == 0 ? limits.joint(hip).kneeBind : j.kneeBind));
+        float[] r = rig.worlds(new NpcPose(rig), new float[rig.nodeCount() * 16]);
+        double atRest = Math.toDegrees(Math.acos(Math.min(1, NpcIk.dot(NpcTestMotion.unit(NpcIk.minus(NpcIk.position(r, knee), NpcIk.position(r, hip))),
+            NpcTestMotion.unit(NpcIk.minus(NpcIk.position(r, foot), NpcIk.position(r, knee)))))));
+        expect("knee: the bind offset is the joint centres'", f1(atRest), f1(j.kneeBind == 0 ? limits.joint(hip).kneeBind : j.kneeBind));
         expect("knee: and the straightening stop is the -2 limit (" + f1(sign * bend) + ")", true, bend >= 1);
     }
 

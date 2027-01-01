@@ -20,7 +20,7 @@ import java.util.Locale;
 // shared renderer, the controls, the edit row, the prompt tag, the commands and the client.
 public final class NpcArCheck {
 
-    private static final Path FIGURE = NpcTestFigure.file("smile");
+    private static final Path FIGURE = NpcTestFigure.file("latest");
     private static final ArCameraModel CAMERA = new ArCameraModel(0.78, 1.04, 0.49, 0.51, 640, 480);
     private static final int WIDTH = 1080;
     private static final int HEIGHT = 1440;

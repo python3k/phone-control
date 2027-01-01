@@ -14,7 +14,7 @@ import java.util.Locale;
 // skeleton made in code (NpcSyntheticRig, with its body fitted) and, when present, on a real figure.
 public final class NpcFreePoseCheck {
 
-    private static final Path FIGURE = NpcTestFigure.file("smile");
+    private static final Path FIGURE = NpcTestFigure.file("latest");
 
     private static int checks;
     private static int failures;
@@ -26,6 +26,7 @@ public final class NpcFreePoseCheck {
         if (Files.exists(FIGURE)) {
             byte[] bytes = Files.readAllBytes(FIGURE);
             GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb;
+            frame = NpcTestFigure.frame(model);
             run("figure", model.rig, NpcBodyFit.fit(model.rig, model.mesh));
         } else {
             System.out.println("figure: skipped");
@@ -47,9 +48,18 @@ public final class NpcFreePoseCheck {
         undoReset(who, rig, body, roles);
     }
 
+    // The figure's frame in its file (the made skeleton's is the identity): commands take figure heights, the checks below
+    // measure in the file's units.
+    private static float[] frame = GlbReader.identity();
+
+    private static double share(double glb) {
+        return glb / frame[5];
+    }
+
     private static NpcAnimator animator(GlbRig rig, NpcBody body) {
         NpcAnimator a = new NpcAnimator(rig, new ArrayList<>(Arrays.asList(NpcMotion.REST)));
         a.body(body);
+        a.view(frame, new double[] {0, 0, 1});
         a.step(1 / 30.0);
         return a;
     }
@@ -115,7 +125,7 @@ public final class NpcFreePoseCheck {
         double[] footR = at(a, roles.foot[1]);
         double[] hips = at(a, roles.hips);
         double[] head = at(a, roles.head);
-        expect(who + ": npc root lower answers", true, a.run(String.format(Locale.ROOT, "root lower %.4f fade 0.2", 0.2 * tall)).ok);
+        expect(who + ": npc root lower answers", true, a.run(String.format(Locale.ROOT, "root lower %.4f fade 0.2", share(0.2 * tall))).ok);
         steps(a, 30);
         double drop = hips[1] - at(a, roles.hips)[1];
         double feet = Math.max(along(footL, at(a, roles.foot[0])), along(footR, at(a, roles.foot[1])));
@@ -150,7 +160,7 @@ public final class NpcFreePoseCheck {
         double tall = height(a);
         double[] foot = at(a, roles.foot[0]);
         double[] target = {foot[0] + 0.05 * tall, foot[1] + 0.25 * tall, foot[2] + 0.15 * tall};
-        expect(who + ": npc foot lift answers", true, a.run(String.format(Locale.ROOT, "foot left lift %.4f %.4f %.4f fade 0", target[0], target[1], target[2])).ok);
+        expect(who + ": npc foot lift answers", true, a.run(String.format(Locale.ROOT, "foot left lift %.4f %.4f %.4f fade 0", share(target[0]), share(target[1] - frame[13]), share(target[2]))).ok);
         steps(a, 20);
         double miss = distance(target, at(a, roles.foot[0]));
         report(who + ": the lifted foot reaches its point within " + f2(miss * 100) + " cm");
@@ -173,10 +183,10 @@ public final class NpcFreePoseCheck {
         double torso = NpcIk.position(rest, roles.upperArm[0])[1] - NpcIk.position(rest, roles.thigh[0])[1];
         double reachForward = Math.sqrt(Math.max(0, torso * torso - Math.pow(0.85 * arm - thigh, 2)));
         String[] lines = {
-            String.format(Locale.ROOT, "contact left-knee %.4f 0 %.4f fade 0.5", x, 0.0),
-            String.format(Locale.ROOT, "contact right-knee %.4f 0 %.4f fade 0.5", -x, 0.0),
-            String.format(Locale.ROOT, "contact left-hand %.4f 0 %.4f fade 0.5", 1.2 * x, reachForward),
-            String.format(Locale.ROOT, "contact right-hand %.4f 0 %.4f fade 0.5", -1.2 * x, reachForward)};
+            String.format(Locale.ROOT, "contact left-knee %.4f 0 %.4f fade 0.5", share(x), 0.0),
+            String.format(Locale.ROOT, "contact right-knee %.4f 0 %.4f fade 0.5", share(-x), 0.0),
+            String.format(Locale.ROOT, "contact left-hand %.4f 0 %.4f fade 0.5", share(1.2 * x), share(reachForward)),
+            String.format(Locale.ROOT, "contact right-hand %.4f 0 %.4f fade 0.5", share(-1.2 * x), share(reachForward))};
         for (String line : lines) {
             expect(who + ": " + line.split(" ")[1] + " contact answers", true, a.run(line).ok);
         }
@@ -198,13 +208,13 @@ public final class NpcFreePoseCheck {
         int[] nodes = {roles.shin[0], roles.shin[1], roles.hand[0], roles.hand[1]};
         String json = a.stateJson();
         for (int i = 0; i < 4; i++) {
-            double[] want = new NpcFigureAxes(GlbReader.identity()).glb(figureAt(json, NpcContacts.PARTS[i < 2 ? 4 + i : i - 2]));
+            double[] want = new NpcFigureAxes(frame).glb(figureAt(json, NpcContacts.PARTS[i < 2 ? 4 + i : i - 2]));
             double[] got = at(a, nodes[i]);
             double miss = i < 2 ? distance(want, got) : along(want, got);
             worst = Math.max(worst, miss);
         }
         double handLow = Math.max(lowestOf(a, body, NpcBody.HAND, 0), lowestOf(a, body, NpcBody.HAND, 1)) - lowest(animator(rig, body), body);
-        double hipsHigh = at(a, roles.hips)[1] / tall;
+        double hipsHigh = (at(a, roles.hips)[1] - frame[13]) / tall;
         report(String.format(Locale.ROOT, "%s: all fours from four contacts: the worst part %.1f cm off, hips at %.2f of the height, %.2f ms a frame "
             + "(the whole step with the clip, layers, contacts and collisions, desktop JVM); the hands rest %.1f cm above the floor",
             who, worst * 100, hipsHigh, spent / 1e6 / frames, handLow * 100));
@@ -273,7 +283,7 @@ public final class NpcFreePoseCheck {
         double hips = at(a, roles.hips)[1];
         String json = String.format(Locale.ROOT, "{\"keys\": [{\"t\": 0, \"contacts\": {\"left-foot\": \"plant\", \"right-foot\": \"plant\"}},"
             + "{\"t\": 1, \"root\": {\"lower\": %.4f}, \"poses\": {\"leftLowerArm\": [0, 0, 60]}},"
-            + "{\"t\": 2, \"root\": {\"lower\": %.4f}, \"poses\": {\"leftLowerArm\": null}}]}", 0.15 * tall, 0.05 * tall);
+            + "{\"t\": 2, \"root\": {\"lower\": %.4f}, \"poses\": {\"leftLowerArm\": null}}]}", share(0.15 * tall), share(0.05 * tall));
         String line = "sequence " + Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
         NpcAnimator.Result answer = a.run(line);
         if (!answer.ok) {
@@ -321,7 +331,7 @@ public final class NpcFreePoseCheck {
         double tall = height(a);
         double[] hips = at(a, roles.hips);
         a.run("root lower 0.2 fade 0");
-        a.run(String.format(Locale.ROOT, "contact left-hand %.4f %.4f %.4f fade 0", 0.2 * tall, 0.9 * tall, 0.3 * tall));
+        a.run(String.format(Locale.ROOT, "contact left-hand %.4f %.4f %.4f fade 0", share(0.2 * tall), share(0.9 * tall), share(0.3 * tall)));
         steps(a, 10);
         a.run("reset fade 0");
         steps(a, 40);

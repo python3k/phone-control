@@ -16,7 +16,7 @@ import java.util.Locale;
 // checks for the overlay, the prompt bar's route and the icons.
 public final class NpcControlsCheck {
 
-    private static final Path FIGURE = NpcTestFigure.file("smile");
+    private static final Path FIGURE = NpcTestFigure.file("latest");
 
     private static int checks;
     private static int failures;
@@ -399,7 +399,8 @@ public final class NpcControlsCheck {
             return;
         }
         byte[] bytes = Files.readAllBytes(FIGURE);
-        GlbRig rig = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb.rig;
+        GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb;
+        GlbRig rig = model.rig;
         boolean[] parts = NpcPoseGestures.grabbable(rig);
         int count = 0;
         for (boolean p : parts) {
@@ -424,7 +425,8 @@ public final class NpcControlsCheck {
         a.limits(NpcProfile.limits(rig, null));
         a.step(0.016);
         double[] start = where(a, wrist);
-        double[] far = {start[0] - 0.6, start[1] + 0.9, start[2] + 0.3};
+        double tall = NpcTestFigure.frame(model)[5];
+        double[] far = {start[0] - 0.33 * tall, start[1] + 0.5 * tall, start[2] + 0.17 * tall};
         a.grab(0, wrist, far);
         long began = System.nanoTime();
         for (int i = 0; i < 10; i++) {
