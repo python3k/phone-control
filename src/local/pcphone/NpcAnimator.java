@@ -141,19 +141,27 @@ final class NpcAnimator implements NpcPlayer.Driver {
     // pass brings the part less than GRAB_STALL nearer.
     static final double GRAB_TOLERANCE = 0.005;
     static final double GRAB_STALL = 0.0005;
+    // A figure counts as seen from the side when the line of sight runs this much (cosine) along her left-right axis.
+    static final double SIDE_VIEW = 0.7;
     // The figure's height at rest (glTF units), for tolerances.
     private final double height;
 
     private static final class Grab {
         final int node;
         final int[] chain;
+        final double[] start;
         double[] target;
+        // Whether the trunk may turn for it, as last found.
+        boolean trunkGives;
+        // The direction to the viewer for a one-finger drag, or null (seenFrom).
+        double[] toward;
         // The target this frame: moved onto the body's surface when it lies inside (NpcCollisions.outside).
         double[] aim;
 
         Grab(int node, int[] chain, double[] target) {
             this.node = node;
             this.chain = chain;
+            this.start = target;
             this.target = target;
             this.aim = target;
         }
@@ -456,7 +464,8 @@ final class NpcAnimator implements NpcPlayer.Driver {
         hands.apply(pose, limits, locked);
         free.afterLayers(pose, limits, locked);
         if (collisions != null && markMovable()) {
-            collisions.resolve(pose, movable, active, locked, NpcCollisions.SWEEPS, true);
+            // A limb that may not turn the back gets out of the way by itself, which takes it more sweeps.
+            collisions.resolve(pose, movable, active, locked, grabs.isEmpty() || trunkHelps() ? NpcCollisions.SWEEPS : NpcCollisions.ALONE_SWEEPS, true);
         }
         if (correctives != null) {
             rig.worlds(pose, world);
@@ -506,6 +515,13 @@ final class NpcAnimator implements NpcPlayer.Driver {
                 active[n] = true;
             }
             any = true;
+        }
+        // A limb dragged alone leaves the trunk alone here too: what it presses on does not turn the back (trunkGives).
+        if (!grabs.isEmpty() && !trunkHelps()) {
+            for (int n = 0; n < movable.length; n++) {
+                movable[n] &= !trunk[n];
+                active[n] &= !trunk[n];
+            }
         }
         for (int side = 0; side < 2; side++) {
             if (reach[side] != null && arms[side] != null && !reach[side].leaving) {
@@ -752,6 +768,14 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
     }
 
+    // The direction to the viewer (glTF, unit) for a one-finger drag, asked once at its start: see sidePlane.
+    void seenFrom(int finger, double[] toward) {
+        Grab grab = grabs.get(finger);
+        if (grab != null) {
+            grab.toward = toward;
+        }
+    }
+
     void release(int finger) {
         if (free.dragsHips(finger)) {
             free.releaseHips();
@@ -796,16 +820,24 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     // Cyclic coordinate descent over every grab's chain, nearest bone first, each turn kept within the joint limits
     // (bones the limits lock are skipped; an upper arm's turn is shared with the shoulder girdle by the arm-raise rule).
-    // First the limb alone; only when it cannot reach the target (at its length or its limits) does the trunk give, and
+    // First the limb alone; the trunk gives only for an arm pulled further than it is long (trunkGives), and
     // then stiffly (TRUNK_STIFFNESS), each spine bone within its share of the spine's range. The result is kept as joint
     // poses, so it stays when the finger lets go.
     private void solveGrabs(NpcPose pose, float[] world) {
         boolean collide = collisions != null && markMovable();
         for (Grab grab : grabs.values()) {
-            grab.aim = collide ? collisions.outside(pose, reachable(pose, world, grab), collisions.partOf(grab.node)) : grab.target;
+            grab.aim = collide ? collisions.outside(pose, reachable(pose, world, grab), collisions.partOf(grab.node)) : sidePlane(pose, grab);
+        }
+        boolean[] gives = new boolean[grabs.size()];
+        boolean any = false;
+        int at = 0;
+        for (Grab grab : grabs.values()) {
+            grab.trunkGives = trunkGives(pose, world, grab);
+            gives[at] = grab.trunkGives;
+            any |= gives[at++];
         }
         double before = Double.MAX_VALUE;
-        for (int phase = 0; phase < 2; phase++) {
+        for (int phase = 0; phase < (any ? 2 : 1); phase++) {
             if (phase == 1) {
                 double after = grabsMiss(pose, world);
                 // The limb reached, or it still closes in (the next frames carry on): the trunk stays.
@@ -817,9 +849,11 @@ final class NpcAnimator implements NpcPlayer.Driver {
                 if (phase == 0 && pass == DRAG_PASSES - 1) {
                     before = grabsMiss(pose, world);
                 }
+                int g = -1;
                 for (Grab grab : grabs.values()) {
+                    g++;
                     for (int bone : grab.chain) {
-                        if ((phase == 0 && trunk[bone]) || limits.fixed(bone) || follows(grab, bone)) {
+                        if ((trunk[bone] && (phase == 0 || !gives[g])) || limits.fixed(bone) || follows(grab, bone)) {
                             continue;
                         }
                         rig.worldsAlong(pose, grab.node, world);
@@ -875,18 +909,87 @@ final class NpcAnimator implements NpcPlayer.Driver {
             rig.worldsAlong(pose, grab.node, world);
             double[] hip = NpcIk.position(world, roles.thigh[side]);
             double length = NpcIk.length(NpcIk.minus(NpcIk.position(world, grab.node), hip));
-            double[] way = NpcIk.minus(grab.target, hip);
+            double[] target = sidePlane(pose, grab);
+            double[] way = NpcIk.minus(target, hip);
             double room = length * length - NpcIk.dot(way, way);
             if (room <= 0) {
-                return grab.target;
+                return target;
             }
-            double[] front = NpcPose.rotate(NpcPose.multiply(pose.worldRotation(roles.hips), NpcPose.conjugate(new NpcPose(rig).worldRotation(roles.hips))),
-                new double[] {0, 0, 1});
+            double[] front = ofHips(pose, 0, 0, 1);
             double along = NpcIk.dot(way, front);
             double t = Math.sqrt(along * along + room) - along;
-            return new double[] {grab.target[0] + front[0] * t, grab.target[1] + front[1] * t, grab.target[2] + front[2] * t};
+            return new double[] {target[0] + front[0] * t, target[1] + front[1] * t, target[2] + front[2] * t};
         }
-        return grab.target;
+        return sidePlane(pose, grab);
+    }
+
+    // A direction of the resting figure (x her left, y up, z front) as the hips stand in this pose.
+    private double[] ofHips(NpcPose pose, double x, double y, double z) {
+        return NpcPose.rotate(NpcPose.multiply(pose.worldRotation(roles.hips), NpcPose.conjugate(new NpcPose(rig).worldRotation(roles.hips))),
+            new double[] {x, y, z});
+    }
+
+    // A leg dragged while seen from the side moves up, down, forward and back only: its target slides along the line of
+    // sight back to the plane it was grabbed in. Without this a camera a little above the figure turned an upward drag
+    // into a push against the other leg, and the knee slipped under it and sank (user, 2027-01-01).
+    private double[] sidePlane(NpcPose pose, Grab grab) {
+        if (grab.toward == null || roles.hips < 0 || legSide(grab) < 0) {
+            return grab.target;
+        }
+        double[] left = ofHips(pose, 1, 0, 0);
+        double across = NpcIk.dot(grab.toward, left);
+        if (Math.abs(across) < SIDE_VIEW) {
+            return grab.target;
+        }
+        double t = -NpcIk.dot(NpcIk.minus(grab.target, grab.start), left) / across;
+        return new double[] {grab.target[0] + grab.toward[0] * t, grab.target[1] + grab.toward[1] * t, grab.target[2] + grab.toward[2] * t};
+    }
+
+    private boolean trunkHelps() {
+        for (Grab grab : grabs.values()) {
+            if (grab.trunkGives) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The side of the leg this grab pulls (its thigh turns for it), or -1.
+    private int legSide(Grab grab) {
+        for (int side = 0; side < 2; side++) {
+            for (int n : grab.chain) {
+                if (roles.thigh[side] >= 0 && n == roles.thigh[side]) {
+                    return side;
+                }
+            }
+        }
+        return -1;
+    }
+
+    // Whether the trunk may turn for this grab. A leg never turns it (the hip's own coupling rounds the lower back), an
+    // arm only when its target lies further from the shoulder than the arm is long: an arm that is merely blocked, or at
+    // a joint's limit, leaves the back and with it the other arm alone (user, 2027-01-01). A part of the trunk itself does.
+    private boolean trunkGives(NpcPose pose, float[] world, Grab grab) {
+        if (legSide(grab) >= 0) {
+            return false;
+        }
+        for (int side = 0; side < 2; side++) {
+            int shoulder = roles.upperArm[side];
+            boolean arm = false;
+            for (int n : grab.chain) {
+                arm |= shoulder >= 0 && n == shoulder;
+            }
+            if (!arm) {
+                continue;
+            }
+            rig.worldsAlong(pose, grab.node, world);
+            double length = 0;
+            for (int n = grab.node; n != shoulder; n = rig.parents[n]) {
+                length += NpcIk.length(NpcIk.minus(NpcIk.position(world, n), NpcIk.position(world, rig.parents[n])));
+            }
+            return NpcIk.length(NpcIk.minus(grab.aim, NpcIk.position(world, shoulder))) > length;
+        }
+        return true;
     }
 
     // The bone shares the turn of a lead bone (the shoulder girdle with the upper arm) that this grab turns itself.

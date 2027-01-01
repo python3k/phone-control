@@ -17,6 +17,7 @@ final class NpcCollisions {
     // can fold up completely.
     static final double SOFT_SHARE = 0.9;
     static final int SWEEPS = 3;
+    static final int ALONE_SWEEPS = 10;
     // A push goes this much past the tolerance, so a few sweeps settle it (glTF units).
     static final double SLACK = 0.003;
     // How many joints up from the contact a push may try when the nearer ones are at their limits.

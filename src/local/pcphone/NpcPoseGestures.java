@@ -31,6 +31,10 @@ final class NpcPoseGestures {
     interface Actions {
         void grab(int finger, int node, double[] target);
 
+        // After a one-finger grab: the direction to the viewer (glTF, unit) at the grabbed part.
+        default void seenFrom(int finger, double[] toward) {
+        }
+
         void drag(int finger, double[] target);
 
         void release(int finger);
@@ -629,6 +633,7 @@ final class NpcPoseGestures {
             finger.startY = at[1];
             finger.depth = at[2];
             actions.grab(id, finger.node, s.glb(at[0], at[1], at[2]));
+            actions.seenFrom(id, s.towardsViewer(at[0], at[1], at[2]));
         }
         actions.drag(id, s.glb(finger.startX + x - finger.downX, finger.startY + y - finger.downY, finger.depth));
     }

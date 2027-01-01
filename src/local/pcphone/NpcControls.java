@@ -442,6 +442,11 @@ final class NpcControls extends FrameLayout {
         }
 
         @Override
+        public void seenFrom(int finger, double[] toward) {
+            animator.submit(() -> animator.seenFrom(finger, toward));
+        }
+
+        @Override
         public void drag(int finger, double[] target) {
             animator.submit(() -> animator.drag(finger, target));
             host.wake();

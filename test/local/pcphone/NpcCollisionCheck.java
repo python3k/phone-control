@@ -62,6 +62,7 @@ public final class NpcCollisionCheck {
             cost();
             keepsPose();
             armGivesWay();
+        limbAlone();
         }
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
@@ -452,6 +453,57 @@ public final class NpcCollisionCheck {
 
     private static String poseLine(String bone, double[] e) {
         return String.format(Locale.ROOT, "pose %s %.2f %.2f %.2f fade 0", bone, e[0], e[1], e[2]);
+    }
+
+    // A dragged limb leaves the trunk alone: a leg always, an arm until it is at its full length; and a knee dragged up
+    // seen from the side rises as far whatever the camera's height (user, 2027-01-01).
+    private static void limbAlone() {
+        double first = 0;
+        for (double up : new double[] {0, 13, 25}) {
+            NpcAnimator a = animator(true, false);
+            a.run(poseLine("upperleg01.L", eulerFor(rig.node("upperleg01.L"), limits.joint(rig.node("upperleg01.L")).directions.get(flexionIndex(rig.node("upperleg01.L"))).axis, 100)));
+            steps(a, 5);
+            NpcPose before = new NpcPose(rig);
+            before.set(a.shown());
+            int knee = rig.node("lowerleg01.R");
+            double[] k = at(a.shown(), "lowerleg01.R");
+            double e = Math.toRadians(up);
+            a.grab(0, knee, k);
+            a.seenFrom(0, new double[] {-Math.cos(e), Math.sin(e), 0});
+            for (int i = 1; i <= 60; i++) {
+                double m = 0.2 * i / 60;
+                a.drag(0, new double[] {k[0] + Math.sin(e) * m, k[1] + Math.cos(e) * m, k[2] + 0.1 * i / 60});
+                a.step(1 / 30.0);
+            }
+            a.release(0);
+            double rise = at(a.shown(), "lowerleg01.R")[1] - k[1];
+            first = up == 0 ? rise : first;
+            System.out.println(String.format(Locale.ROOT, "knee from the side, camera %.0f deg up: rises %.1f cm, back turns %.2f deg", up, rise * 100, backTurn(before, a.shown())));
+            expect("knee from the side: rises, camera " + up, true, rise > 0.1 && rise > first - 0.01);
+            expect("knee from the side: the back stays, camera " + up, true, backTurn(before, a.shown()) < 0.5);
+        }
+        for (boolean far : new boolean[] {false, true}) {
+            NpcAnimator a = animator(true, false);
+            NpcPose before = new NpcPose(rig);
+            before.set(a.shown());
+            double[] w = at(a.shown(), "wrist.L");
+            double[] s = at(a.shown(), "upperarm01.L");
+            // Near: into the chest, where the body stops it; far: forward beyond the arm's length.
+            double[] to = far ? new double[] {s[0], s[1], s[2] + 0.5} : new double[] {s[0] - 0.09, s[1] - 0.05, s[2] - 0.01};
+            drag(a, "wrist.L", to, 60);
+            System.out.println(String.format(Locale.ROOT, "hand %s: back turns %.2f deg", far ? "beyond the arm's length" : "stopped by the body", backTurn(before, a.shown())));
+            expect("arm " + (far ? "at full length: the back helps" : "blocked: the back stays"), true, far == backTurn(before, a.shown()) > 1);
+        }
+    }
+
+    private static double backTurn(NpcPose a, NpcPose b) {
+        double most = 0;
+        for (String n : new String[] {"root", "spine05", "spine04", "spine03", "spine02", "spine01"}) {
+            double[] p = a.rotation(rig.node(n));
+            double[] q = b.rotation(rig.node(n));
+            most = Math.max(most, Math.toDegrees(2 * Math.acos(Math.min(1, Math.abs(p[0] * q[0] + p[1] * q[1] + p[2] * q[2] + p[3] * q[3])))));
+        }
+        return most;
     }
 
     private static void knees() {
