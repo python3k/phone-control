@@ -2,18 +2,17 @@ package local.pcphone;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Locale;
 
 // The toe group (NpcToeGroup): in a slow crouch with planted feet the heel comes up and the toes bend up at the ball,
 // staying on the floor; the bend moves smoothly (no jump, no jitter frame to frame); a clip alone leaves the toes alone;
-// and what it costs a frame. On a skeleton made in code and, when present, on Riley (with the generic profile and with
+// and what it costs a frame. On a skeleton made in code and, when present, on a real figure (with the generic profile and with
 // her table as the override).
 public final class NpcToeCheck {
 
-    private static final Path RILEY = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/ship/riley_full_smile.glb");
+    private static final Path FIGURE = NpcTestFigure.file("smile");
 
     private static int checks;
     private static int failures;
@@ -21,13 +20,13 @@ public final class NpcToeCheck {
     public static void main(String[] args) throws Exception {
         NpcSyntheticRig made = NpcSyntheticRig.of(NpcSyntheticRig.MIXAMO);
         run("synthetic", made.rig, NpcBodyFit.fit(made.rig, made.positions, made.groups));
-        if (Files.exists(RILEY)) {
-            byte[] bytes = Files.readAllBytes(RILEY);
-            GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb;
+        if (Files.exists(FIGURE)) {
+            byte[] bytes = Files.readAllBytes(FIGURE);
+            GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb;
             NpcBody body = NpcBodyFit.fit(model.rig, model.mesh);
-            run("Riley", model.rig, body);
+            run("figure", model.rig, body);
         } else {
-            System.out.println("Riley: skipped");
+            System.out.println("figure: skipped");
         }
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {

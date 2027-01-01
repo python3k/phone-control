@@ -11,13 +11,13 @@ import java.util.Locale;
 import java.util.Random;
 
 // Body self-collision (NpcBody, NpcBodyFit, NpcCollisions), the shoulder's cross-body rule and the hip couplings
-// (NpcCouplings) on Riley: the impossible poses the attack test found (arm through the ribs, hand inside the belly, leg
+// (NpcCouplings) on a real figure: the impossible poses the attack test found (arm through the ribs, hand inside the belly, leg
 // through leg, arm through head or arm) now keep the overlap within about the tolerance; normal poses stay as they were
 // (clips untouched, hands on hips, arms crossed in front); a pose in contact from a clip does not snap; locks hold; the
-// knee follows the hip and the knees come to the chest; the cost per frame. Skipped without Riley's files.
+// knee follows the hip and the knees come to the chest; the cost per frame. Skipped without the figure's files.
 public final class NpcCollisionCheck {
 
-    private static final Path CLIPS = Paths.get("/mnt/sdcard/3d-models/riley/riley_latest.glb");
+    private static final Path CLIPS = NpcTestFigure.file("latest");
     // Within the tolerance, plus a millimetre for the last turn's rounding.
     private static final double KEPT = NpcCollisions.TOLERANCE + 0.001;
 
@@ -32,17 +32,17 @@ public final class NpcCollisionCheck {
     public static void main(String[] args) throws IOException {
         geometry();
         if (!Files.exists(CLIPS)) {
-            System.out.println("skipped Riley: no model or joint table");
+            System.out.println("skipped figure: no model or joint table");
         } else {
             byte[] bytes = Files.readAllBytes(CLIPS);
-            GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb;
+            GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb;
             rig = model.rig;
             // The limits the app itself gives this figure (the old joint table was made for an earlier skeleton).
             limits = NpcProfile.limits(rig, null);
             System.out.println("limit rows " + ((java.util.List<?>) NpcGenericProfile.table(rig, NpcRoles.of(rig)).get("rows")).size());
             long started = System.nanoTime();
             body = NpcBodyFit.fit(rig, model.mesh);
-            System.out.println(String.format(Locale.ROOT, "Riley body: %d capsules, %d pairs, fitted in %.0f ms", body.capsules.size(), body.pairs.size(),
+            System.out.println(String.format(Locale.ROOT, "figure body: %d capsules, %d pairs, fitted in %.0f ms", body.capsules.size(), body.pairs.size(),
                 (System.nanoTime() - started) / 1e6));
             float[] rest = rig.worlds(new NpcPose(rig), new float[rig.nodeCount() * 16]);
             double height = 0;
@@ -111,7 +111,7 @@ public final class NpcCollisionCheck {
             new ArrayList<GlbClip>());
     }
 
-    // ---- Riley ----
+    // ---- A real figure ----
 
     private static NpcAnimator animator(boolean withBody, boolean withClips) {
         List<NpcMotion> motions = new ArrayList<>();
@@ -233,7 +233,7 @@ public final class NpcCollisionCheck {
     }
 
     private static void fit() {
-        expect("fit: Riley is a humanoid", true, NpcRoles.of(rig).humanoid());
+        expect("fit: the figure is a humanoid", true, NpcRoles.of(rig).humanoid());
         boolean[] roles = new boolean[NpcBody.ROLE_NAMES.length];
         boolean sized = true;
         for (NpcBody.Capsule c : body.capsules) {

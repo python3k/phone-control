@@ -2,7 +2,6 @@ package local.pcphone;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Locale;
@@ -10,10 +9,10 @@ import java.util.Locale;
 // Pose mode's twist and bend gestures through the animator (NpcAnimator.twist, NpcTwistBend): two fingers on the
 // forearm and the hand turn the shoulder about the upper arm (within its twist limits) and bend or straighten the elbow;
 // on the thigh and the foot the same for hip and knee; two fingers on one part turn the forearm (pronation spread), the
-// head or the torso about its own axis; one undo step per gesture. On a skeleton made in code and, when present, Riley.
+// head or the torso about its own axis; one undo step per gesture. On a skeleton made in code and, when present, a real figure.
 public final class NpcTwistBendCheck {
 
-    private static final Path RILEY = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/ship/riley_full_smile.glb");
+    private static final Path FIGURE = NpcTestFigure.file("smile");
     private static final double[] VIEWER = {0, 0, 1};
 
     private static int checks;
@@ -21,11 +20,11 @@ public final class NpcTwistBendCheck {
 
     public static void main(String[] args) throws Exception {
         run("synthetic", NpcSyntheticRig.of(NpcSyntheticRig.MIXAMO).rig);
-        if (Files.exists(RILEY)) {
-            byte[] bytes = Files.readAllBytes(RILEY);
-            run("Riley", MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb.rig);
+        if (Files.exists(FIGURE)) {
+            byte[] bytes = Files.readAllBytes(FIGURE);
+            run("figure", MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb.rig);
         } else {
-            System.out.println("Riley: skipped");
+            System.out.println("figure: skipped");
         }
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {

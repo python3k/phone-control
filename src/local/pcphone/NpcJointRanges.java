@@ -3,7 +3,7 @@ package local.pcphone;
 // The generic humanoid's joint ranges per role, in anatomical degrees from the anatomical zero ({min, max}: max the
 // motion named, min its opposite as a negative), and the joint type each role is given (NpcGenericProfile builds the
 // rows): sources the human-anatomy skill's table 6.1 (AAOS and the CDC's women 20-44) and section 5 (neck), rounded as
-// the skeleton test chose for Riley. One job: the numbers, one source of truth for every rig without its own table.
+// chosen in the skeleton test. One job: the numbers, one source of truth for every rig without its own table.
 // Plain Java.
 final class NpcJointRanges {
 

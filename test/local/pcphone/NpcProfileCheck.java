@@ -4,14 +4,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-// The generic humanoid profile (NpcGenericProfile by role, NpcProfile merging a model's own table over it): Riley with
+// The generic humanoid profile (NpcGenericProfile by role, NpcProfile merging a model's own table over it): a real figure with
 // only the generic profile against her hand-measured table, motion by motion (how far each row's motion reaches under
 // either; the differences printed), her table as an override (the merged limits act as the table on every bone it
 // names); and two skeletons made in code (NpcSyntheticRig: Mixamo names with their own bone frames, VRM names with
@@ -19,8 +18,8 @@ import java.util.Map;
 // alike in either frame convention.
 public final class NpcProfileCheck {
 
-    private static final Path RILEY = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/ship/riley_full_smile.glb");
-    private static final Path TABLE = Paths.get("/mnt/sdcard/3d-models/riley/skeleton_test/data/joint_ranges.json");
+    private static final Path FIGURE = NpcTestFigure.file("smile");
+    private static final Path TABLE = NpcTestFigure.file("data").resolve("joint_ranges.json");
 
     private static int checks;
     private static int failures;
@@ -30,10 +29,10 @@ public final class NpcProfileCheck {
         roleMap();
         plugInFiles();
         morphNames();
-        if (Files.exists(RILEY) && Files.exists(TABLE)) {
-            riley();
+        if (Files.exists(FIGURE) && Files.exists(TABLE)) {
+            realFigure();
         } else {
-            System.out.println("riley: skipped, no Riley or no joint range table");
+            System.out.println("figure: skipped, no test figure or no joint range table");
         }
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
@@ -229,21 +228,21 @@ public final class NpcProfileCheck {
         expect("the automatic blink drives ARKit lids", true, a.stateJson().contains("\"blink_morphs\":2"));
     }
 
-    // ---- Riley ----
+    // ---- A real figure ----
 
     @SuppressWarnings("unchecked")
-    private static void riley() throws IOException {
-        byte[] bytes = Files.readAllBytes(RILEY);
-        GlbRig rig = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb.rig;
+    private static void realFigure() throws IOException {
+        byte[] bytes = Files.readAllBytes(FIGURE);
+        GlbRig rig = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb.rig;
         String json = new String(Files.readAllBytes(TABLE), StandardCharsets.UTF_8);
         NpcLimits table = NpcLimits.parse(rig, json);
         NpcProfile.limits(rig, null);
         long started = System.nanoTime();
         NpcLimits generic = NpcProfile.limits(rig, null);
-        System.out.println(String.format(Locale.ROOT, "Riley: the generic profile built in %.1f ms (once, when the NPC loads)", (System.nanoTime() - started) / 1e6));
+        System.out.println(String.format(Locale.ROOT, "figure: the generic profile built in %.1f ms (once, when the NPC loads)", (System.nanoTime() - started) / 1e6));
         NpcLimits merged = NpcProfile.limits(rig, json);
         Map<String, Object> parsed = (Map<String, Object>) JsonText.parse(json.trim());
-        System.out.println("Riley, generic profile vs her table: how far each row's motion reaches (degrees from rest, + and - along the table's axis)");
+        System.out.println("figure, generic profile vs her table: how far each row's motion reaches (degrees from rest, + and - along the table's axis)");
         double worst = 0;
         String worstRow = "";
         int rows = 0;
@@ -286,20 +285,20 @@ public final class NpcProfileCheck {
                 }
             }
         }
-        System.out.println(String.format(Locale.ROOT, "Riley: %d of %d row motions within 10 deg of her table; the largest difference %.1f deg (%s)", within10, rows,
+        System.out.println(String.format(Locale.ROOT, "figure: %d of %d row motions within 10 deg of her table; the largest difference %.1f deg (%s)", within10, rows,
             worst, worstRow));
-        expect("Riley generic: most motions within 10 deg of her table", true, within10 >= rows * 0.8);
-        expect("Riley with her table as the override acts as her table on every bone it names", 0, mergedOff);
+        expect("figure generic: most motions within 10 deg of her table", true, within10 >= rows * 0.8);
+        expect("figure with her table as the override acts as her table on every bone it names", 0, mergedOff);
         // Every toe (the role and its four siblings, per side) gets its own generic hinge: up and down as her table.
-        System.out.println(String.format(Locale.ROOT, "Riley: generic toes vs her table: %d toe motions, the largest difference %.1f deg", toeBones, toeWorst));
-        expect("Riley generic: all ten toes bend up and down as her table (within 2 deg)", true, toeBones == 20 && toeWorst <= 2);
+        System.out.println(String.format(Locale.ROOT, "figure: generic toes vs her table: %d toe motions, the largest difference %.1f deg", toeBones, toeWorst));
+        expect("figure generic: all ten toes bend up and down as her table (within 2 deg)", true, toeBones == 20 && toeWorst <= 2);
         NpcRoles roles = NpcRoles.of(rig);
         for (int[] pair : new int[][] {{roles.forearm[0], 0}, {roles.shin[0], 0}, {roles.upperArm[0], 0}, {roles.thigh[0], 0}, {roles.hand[0], 0}, {roles.foot[0], 0}}) {
-            expect("Riley generic vs table: same joint type for " + rig.names[pair[0]], table.type(pair[0]), generic.type(pair[0]));
+            expect("figure generic vs table: same joint type for " + rig.names[pair[0]], table.type(pair[0]), generic.type(pair[0]));
         }
-        expect("Riley generic: the hamstring rule by role", roles.shin[0], generic.kneeOf(roles.thigh[0]));
-        expect("Riley generic: the arm-raise split by role", true, generic.splitNodes(roles.upperArm[0]) != null && generic.splitNodes(roles.upperArm[0]).length == 3);
-        expect("Riley generic: rest pose within the limits", 0, outside(rig, generic));
+        expect("figure generic: the hamstring rule by role", roles.shin[0], generic.kneeOf(roles.thigh[0]));
+        expect("figure generic: the arm-raise split by role", true, generic.splitNodes(roles.upperArm[0]) != null && generic.splitNodes(roles.upperArm[0]).length == 3);
+        expect("figure generic: rest pose within the limits", 0, outside(rig, generic));
     }
 
     private static int outside(GlbRig rig, NpcLimits limits) {

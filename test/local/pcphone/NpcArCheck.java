@@ -15,12 +15,12 @@ import java.util.Locale;
 // controls act on (ArNpcHost.choose), the framing that stands the skinned figure where its still mesh stood (NpcFrame
 // against MeshFit and FigureMesh), the AR maths (ArNpcMath: glTF to world, look-at camera from the eyes), the step per
 // AR frame (ArNpcMotion), the pose controls' frame under the camera's perspective (NpcScreen: round trip, a plane facing
-// the camera, the ray to the camera, scale at depth) and Pose mode's fingers on it (NpcPoseGestures), Riley as an AR
+// the camera, the ray to the camera, scale at depth) and Pose mode's fingers on it (NpcPoseGestures), a real figure as an AR
 // actor (drag, look at the phone, the step's cost on this JVM), and source checks for the
 // shared renderer, the controls, the edit row, the prompt tag, the commands and the client.
 public final class NpcArCheck {
 
-    private static final Path RILEY = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/ship/riley_full_smile.glb");
+    private static final Path FIGURE = NpcTestFigure.file("smile");
     private static final ArCameraModel CAMERA = new ArCameraModel(0.78, 1.04, 0.49, 0.51, 640, 480);
     private static final int WIDTH = 1080;
     private static final int HEIGHT = 1440;
@@ -36,7 +36,7 @@ public final class NpcArCheck {
         motion();
         perspective();
         gestures();
-        riley();
+        realFigure();
         sources();
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
@@ -160,7 +160,7 @@ public final class NpcArCheck {
         return new double[] {v[0] / length, v[1] / length, v[2] / length};
     }
 
-    // A figure frame matrix like Riley's: glTF y up, the figure facing glTF +z, 1.7 units tall, feet at y = 0.
+    // A figure frame matrix like the figure's: glTF y up, the figure facing glTF +z, 1.7 units tall, feet at y = 0.
     private static float[] glbFit() {
         float[] m = new float[16];
         float scale = 1 / 1.7f;
@@ -285,21 +285,21 @@ public final class NpcArCheck {
         expect("AR lock: holding the hand still and letting go locks it", true, log.calls.contains("lock 4"));
     }
 
-    private static void riley() throws IOException, MeshFileException {
-        if (!Files.exists(RILEY)) {
-            System.out.println("skipped: no " + RILEY);
+    private static void realFigure() throws IOException, MeshFileException {
+        if (!Files.exists(FIGURE)) {
+            System.out.println("skipped: no " + FIGURE);
             return;
         }
-        byte[] bytes = Files.readAllBytes(RILEY);
-        GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb;
+        byte[] bytes = Files.readAllBytes(FIGURE);
+        GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb;
         long built = System.nanoTime();
-        NpcActor actor = NpcActor.of(model, MeshFit.Up.Y, "riley", fresh -> {
+        NpcActor actor = NpcActor.of(model, MeshFit.Up.Y, "figure", fresh -> {
             fresh.limits(NpcProfile.limits(fresh.rig, null));
         });
-        System.out.println(String.format(Locale.ROOT, "Riley AR actor: %d ms to build (pack, animator, body fit %d ms), %.1f MB packed, playing %s",
+        System.out.println(String.format(Locale.ROOT, "figure AR actor: %d ms to build (pack, animator, body fit %d ms), %.1f MB packed, playing %s",
             (System.nanoTime() - built) / 1_000_000, actor.bodyFitMs, actor.mesh.bytes() / 1048576.0, actor.animator.player.playing()));
-        expect("Riley actor: the motion ring ends with the test motion and the rest pose", NpcMotion.REST, actor.motions.get(actor.motions.size() - 1));
-        expect("Riley actor: a body to keep the limbs out of", true, actor.animator.body() != null);
+        expect("figure actor: the motion ring ends with the test motion and the rest pose", NpcMotion.REST, actor.motions.get(actor.motions.size() - 1));
+        expect("figure actor: a body to keep the limbs out of", true, actor.animator.body() != null);
         float[] feet = {0.1f, -1.35f, -2.2f};
         float[] camera = lookAt(new double[] {0, 0, 0}, new double[] {0.1, -0.5, -2.2});
         // Turned 50 degrees away from the phone, so looking at it is a head turn.
@@ -310,7 +310,7 @@ public final class NpcArCheck {
         steps.step(actor, place, camera, t);
         int head = actor.rig().node("head");
         double[] headFrontBefore = headFront(actor, head);
-        expect("Riley look-at camera: ok", true, actor.animator.run("look-at camera fade 0").ok);
+        expect("figure look-at camera: ok", true, actor.animator.run("look-at camera fade 0").ok);
         long began = System.nanoTime();
         int frames = 30;
         for (int i = 1; i <= frames; i++) {
@@ -322,13 +322,13 @@ public final class NpcArCheck {
         double[] after = headFront(actor, head);
         double before = dot(headFrontBefore, look);
         double now = dot(after, look);
-        System.out.println(String.format(Locale.ROOT, "Riley AR look-at camera: head front . camera direction %.3f -> %.3f; %.2f ms a step on this JVM",
+        System.out.println(String.format(Locale.ROOT, "figure AR look-at camera: head front . camera direction %.3f -> %.3f; %.2f ms a step on this JVM",
             before, now, stepMs));
-        expect("Riley look-at camera: the head turns towards the phone", true, now > before + 0.02 || now > 0.95);
-        expect("Riley look-at camera: a finite world position", true, !Double.isNaN(glbToWorldLook[0]));
-        expect("Riley step: one actor stepping", 1, steps.stepping());
+        expect("figure look-at camera: the head turns towards the phone", true, now > before + 0.02 || now > 0.95);
+        expect("figure look-at camera: a finite world position", true, !Double.isNaN(glbToWorldLook[0]));
+        expect("figure step: one actor stepping", 1, steps.stepping());
         steps.keepOnly(new HashSet<NpcActor>());
-        expect("Riley step: forgotten once gone", 0, steps.stepping());
+        expect("figure step: forgotten once gone", 0, steps.stepping());
         int[] size = GlGeometry.uprightSize(640, 480, 90);
         PictureFit fit = PictureFit.shown(WIDTH, HEIGHT, 0, size[0], size[1], new float[] {0, 0, 1, 1}, 1f);
         double feetDepth = ArOcclusion.cameraDepthM(feet, camera);
@@ -338,16 +338,16 @@ public final class NpcArCheck {
         NpcScreen s = new NpcScreen(ArNpcMath.mvp(projection, MeshLive.viewMatrix(camera), ArNpcMath.glbToWorld(place, actor.fit.matrix)), WIDTH, HEIGHT, world);
         int wrist = actor.rig().node("wrist.R");
         float[] at = s.node(wrist);
-        expect("Riley in the pane: the wrist is on screen, within the depth range", true,
+        expect("figure in the pane: the wrist is on screen, within the depth range", true,
             at[0] > 0 && at[0] < WIDTH && at[1] > 0 && at[1] < HEIGHT && at[2] > -1 && at[2] < 1);
         float[] crown = s.screen(0, 0, 0);
-        expect("Riley in the pane: the feet below the wrist on screen", true, crown[1] > at[1]);
+        expect("figure in the pane: the feet below the wrist on screen", true, crown[1] > at[1]);
         NpcControlsCheck.Log log = new NpcControlsCheck.Log();
         NpcPoseGestures g = new NpcPoseGestures(actor.rig(), actor.animator.body(), 3f, log);
         g.frame(s);
         g.down(0, at[0], at[1], 0);
         g.move(0, at[0] - 60, at[1] - 200, 40);
-        expect("Riley in the pane: a finger on the wrist grabs a right arm part", true, !log.calls.isEmpty() && log.calls.get(0).startsWith("grab 0 "));
+        expect("figure in the pane: a finger on the wrist grabs a right arm part", true, !log.calls.isEmpty() && log.calls.get(0).startsWith("grab 0 "));
         double[] target = log.last;
         String grabbed = log.calls.get(0).split(" ")[2];
         int node = Integer.parseInt(grabbed);
@@ -359,13 +359,13 @@ public final class NpcArCheck {
         double[] moved = NpcIk.position(actor.worlds(), node);
         double asked = NpcIk.length(NpcIk.minus(target, startWorld));
         double got = NpcIk.length(NpcIk.minus(moved, startWorld));
-        System.out.println(String.format(Locale.ROOT, "Riley AR drag of %s: moved %.3f of %.3f asked (glTF units)", actor.rig().names[node], got, asked));
-        expect("Riley in the pane: the dragged part follows the finger", true, got > 0.4 * asked);
+        System.out.println(String.format(Locale.ROOT, "figure AR drag of %s: moved %.3f of %.3f asked (glTF units)", actor.rig().names[node], got, asked));
+        expect("figure in the pane: the dragged part follows the finger", true, got > 0.4 * asked);
         boolean finite = true;
         for (float x : actor.animator.player.palette()) {
             finite &= !Float.isNaN(x) && !Float.isInfinite(x);
         }
-        expect("Riley in the pane: finite palette", true, finite);
+        expect("figure in the pane: finite palette", true, finite);
     }
 
     private static double[] headFront(NpcActor actor, int head) {

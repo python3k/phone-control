@@ -12,11 +12,11 @@ import java.util.Locale;
 
 // The user's NPC controls, their pure parts: the frame the controls see (NpcScreen), the finger rules of Pose mode
 // (NpcPoseGestures: drag on a part, two parts, same limb, one on and one off, nothing in the air, long press to lock, the
-// hit radius), the animator's drags (full-body IK with locks, the body never turning, Reset and Undo), Riley, and source
+// hit radius), the animator's drags (full-body IK with locks, the body never turning, Reset and Undo), a real figure, and source
 // checks for the overlay, the prompt bar's route and the icons.
 public final class NpcControlsCheck {
 
-    private static final Path RILEY = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/ship/riley_full_smile.glb");
+    private static final Path FIGURE = NpcTestFigure.file("smile");
 
     private static int checks;
     private static int failures;
@@ -27,7 +27,7 @@ public final class NpcControlsCheck {
         nearSide();
         sideView();
         drags();
-        riley();
+        realFigure();
         sources();
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
@@ -393,13 +393,13 @@ public final class NpcControlsCheck {
         expect("drag: moving while a finger holds", true, a.grab(0, 4, target) && a.moving());
     }
 
-    private static void riley() throws IOException {
-        if (!Files.exists(RILEY)) {
-            System.out.println("skipped: no " + RILEY);
+    private static void realFigure() throws IOException {
+        if (!Files.exists(FIGURE)) {
+            System.out.println("skipped: no " + FIGURE);
             return;
         }
-        byte[] bytes = Files.readAllBytes(RILEY);
-        GlbRig rig = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb.rig;
+        byte[] bytes = Files.readAllBytes(FIGURE);
+        GlbRig rig = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb.rig;
         boolean[] parts = NpcPoseGestures.grabbable(rig);
         int count = 0;
         for (boolean p : parts) {
@@ -408,8 +408,8 @@ public final class NpcControlsCheck {
         int wrist = rig.node("wrist.R");
         int root = rig.node("root");
         int spine = rig.node("spine01");
-        System.out.println("Riley: " + count + " draggable parts");
-        expect("Riley: the wrist can be dragged, and the hips (her root) as the whole body's handle", true, wrist >= 0 && parts[wrist] && parts[root]
+        System.out.println("figure: " + count + " draggable parts");
+        expect("figure: the wrist can be dragged, and the hips (her root) as the whole body's handle", true, wrist >= 0 && parts[wrist] && parts[root]
             && root == NpcRoles.of(rig).hips);
         boolean finger = false;
         int fingers = 0;
@@ -419,7 +419,7 @@ public final class NpcControlsCheck {
                 finger |= parts[n];
             }
         }
-        expect("Riley: no finger can be grabbed", "false " + true, finger + " " + (fingers > 0));
+        expect("figure: no finger can be grabbed", "false " + true, finger + " " + (fingers > 0));
         NpcAnimator a = new NpcAnimator(rig, new ArrayList<>(Arrays.asList(NpcMotion.REST)));
         a.limits(NpcProfile.limits(rig, null));
         a.step(0.016);
@@ -434,19 +434,19 @@ public final class NpcControlsCheck {
         double[] rest = {rig.restR[root * 4], rig.restR[root * 4 + 1], rig.restR[root * 4 + 2], rig.restR[root * 4 + 3]};
         double[] now = a.shown().rotation(root);
         double turned = Math.abs(rest[0] - now[0]) + Math.abs(rest[1] - now[1]) + Math.abs(rest[2] - now[2]) + Math.abs(rest[3] - now[3]);
-        expect("Riley: pulled beyond reach, the root (the whole body) does not turn", "0.0000", String.format(Locale.ROOT, "%.4f", turned));
+        expect("figure: pulled beyond reach, the root (the whole body) does not turn", "0.0000", String.format(Locale.ROOT, "%.4f", turned));
         double[] spineRest = {rig.restR[spine * 4], rig.restR[spine * 4 + 1], rig.restR[spine * 4 + 2], rig.restR[spine * 4 + 3]};
         double[] spineNow = a.shown().rotation(spine);
         double bend = Math.toDegrees(2 * Math.acos(Math.min(1, Math.abs(NpcPose.multiply(spineNow, NpcPose.conjugate(spineRest))[3]))));
         double[] hand = where(a, wrist);
-        System.out.println(String.format(Locale.ROOT, "Riley drag: hand moved %.3f of %.3f asked, spine01 bent %.1f deg, %.2f ms a step on this JVM",
+        System.out.println(String.format(Locale.ROOT, "figure drag: hand moved %.3f of %.3f asked, spine01 bent %.1f deg, %.2f ms a step on this JVM",
             NpcIk.length(NpcIk.minus(hand, start)), NpcIk.length(NpcIk.minus(far, start)), bend, ms));
-        expect("Riley: the hand comes most of the way", true, NpcIk.length(NpcIk.minus(hand, far)) < 0.5 * NpcIk.length(NpcIk.minus(far, start)));
+        expect("figure: the hand comes most of the way", true, NpcIk.length(NpcIk.minus(hand, far)) < 0.5 * NpcIk.length(NpcIk.minus(far, start)));
         boolean finite = true;
         for (float x : a.player.palette()) {
             finite &= !Float.isNaN(x) && !Float.isInfinite(x);
         }
-        expect("Riley: finite palette", true, finite);
+        expect("figure: finite palette", true, finite);
     }
 
     private static void sources() throws IOException {

@@ -15,7 +15,7 @@ import java.util.Locale;
 // (NpcGlMesh), the view matrix (NpcFrame), and source checks for the renderer, the view and the viewer's fallback.
 public final class NpcAnimationCheck {
 
-    private static final Path RILEY = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/preview8/preview8_textured.glb");
+    private static final Path FIGURE = NpcTestFigure.file("textured");
 
     private static int checks;
     private static int failures;
@@ -29,8 +29,8 @@ public final class NpcAnimationCheck {
         packing();
         frame();
         sources();
-        riley();
-        rileySmile();
+        realFigure();
+        realFigureSmile();
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -396,42 +396,42 @@ public final class NpcAnimationCheck {
         expect("the sniff reads only the JSON", true, source("src/local/pcphone/GlbReader.java").contains("static boolean moves(java.io.File file)"));
     }
 
-    private static final Path RILEY_SMILE = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/ship/riley_full_smile.glb");
+    private static final Path FIGURE_SMILE = NpcTestFigure.file("smile");
 
-    private static void rileySmile() throws IOException {
-        if (!Files.exists(RILEY_SMILE)) {
-            System.out.println("skipped: no " + RILEY_SMILE);
+    private static void realFigureSmile() throws IOException {
+        if (!Files.exists(FIGURE_SMILE)) {
+            System.out.println("skipped: no " + FIGURE_SMILE);
             return;
         }
-        byte[] bytes = Files.readAllBytes(RILEY_SMILE);
-        GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb;
+        byte[] bytes = Files.readAllBytes(FIGURE_SMILE);
+        GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb;
         GlbRig rig = model.rig;
         NpcTestMotion motion = new NpcTestMotion(rig);
-        expect("Riley smile: 163 joints and a smile morph found", true, rig.jointCount == 163 && motion.smile >= 0);
+        expect("figure smile: 163 joints and a smile morph found", true, rig.jointCount == 163 && motion.smile >= 0);
         GlbRig.Morph smile = rig.morphs.get(motion.smile);
         NpcPose pose = new NpcPose(rig);
         motion.pose(NpcTestMotion.PERIOD / 2, pose);
-        expect("Riley smile: the test motion smiles fully halfway", "1.000", String.format(Locale.ROOT, "%.3f", pose.weights[motion.smile]));
+        expect("figure smile: the test motion smiles fully halfway", "1.000", String.format(Locale.ROOT, "%.3f", pose.weights[motion.smile]));
         double biggest = 0;
         for (float d : smile.deltas) {
             biggest = Math.max(biggest, Math.abs(d));
         }
-        System.out.println(String.format(Locale.ROOT, "Riley smile: morph %s vertices %d..%d default %.2f largest offset %.4f, %d vertices",
+        System.out.println(String.format(Locale.ROOT, "figure smile: morph %s vertices %d..%d default %.2f largest offset %.4f, %d vertices",
             smile.name, smile.start, smile.end, rig.morphDefaults[motion.smile], biggest, model.mesh.vertexCount()));
-        expect("Riley smile: the morph moves something", true, biggest > 1e-4);
+        expect("figure smile: the morph moves something", true, biggest > 1e-4);
     }
 
-    private static void riley() throws IOException {
-        if (!Files.exists(RILEY)) {
-            System.out.println("skipped: no " + RILEY);
+    private static void realFigure() throws IOException {
+        if (!Files.exists(FIGURE)) {
+            System.out.println("skipped: no " + FIGURE);
             return;
         }
         long started = System.nanoTime();
-        byte[] bytes = Files.readAllBytes(RILEY);
-        GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb;
+        byte[] bytes = Files.readAllBytes(FIGURE);
+        GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb;
         GlbRig rig = model.rig;
-        expect("Riley: 163 joints, all meshes skinned", "163 163", rig.jointCount + " " + rig.paletteSize());
-        expect("Riley: normals read", true, rig.normals != null);
+        expect("figure: 163 joints, all meshes skinned", "163 163", rig.jointCount + " " + rig.paletteSize());
+        expect("figure: normals read", true, rig.normals != null);
         float[] palette = rig.palette(new NpcPose(rig), new float[rig.nodeCount() * 16], new float[rig.paletteSize() * 16]);
         double worst = 0;
         for (int v = 0; v < model.mesh.vertexCount(); v += 97) {
@@ -440,9 +440,9 @@ public final class NpcAnimationCheck {
                 worst = Math.max(worst, Math.abs(p[c] - model.mesh.positions[v * 3 + c]));
             }
         }
-        expect("Riley: the rest pose skins onto itself", true, worst < 1e-4);
+        expect("figure: the rest pose skins onto itself", true, worst < 1e-4);
         NpcTestMotion motion = new NpcTestMotion(rig);
-        expect("Riley: test motion finds head and right arm", true, motion.head >= 0 && motion.upperArm >= 0 && motion.lowerArm >= 0);
+        expect("figure: test motion finds head and right arm", true, motion.head >= 0 && motion.upperArm >= 0 && motion.lowerArm >= 0);
         NpcPlayer player = new NpcPlayer(rig);
         player.play(motion, true, 1, 0);
         long stepStart = System.nanoTime();
@@ -451,9 +451,9 @@ public final class NpcAnimationCheck {
         }
         double stepMs = (System.nanoTime() - stepStart) / 1e6 / 100;
         NpcGlMesh mesh = NpcGlMesh.pack(model);
-        System.out.println(String.format(Locale.ROOT, "Riley: vertices %d, palette %d, step %.3f ms, packed %.1f MB, read+pack %d ms",
+        System.out.println(String.format(Locale.ROOT, "figure: vertices %d, palette %d, step %.3f ms, packed %.1f MB, read+pack %d ms",
             model.mesh.vertexCount(), rig.paletteSize(), stepMs, mesh.bytes() / 1048576.0, (System.nanoTime() - started) / 1000000));
-        expect("Riley: a player step is well under a frame", true, stepMs < 5);
+        expect("figure: a player step is well under a frame", true, stepMs < 5);
     }
 
     private static float[] apply(float[] m, float x, float y, float z) {

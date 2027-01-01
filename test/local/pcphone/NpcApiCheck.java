@@ -13,12 +13,12 @@ import java.util.Locale;
 import java.util.Map;
 
 // The NPC animation API's pure parts: joint limits (NpcLimits), pose corrective drivers (NpcCorrectives), look-at and
-// two-bone reach (NpcIk), the animator's commands with undo, redo, reset, locks and saved poses (NpcAnimator), Riley's
+// two-bone reach (NpcIk), the animator's commands with undo, redo, reset, locks and saved poses (NpcAnimator), the figure's
 // joint range and driver tables, and source checks for the protocol route, the viewer screen and the client.
 public final class NpcApiCheck {
 
-    private static final Path RILEY = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/ship/riley_full_smile.glb");
-    private static final Path DATA = Paths.get("/mnt/sdcard/3d-models/riley/skeleton_test/data");
+    private static final Path FIGURE = NpcTestFigure.file("smile");
+    private static final Path DATA = NpcTestFigure.file("data");
 
     private static int checks;
     private static int failures;
@@ -28,7 +28,7 @@ public final class NpcApiCheck {
         correctives();
         ik();
         animator();
-        riley();
+        realFigure();
         sources();
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
@@ -286,13 +286,13 @@ public final class NpcApiCheck {
         expect("animator: queued work runs on the next step", 1, commands[0]);
     }
 
-    private static void riley() throws IOException {
-        if (!Files.exists(RILEY) || !Files.exists(DATA.resolve("joint_ranges.json"))) {
-            System.out.println("skipped: no Riley or no skeleton data");
+    private static void realFigure() throws IOException {
+        if (!Files.exists(FIGURE) || !Files.exists(DATA.resolve("joint_ranges.json"))) {
+            System.out.println("skipped: no test figure or no skeleton data");
             return;
         }
-        byte[] bytes = Files.readAllBytes(RILEY);
-        GlbRig rig = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb.rig;
+        byte[] bytes = Files.readAllBytes(FIGURE);
+        GlbRig rig = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb.rig;
         NpcLimits limits = NpcProfile.limits(rig, null);
         int limited = 0;
         int restMoved = 0;
@@ -305,22 +305,22 @@ public final class NpcApiCheck {
                 }
             }
         }
-        System.out.println(String.format(Locale.ROOT, "Riley limits: %d rows used, %d bones limited, %d moved at rest", limits.rows, limited, restMoved));
-        expect("Riley limits: most rows used", true, limits.rows > 40);
-        expect("Riley limits: the rest pose is within the limits", 0, restMoved);
+        System.out.println(String.format(Locale.ROOT, "figure limits: %d rows used, %d bones limited, %d moved at rest", limits.rows, limited, restMoved));
+        expect("figure limits: most rows used", true, limits.rows > 40);
+        expect("figure limits: the rest pose is within the limits", 0, restMoved);
         NpcCorrectives drivers = NpcCorrectives.parse(rig, new String(Files.readAllBytes(DATA.resolve("corrective_drivers.json")), StandardCharsets.UTF_8));
-        System.out.println(String.format(Locale.ROOT, "Riley correctives: %d used, %d skipped (morphs this file lacks)", drivers.count(), drivers.skipped));
+        System.out.println(String.format(Locale.ROOT, "figure correctives: %d used, %d skipped (morphs this file lacks)", drivers.count(), drivers.skipped));
         String driverText = new String(Files.readAllBytes(DATA.resolve("corrective_drivers.json")), StandardCharsets.UTF_8);
         Object driverList = ((Map<?, ?>) JsonText.parse(driverText.trim())).get("drivers");
-        expect("Riley correctives: every driver in the file read", driverList instanceof List ? ((List<?>) driverList).size() : -1, drivers.count() + drivers.skipped);
+        expect("figure correctives: every driver in the file read", driverList instanceof List ? ((List<?>) driverList).size() : -1, drivers.count() + drivers.skipped);
         List<NpcMotion> motions = new ArrayList<>(Arrays.asList(new NpcTestMotion(rig), NpcMotion.REST));
         NpcAnimator a = new NpcAnimator(rig, motions);
         a.limits(limits);
         a.correctives(drivers);
         a.view(NpcView.figureToGlb(GlbReader.identity()), new double[] {0, 0, 1});
-        expect("Riley: look-at camera", true, a.run("look-at camera fade 0").ok);
-        expect("Riley: reach left", true, a.run("reach left 0.15 0.75 0.2 fade 0").ok);
-        expect("Riley: pose the head beyond its range", true, a.run("pose head 0 170 0 fade 0").ok);
+        expect("figure: look-at camera", true, a.run("look-at camera fade 0").ok);
+        expect("figure: reach left", true, a.run("reach left 0.15 0.75 0.2 fade 0").ok);
+        expect("figure: pose the head beyond its range", true, a.run("pose head 0 170 0 fade 0").ok);
         long start = System.nanoTime();
         for (int i = 0; i < 30; i++) {
             a.step(1 / 30.0);
@@ -330,10 +330,10 @@ public final class NpcApiCheck {
         for (float x : a.player.palette()) {
             finite &= !Float.isNaN(x) && !Float.isInfinite(x);
         }
-        System.out.println(String.format(Locale.ROOT, "Riley: one step with look-at, reach, limits and correctives %.2f ms on this JVM", ms));
-        expect("Riley: the palette stays finite", true, finite);
+        System.out.println(String.format(Locale.ROOT, "figure: one step with look-at, reach, limits and correctives %.2f ms on this JVM", ms));
+        expect("figure: the palette stays finite", true, finite);
         int head = rig.node("head");
-        expect("Riley: the head is kept within its limits", false, limits.clamp(a.shown(), head));
+        expect("figure: the head is kept within its limits", false, limits.clamp(a.shown(), head));
     }
 
     private static void sources() throws IOException {

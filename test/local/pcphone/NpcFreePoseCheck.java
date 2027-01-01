@@ -3,7 +3,6 @@ package local.pcphone;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -12,10 +11,10 @@ import java.util.Locale;
 // Free poses (NpcFreePose): the root lowered, tilted, turned and shifted with the feet planted (foot locking), a foot
 // lifted to a point and a dragged foot let go, full-body IK with contacts (all fours from hands and knees), the floor as
 // a limit, a pose timeline (npc sequence) and the hips handle; undo and reset; and the frame cost with contacts. On a
-// skeleton made in code (NpcSyntheticRig, with its body fitted) and, when present, on Riley.
+// skeleton made in code (NpcSyntheticRig, with its body fitted) and, when present, on a real figure.
 public final class NpcFreePoseCheck {
 
-    private static final Path RILEY = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/ship/riley_full_smile.glb");
+    private static final Path FIGURE = NpcTestFigure.file("smile");
 
     private static int checks;
     private static int failures;
@@ -24,12 +23,12 @@ public final class NpcFreePoseCheck {
         NpcSyntheticRig made = NpcSyntheticRig.of(NpcSyntheticRig.MIXAMO);
         NpcBody body = NpcBodyFit.fit(made.rig, made.positions, made.groups);
         run("synthetic", made.rig, body);
-        if (Files.exists(RILEY)) {
-            byte[] bytes = Files.readAllBytes(RILEY);
-            GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb;
-            run("Riley", model.rig, NpcBodyFit.fit(model.rig, model.mesh));
+        if (Files.exists(FIGURE)) {
+            byte[] bytes = Files.readAllBytes(FIGURE);
+            GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb;
+            run("figure", model.rig, NpcBodyFit.fit(model.rig, model.mesh));
         } else {
-            System.out.println("Riley: skipped");
+            System.out.println("figure: skipped");
         }
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {

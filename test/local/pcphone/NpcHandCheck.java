@@ -3,7 +3,6 @@ package local.pcphone;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -11,10 +10,10 @@ import java.util.Locale;
 
 // Hand poses (NpcHandPoses, npc hand): a fist curls every finger joint towards the palm within its limits, point keeps
 // the index straight, a weight blends, a fade moves gradually, off and undo give the hand back, a sequence's hands blend
-// from one pose to the next; on Mixamo- and VRM-named skeletons made in code and, when present, on Riley.
+// from one pose to the next; on Mixamo- and VRM-named skeletons made in code and, when present, on a real figure.
 public final class NpcHandCheck {
 
-    private static final Path RILEY = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/ship/riley_full_smile.glb");
+    private static final Path FIGURE = NpcTestFigure.file("smile");
 
     private static int checks;
     private static int failures;
@@ -22,11 +21,11 @@ public final class NpcHandCheck {
     public static void main(String[] args) throws Exception {
         run("mixamo", NpcSyntheticRig.of(NpcSyntheticRig.MIXAMO).rig);
         run("vrm", NpcSyntheticRig.of(NpcSyntheticRig.VRM).rig);
-        if (Files.exists(RILEY)) {
-            byte[] bytes = Files.readAllBytes(RILEY);
-            run("Riley", MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb.rig);
+        if (Files.exists(FIGURE)) {
+            byte[] bytes = Files.readAllBytes(FIGURE);
+            run("figure", MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb.rig);
         } else {
-            System.out.println("Riley: skipped");
+            System.out.println("figure: skipped");
         }
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {

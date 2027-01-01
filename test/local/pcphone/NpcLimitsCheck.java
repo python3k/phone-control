@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -12,7 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 
-// Riley's joint limits (NpcLimits read from the skeleton test's joint_ranges.json) against the bends the user could make
+// the figure's joint limits (NpcLimits read from the skeleton test's joint_ranges.json) against the bends the user could make
 // in Pose mode before (2026-12-31): the shin folded by its lower dot, a sideways elbow, a combined shoulder extreme, the
 // pelvis folded by a leg drag, the spine bent past its whole range by an arm drag, a straight-leg hip flexion past the
 // hamstrings. Each extreme is shown reachable with no limits on those bones (as before) and cut back now; normal poses,
@@ -21,20 +20,20 @@ import java.util.TreeMap;
 // limits keeps that excess when grabbed or posed, never more, shrinking as it comes back in.
 public final class NpcLimitsCheck {
 
-    private static final Path RILEY = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/ship/riley_full_smile.glb");
-    private static final Path CLIPS = Paths.get("/mnt/sdcard/3d-models/riley/clips/riley_full_smile_anim.glb");
-    private static final Path TABLE = Paths.get("/mnt/sdcard/3d-models/riley/skeleton_test/data/joint_ranges.json");
+    private static final Path FIGURE = NpcTestFigure.file("smile");
+    private static final Path CLIPS = NpcTestFigure.file("animated");
+    private static final Path TABLE = NpcTestFigure.file("data").resolve("joint_ranges.json");
 
     private static int checks;
     private static int failures;
 
     public static void main(String[] args) throws IOException {
-        if (!Files.exists(RILEY) || !Files.exists(TABLE)) {
-            System.out.println("skipped: no Riley or no joint range table");
+        if (!Files.exists(FIGURE) || !Files.exists(TABLE)) {
+            System.out.println("skipped: no test figure or no joint range table");
             System.out.println("checks 0, failures 0");
             return;
         }
-        GlbRig rig = load(RILEY);
+        GlbRig rig = load(FIGURE);
         NpcLimits limits = NpcProfile.limits(rig, null);
         rest(rig, limits);
         helpers(rig, limits);
@@ -140,7 +139,7 @@ public final class NpcLimitsCheck {
         for (int n = 0; n < rig.nodeCount(); n++) {
             moved += excess(limits, pose, n) > 0 ? 1 : 0;
         }
-        expect("rest: Riley's rest pose is within every limit", 0, moved);
+        expect("rest: the figure's rest pose is within every limit", 0, moved);
     }
 
     private static void helpers(GlbRig rig, NpcLimits limits) {
@@ -223,7 +222,7 @@ public final class NpcLimitsCheck {
     private static void shoulder(GlbRig rig, NpcLimits limits) {
         int upper = rig.node("upperarm01.L");
         NpcLimits.Joint j = limits.joint(upper);
-        // The two neighbouring directions the furthest apart: flexion (16 deg) and adduction (159 deg) on Riley.
+        // The two neighbouring directions the furthest apart: flexion (16 deg) and adduction (159 deg) on a real figure.
         NpcLimits.Direction flexion = direction(limits, upper, new double[] {0.26802, 0, 0.96341});
         NpcLimits.Direction adduction = direction(limits, upper, new double[] {0.35625, 0, -0.93439});
         NpcPose pose = new NpcPose(rig);

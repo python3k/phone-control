@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.Set;
 
 // Which joint table a rig gets, from its sources in priority order: a model's own table (an NPC plug-in's hand-measured
-// joint_ranges.json, such as Riley's) over the generic humanoid profile built from the roles (NpcGenericProfile). The
+// joint_ranges.json) over the generic humanoid profile built from the roles (NpcGenericProfile). The
 // override wins per bone: a bone any of its rows names takes only the override's rows (and its own long axis from
 // them), every other role bone keeps the generic rows (a multi-bone generic row loses only the overridden bones, the
 // rest keep their shares); a rule of the override replaces the generic rules of the same name. A rig that is not a

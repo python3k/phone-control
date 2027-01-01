@@ -19,8 +19,8 @@ import java.util.Random;
 // neck and head, and corrective drivers read in each bone's own rest frame (so lid drivers on the eye bones work).
 public final class NpcEyesCheck {
 
-    private static final Path RILEY = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/ship/riley_full_smile.glb");
-    private static final Path TABLE = Paths.get("/mnt/sdcard/3d-models/riley/skeleton_test/data/joint_ranges.json");
+    private static final Path FIGURE = NpcTestFigure.file("smile");
+    private static final Path TABLE = NpcTestFigure.file("data").resolve("joint_ranges.json");
 
     private static int checks;
     private static int failures;
@@ -79,9 +79,9 @@ public final class NpcEyesCheck {
     private static void alpha() throws IOException {
         expect("alpha: glTF words", "2 1 0 0", GlbModel.alphaMode("BLEND") + " " + GlbModel.alphaMode("MASK") + " " + GlbModel.alphaMode("OPAQUE") + " "
             + GlbModel.alphaMode(null));
-        if (Files.exists(RILEY)) {
-            byte[] bytes = Files.readAllBytes(RILEY);
-            GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb;
+        if (Files.exists(FIGURE)) {
+            byte[] bytes = Files.readAllBytes(FIGURE);
+            GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb;
             // Each material's alpha mode and cutoff as the file itself writes them (the eyes' material changes with the model).
             List<Object> written = materialsWritten(bytes);
             expect("alpha: every material read", written.size(), model.materials.size());
@@ -95,7 +95,7 @@ public final class NpcEyesCheck {
                     lashes = i;
                 }
             }
-            expect("alpha: Riley's eyelashes blend", GlbModel.ALPHA_BLEND, lashes < 0 ? -1 : model.materials.get(lashes).alphaMode);
+            expect("alpha: the figure's eyelashes blend", GlbModel.ALPHA_BLEND, lashes < 0 ? -1 : model.materials.get(lashes).alphaMode);
         }
         // A perspective camera looking down -z: the group at z = -5 is farther than the one at z = -1.
         float n = 0.1f;
@@ -221,12 +221,12 @@ public final class NpcEyesCheck {
     }
 
     private static void eyes() throws IOException {
-        if (!Files.exists(RILEY) || !Files.exists(TABLE)) {
-            System.out.println("eyes: skipped, no Riley");
+        if (!Files.exists(FIGURE) || !Files.exists(TABLE)) {
+            System.out.println("eyes: skipped, no test figure");
             return;
         }
-        byte[] bytes = Files.readAllBytes(RILEY);
-        GlbRig rig = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb.rig;
+        byte[] bytes = Files.readAllBytes(FIGURE);
+        GlbRig rig = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "figure.glb", bytes.length, null).glb.rig;
         NpcLimits limits = NpcProfile.limits(rig, null);
         int eye = rig.node("eye.L");
         int head = rig.node("head");

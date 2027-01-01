@@ -29,8 +29,8 @@ import java.util.regex.Pattern;
 // (the clavicle) takes no swing share of another joint's rows (the arm raise). Rows with one range per bone (fingers)
 // give each bone its range; the index, ring and little finger, when the table lists the middle finger only, borrow its
 // rows (by role). Once a table is read, a bone without any row is locked at its rest rotation (helper bones such as
-// lowerleg02, the pelvis bones); without a table (none) every bone is free. The table may be a model's own (Riley's
-// hand-measured one) or the generic humanoid profile built from the roles (NpcGenericProfile; NpcProfile merges them). The hamstring rule lowers the hip's flexion limit while the
+// lowerleg02, the pelvis bones); without a table (none) every bone is free. The table may be a model's own
+// (a hand-measured one) or the generic humanoid profile built from the roles (NpcGenericProfile; NpcProfile merges them). The hamstring rule lowers the hip's flexion limit while the
 // knee is straight; the arm-raise rule names how a raise of the upper arm is shared with the shoulder girdle (split).
 // A bone that is already outside its limits when something takes it over (soften) is not snapped back: it keeps that
 // excess, never more, shrinking as it comes back in (NpcSoftBounds). Plain Java, no Android types.
