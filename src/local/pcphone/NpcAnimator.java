@@ -134,6 +134,8 @@ final class NpcAnimator implements NpcPlayer.Driver {
     volatile int[] grabbedNow = new int[0];
 
     static final int DRAG_PASSES = 6;
+    // Every so many passes a dragged arm looks at all ways to hold its elbow (NpcIk.aimLimb).
+    static final int SEARCH_EVERY = 3;
     // A reach takes more passes when the body keeps out of itself: each pass aims again after the push.
     static final int REACH_PASSES_COLLIDING = 6;
     static final double TRUNK_STIFFNESS = 0.25;
@@ -449,7 +451,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
             }
         }
         for (Map.Entry<Integer, double[]> entry : locks.entrySet()) {
-            for (int i = 0; i < 4; i++) {
+            for (int i = 0; i < 4 && locked[entry.getKey()]; i++) {
                 pose.r[entry.getKey() * 4 + i] = (float) entry.getValue()[i];
             }
         }
@@ -755,7 +757,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
         int held = node;
         if (side >= 0) {
             node = roles.upperArm[side];
-            if (locked[node]) {
+            if (locked[node] || shoulderLocked(side)) {
                 return false;
             }
         }
@@ -982,7 +984,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
                 for (Grab grab : grabs.values()) {
                     g++;
                     boolean folds = grab.arm >= 0 && foldsElbow(grab);
-                    if (folds) {
+                    if (folds && pass % SEARCH_EVERY == 0) {
                         NpcIk.fold(pose, roles.upperArm[grab.arm], roles.forearm[grab.arm], grab.node, grab.aim, world, limits);
                     }
                     for (int bone : grab.chain) {
@@ -996,6 +998,15 @@ final class NpcAnimator implements NpcPlayer.Driver {
                         double[] joint = NpcIk.position(world, bone);
                         double[] turn = NpcIk.fromTo(NpcIk.minus(NpcIk.position(world, grab.node), joint), NpcIk.minus(grab.aim, joint));
                         if (turn == null) {
+                            continue;
+                        }
+                        if (folds && bone == roles.upperArm[grab.arm]) {
+                            if (grab.girdleGives) {
+                                NpcIk.turn(pose, bone, new double[] {turn[0], turn[1], turn[2]}, turn[3], limits, locked, couplings);
+                            }
+                            NpcIk.aimLimb(pose, bone, roles.twistBones(bone, roles.forearm[grab.arm]), roles.forearm[grab.arm], grab.node, grab.aim,
+                                chestUp(pose, grab.arm), world, limits, pass % SEARCH_EVERY == 0,
+                                collide ? arm -> collisions.armExcess(arm, grab.arm) : null);
                             continue;
                         }
                         if (!grab.girdleGives && bone == roles.upperArm[grab.arm]) {
@@ -1194,13 +1205,20 @@ final class NpcAnimator implements NpcPlayer.Driver {
     // the shoulders together (user, 2027-01-01).
     private boolean girdleGives(NpcPose pose, float[] world, Grab grab) {
         int shoulder = roles.upperArm[grab.arm];
+        if (shoulderLocked(grab.arm)) {
+            return false;
+        }
         if (roles.girdle[grab.arm].length == 0 || beyondArm(pose, world, grab, shoulder)) {
             return true;
         }
-        int chest = rig.parents[roles.girdle[grab.arm][0]];
-        double[] up = NpcPose.rotate(NpcPose.multiply(pose.worldRotation(chest), NpcPose.conjugate(new NpcPose(rig).worldRotation(chest))),
+        return NpcIk.dot(NpcIk.minus(grab.aim, NpcIk.position(world, shoulder)), chestUp(pose, grab.arm)) > 0;
+    }
+
+    // Up as the chest stands in this pose.
+    private double[] chestUp(NpcPose pose, int side) {
+        int chest = rig.parents[roles.girdle[side].length > 0 ? roles.girdle[side][0] : roles.upperArm[side]];
+        return NpcPose.rotate(NpcPose.multiply(pose.worldRotation(chest), NpcPose.conjugate(new NpcPose(rig).worldRotation(chest))),
             new double[] {0, 1, 0});
-        return NpcIk.dot(NpcIk.minus(grab.aim, NpcIk.position(world, shoulder)), up) > 0;
     }
 
     // The bone shares the turn of a lead bone (the shoulder girdle with the upper arm) that this grab turns itself.
@@ -1231,9 +1249,30 @@ final class NpcAnimator implements NpcPlayer.Driver {
         int[] out = new int[locks.size()];
         int i = 0;
         for (int node : locks.keySet()) {
-            out[i++] = node;
+            if (!underShoulderLock(node)) {
+                out[i++] = node;
+            }
         }
-        lockedNow = out;
+        lockedNow = java.util.Arrays.copyOf(out, i);
+    }
+
+    // The shoulder is locked as a whole: its girdle is held, its upper arm turns in it.
+    private boolean shoulderLocked(int side) {
+        return roles.girdle[side].length > 0 && locks.containsKey(roles.upperArm[side]);
+    }
+
+    // A girdle bone past the collarbone, held by its shoulder's lock: not named or marked by itself.
+    private boolean underShoulderLock(int node) {
+        int side = shoulderSide(node);
+        return side >= 0 && shoulderLocked(side) && node != roles.upperArm[side] && node != roles.girdle[side][0];
+    }
+
+    private void markLocked() {
+        java.util.Arrays.fill(locked, false);
+        for (int node : locks.keySet()) {
+            int side = shoulderSide(node);
+            locked[node] = side < 0 || node != roles.upperArm[side] || !shoulderLocked(side) || locks.containsKey(roles.forearm[side]);
+        }
     }
 
     private void publishGrabs() {
@@ -1580,6 +1619,23 @@ final class NpcAnimator implements NpcPlayer.Driver {
             return error("no joint " + w[1] + "; npc joints lists them");
         }
         remember();
+        int side = shoulderSide(node);
+        if (side >= 0 && roles.girdle[side].length > 0) {
+            // A fixed shoulder stays in its place; the arm still moves in it (user, 2027-01-01).
+            node = roles.upperArm[side];
+            for (int n : roles.girdle[side]) {
+                if (lock) {
+                    NpcPose within = new NpcPose(rig);
+                    within.set(shown);
+                    if (!limits.fixed(n)) {
+                        limits.clampStrict(within, n);
+                    }
+                    locks.put(n, within.rotation(n));
+                } else {
+                    locks.remove(n);
+                }
+            }
+        }
         if (lock) {
             // A lock lasts: it keeps only what a body can do, also when a clip holds the bone outside its limits.
             NpcPose within = new NpcPose(rig);
@@ -1588,11 +1644,21 @@ final class NpcAnimator implements NpcPlayer.Driver {
                 limits.clampStrict(within, node);
             }
             locks.put(node, within.rotation(node));
-            locked[node] = true;
         } else {
             locks.remove(node);
-            locked[node] = false;
         }
+        // Shoulder and elbow both locked hold the whole arm, as it is now.
+        for (int s = 0; s < 2 && lock; s++) {
+            if (node == roles.forearm[s] && shoulderLocked(s)) {
+                NpcPose within = new NpcPose(rig);
+                within.set(shown);
+                if (!limits.fixed(roles.upperArm[s])) {
+                    limits.clampStrict(within, roles.upperArm[s]);
+                }
+                locks.put(roles.upperArm[s], within.rotation(roles.upperArm[s]));
+            }
+        }
+        markLocked();
         publishLocks();
         return ok("");
     }
@@ -1691,8 +1757,8 @@ final class NpcAnimator implements NpcPlayer.Driver {
         java.util.Arrays.fill(locked, false);
         for (Map.Entry<Integer, double[]> e : s.locks.entrySet()) {
             locks.put(e.getKey(), e.getValue());
-            locked[e.getKey()] = true;
         }
+        markLocked();
         grabs.clear();
         publishLocks();
         publishGrabs();

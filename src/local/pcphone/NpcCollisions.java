@@ -64,6 +64,10 @@ final class NpcCollisions {
 
     // How deep this pair may overlap: TOLERANCE, more where a leg meets the trunk or another part of itself.
     double tolerance(NpcBody.Pair pair) {
+        // An upper arm lies against the chest it hangs beside: soft parts give, or it could not turn in front of the body.
+        if (upperArmOnTrunk(body.capsules.get(pair.a), body.capsules.get(pair.b)) || upperArmOnTrunk(body.capsules.get(pair.b), body.capsules.get(pair.a))) {
+            return Math.max(TOLERANCE, SOFT_SHARE * Math.min(body.capsules.get(pair.a).radius, body.capsules.get(pair.b).radius));
+        }
         NpcBody.Capsule a = body.capsules.get(pair.a);
         NpcBody.Capsule b = body.capsules.get(pair.b);
         boolean soft = (leg(a) && b.trunk()) || (leg(b) && a.trunk()) || (leg(a) && leg(b) && a.side == b.side);
@@ -80,6 +84,10 @@ final class NpcCollisions {
         NpcBody.Capsule b = body.capsules.get(pair.b);
         boolean still = (leg(a) && arm(b.role) && !moving[pair.b]) || (leg(b) && arm(a.role) && !moving[pair.a]);
         return still ? SOFT_SHARE * Math.min(a.radius, b.radius) : 0;
+    }
+
+    private static boolean upperArmOnTrunk(NpcBody.Capsule arm, NpcBody.Capsule trunk) {
+        return arm.role == NpcBody.UPPER_ARM && trunk.role <= NpcBody.CHEST;
     }
 
     private static boolean leg(NpcBody.Capsule c) {
@@ -156,6 +164,23 @@ final class NpcCollisions {
             worst = Math.max(worst, body.overlap(body.pairs.get(p), ends, null) - tolerance(body.pairs.get(p)) - allowed.allowed(p, NpcSoftBounds.SWING));
         }
         return worst;
+    }
+
+    // How deep this side's arm is in the trunk, the neck, the head and the legs beyond what it may be, all contacts together.
+    double armExcess(NpcPose pose, int side) {
+        rig.worlds(pose, world);
+        body.place(world, ends);
+        double sum = 0;
+        for (NpcBody.Pair pair : body.pairs) {
+            NpcBody.Capsule a = body.capsules.get(pair.a);
+            NpcBody.Capsule b = body.capsules.get(pair.b);
+            boolean one = arm(a.role) && a.side == side && !arm(b.role);
+            boolean other = arm(b.role) && b.side == side && !arm(a.role);
+            if ((one || other) && !apart(pair)) {
+                sum += Math.max(0, body.overlap(pair, ends, contact) - tolerance(pair));
+            }
+        }
+        return sum;
     }
 
     // The deepest overlap of any pair in this pose (glTF units), and which pair in which[0] when given; for checks.

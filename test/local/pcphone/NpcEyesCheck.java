@@ -227,7 +227,7 @@ public final class NpcEyesCheck {
         }
         byte[] bytes = Files.readAllBytes(RILEY);
         GlbRig rig = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb.rig;
-        NpcLimits limits = NpcLimits.parse(rig, new String(Files.readAllBytes(TABLE), StandardCharsets.UTF_8));
+        NpcLimits limits = NpcProfile.limits(rig, null);
         int eye = rig.node("eye.L");
         int head = rig.node("head");
         int neck = rig.node("neck02");

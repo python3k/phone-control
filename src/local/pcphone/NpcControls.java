@@ -40,10 +40,12 @@ import android.widget.TextView;
 // Camera mode, so the rail there has only Pose and Save, and a double tap in Camera mode stays the pane's taps.
 final class NpcControls extends FrameLayout {
 
-    enum Layout { SIDE_RAIL, BOTTOM_TOOLBAR }
+    enum Layout { TOP_ROW, SIDE_RAIL, BOTTOM_TOOLBAR }
 
     // The user's pick between the mockup's options (N1 recommended; not chosen yet on 2026-12-31).
-    static final Layout LAYOUT = Layout.SIDE_RAIL;
+    // 2027-01-01: the user wants the full-screen view's buttons in a row at the top, off the figure: half of them on
+    // each side, the middle free for her head. The AR pane keeps the rail beside its own button column.
+    static final Layout LAYOUT = Layout.TOP_ROW;
 
     static final int ACCENT = 0xFF7C9CFF;
     static final int POSE_ORANGE = 0xFFFF8A65;
@@ -51,6 +53,8 @@ final class NpcControls extends FrameLayout {
     static final int LOCK_YELLOW = 0xFFFFD54F;
     static final float BUTTON_DP = 52;
     static final long TICK_MS = 50;
+    // The top row sits under the caption line.
+    static final float TOP_ROW_DP = 66;
 
     // What the controls need from the view that draws the NPC: the npc command target (its animator, wake, model) and:
     interface Host extends NpcTarget {
@@ -64,6 +68,7 @@ final class NpcControls extends FrameLayout {
 
     // Where the parts sit and which of them the view has itself (see above).
     static final class Look {
+        final Layout layout;
         final boolean editButtons;
         final boolean modeTag;
         final boolean doubleTapInCamera;
@@ -76,8 +81,9 @@ final class NpcControls extends FrameLayout {
         final float barSideDp;
         final float toastBottomDp;
 
-        Look(boolean editButtons, boolean modeTag, boolean doubleTapInCamera, boolean airIsCamera, boolean barBackdrop, float buttonDp, float railEndDp,
+        Look(Layout layout, boolean editButtons, boolean modeTag, boolean doubleTapInCamera, boolean airIsCamera, boolean barBackdrop, float buttonDp, float railEndDp,
              float barBottomDp, float barSideDp, float toastBottomDp) {
+            this.layout = layout;
             this.editButtons = editButtons;
             this.modeTag = modeTag;
             this.doubleTapInCamera = doubleTapInCamera;
@@ -91,10 +97,10 @@ final class NpcControls extends FrameLayout {
         }
     }
 
-    static final Look VIEWER = new Look(true, true, true, true, true, BUTTON_DP, 8, 0, 0, 150);
+    static final Look VIEWER = new Look(LAYOUT, true, LAYOUT != Layout.TOP_ROW, true, true, true, BUTTON_DP, 8, 0, 0, 150);
     // The AR pane: the rail beside the pane's button column (12 + 44 + 12 dp from the edge), the prompt bar above its
     // Undo, Redo and Reset row (10 + 48 dp from the bottom) and clear of the column and the figure list on both sides.
-    static final Look AR = new Look(false, false, false, false, false, 44, 12 + 44 + 12, 10 + 48 + 8, 12 + 44 + 12, 130);
+    static final Look AR = new Look(Layout.SIDE_RAIL, false, false, false, false, false, 44, 12 + 44 + 12, 10 + 48 + 8, 12 + 44 + 12, 130);
 
     private final Host host;
     private final Look look;
@@ -158,6 +164,9 @@ final class NpcControls extends FrameLayout {
         resetButton = new Button(context, GlyphView.Glyph.RESET, "Reset", this::reset);
         if (look.editButtons) {
             rail.addView(new Button(context, GlyphView.Glyph.UNDO, "Undo", () -> command("undo", "Undone")));
+            if (look.layout == Layout.TOP_ROW) {
+                rail.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1));
+            }
             rail.addView(resetButton);
         }
         rail.addView(new Button(context, GlyphView.Glyph.SAVE, "Save", () -> command("save-pose auto", null)));
@@ -229,7 +238,11 @@ final class NpcControls extends FrameLayout {
 
     private void placeRail() {
         LayoutParams at;
-        if (LAYOUT == Layout.SIDE_RAIL) {
+        if (look.layout == Layout.TOP_ROW) {
+            rail.setOrientation(LinearLayout.HORIZONTAL);
+            at = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP);
+            at.setMargins(px(6), px(TOP_ROW_DP), px(6), 0);
+        } else if (look.layout == Layout.SIDE_RAIL) {
             rail.setOrientation(LinearLayout.VERTICAL);
             rail.setBackground(null);
             rail.setPadding(0, 0, 0, 0);
@@ -271,7 +284,7 @@ final class NpcControls extends FrameLayout {
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-            tapsOnControls = inside(rail, event) || inside(bar, event);
+            tapsOnControls = onRail(event) || inside(bar, event);
         }
         if (!tapsOnControls && (posing || look.doubleTapInCamera)) {
             doubleTaps.onTouchEvent(event);
@@ -297,6 +310,19 @@ final class NpcControls extends FrameLayout {
     // Told on the main thread when the mode changes.
     void onModeChange(Runnable listener) {
         modeListener = listener;
+    }
+
+    // On one of the rail's buttons; the room between them belongs to the figure.
+    private boolean onRail(MotionEvent event) {
+        for (int i = 0; i < rail.getChildCount(); i++) {
+            View child = rail.getChildAt(i);
+            float x = event.getX() - rail.getLeft();
+            float y = event.getY() - rail.getTop();
+            if (child.isClickable() && x >= child.getLeft() && x < child.getRight() && y >= child.getTop() && y < child.getBottom()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean inside(View view, MotionEvent event) {

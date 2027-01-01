@@ -388,10 +388,7 @@ public final class NpcControlsCheck {
         }
         expect("Riley: no finger can be grabbed", "false " + true, finger + " " + (fingers > 0));
         NpcAnimator a = new NpcAnimator(rig, new ArrayList<>(Arrays.asList(NpcMotion.REST)));
-        String limits = "/mnt/sdcard/3d-models/riley/skeleton_test/data/joint_ranges.json";
-        if (Files.exists(Paths.get(limits))) {
-            a.limits(NpcLimits.parse(rig, new String(Files.readAllBytes(Paths.get(limits)), StandardCharsets.UTF_8)));
-        }
+        a.limits(NpcProfile.limits(rig, null));
         a.step(0.016);
         double[] start = where(a, wrist);
         double[] far = {start[0] - 0.6, start[1] + 0.9, start[2] + 0.3};
@@ -423,7 +420,8 @@ public final class NpcControlsCheck {
         String viewer = source("src/local/pcphone/ModelViewer.java");
         expect("viewer: the controls lie over the live view", true, viewer.contains("new NpcControls(context, new NpcControls.Host()") && viewer.contains("live[0].frameListener = controls[0]::onFrame"));
         String controls = source("src/local/pcphone/NpcControls.java");
-        expect("controls: the side rail now, one switch for the bottom toolbar", true, controls.contains("static final Layout LAYOUT = Layout.SIDE_RAIL;"));
+        expect("controls: a row at the top in the full-screen view, the rail in AR", true, NpcControls.VIEWER.layout == NpcControls.Layout.TOP_ROW
+            && NpcControls.AR.layout == NpcControls.Layout.SIDE_RAIL);
         expect("controls: one Pose button on or off, no Camera button", true, !controls.contains("\"Camera\"") && controls.contains("() -> mode(!posing)"));
         expect("controls: with Pose on, a touch in the air goes to the view underneath", true, NpcControls.VIEWER.airIsCamera && !NpcControls.AR.airIsCamera
             && controls.contains("if (look.airIsCamera && event.getActionMasked() == MotionEvent.ACTION_DOWN && inAir(event)) {\n            return false;"));

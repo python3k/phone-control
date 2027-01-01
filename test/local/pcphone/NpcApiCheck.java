@@ -293,7 +293,7 @@ public final class NpcApiCheck {
         }
         byte[] bytes = Files.readAllBytes(RILEY);
         GlbRig rig = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb.rig;
-        NpcLimits limits = NpcLimits.parse(rig, new String(Files.readAllBytes(DATA.resolve("joint_ranges.json")), StandardCharsets.UTF_8));
+        NpcLimits limits = NpcProfile.limits(rig, null);
         int limited = 0;
         int restMoved = 0;
         NpcPose pose = new NpcPose(rig);

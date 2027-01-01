@@ -133,7 +133,7 @@ final class NpcGenericProfile {
         int[] foreTwist = roles.twistBones(fore, hand);
         longAxis(fore, foreTwist.length > 0 ? foreTwist[0] : hand, lower == null ? down : lower);
         chainAxes(foreTwist, hand);
-        double[][] hinge = hinge(arm, lower, lower == null ? null : cross(lower, frame.front));
+        double[][] hinge = elbow(arm, lower);
         if (hinge != null) {
             swing(side, "elbow", "flexion", NpcJointRanges.ELBOW_FLEXION, hinge[1][0], new int[] {fore}, hinge[0], null, false);
         }
@@ -269,6 +269,25 @@ final class NpcGenericProfile {
     }
 
     // ---- geometry ----
+
+    // {axis, {bind}} of an elbow: it folds the forearm forward. An arm at rest points a little outwards below the elbow (the
+    // carrying angle, 5 to 15 degrees); taken for the bend it made the elbow fold sideways (user, 2027-01-01). Only an arm
+    // modelled clearly bent shows its own hinge.
+    private double[][] elbow(double[] arm, double[] lower) {
+        if (arm == null || lower == null) {
+            return null;
+        }
+        double[] forward = cross(lower, frame.front);
+        if (forward == null || Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, NpcIk.dot(arm, lower))))) > CARRYING_DEG) {
+            return hinge(arm, lower, forward);
+        }
+        double off = NpcIk.dot(arm, forward);
+        double[] inPlane = NpcTestMotion.unit(new double[] {arm[0] - forward[0] * off, arm[1] - forward[1] * off, arm[2] - forward[2] * off});
+        double bend = Math.toDegrees(Math.asin(Math.max(-1, Math.min(1, NpcIk.dot(NpcTestMotion.cross(inPlane, lower), forward)))));
+        return new double[][] {forward, {bend}};
+    }
+
+    static final double CARRYING_DEG = 20;
 
     // {axis, {bind}} of a hinge between an upper and a lower segment: the plane they bend in at rest when bent more than
     // BENT_DEG (signed by fallback, the way the joint bends when straight), else fallback; null without directions.

@@ -18,7 +18,6 @@ import java.util.Random;
 public final class NpcCollisionCheck {
 
     private static final Path CLIPS = Paths.get("/mnt/sdcard/3d-models/riley/riley_latest.glb");
-    private static final Path TABLE = Paths.get("/mnt/sdcard/3d-models/riley/skeleton_test/data/joint_ranges.json");
     // Within the tolerance, plus a millimetre for the last turn's rounding.
     private static final double KEPT = NpcCollisions.TOLERANCE + 0.001;
 
@@ -38,7 +37,9 @@ public final class NpcCollisionCheck {
             byte[] bytes = Files.readAllBytes(CLIPS);
             GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb;
             rig = model.rig;
-            limits = Files.exists(TABLE) ? NpcLimits.parse(rig, new String(Files.readAllBytes(TABLE), StandardCharsets.UTF_8)) : NpcProfile.limits(rig, null);
+            // The limits the app itself gives this figure (the old joint table was made for an earlier skeleton).
+            limits = NpcProfile.limits(rig, null);
+            System.out.println("limit rows " + ((java.util.List<?>) NpcGenericProfile.table(rig, NpcRoles.of(rig)).get("rows")).size());
             long started = System.nanoTime();
             body = NpcBodyFit.fit(rig, model.mesh);
             System.out.println(String.format(Locale.ROOT, "Riley body: %d capsules, %d pairs, fitted in %.0f ms", body.capsules.size(), body.pairs.size(),
@@ -66,6 +67,7 @@ public final class NpcCollisionCheck {
             shoulders();
             airTouches();
             armsFold();
+            armsAcross();
         }
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
@@ -142,6 +144,11 @@ public final class NpcCollisionCheck {
             name[0] = body.capsules.get(p.a).name() + " x " + body.capsules.get(p.b).name();
         }
         return d;
+    }
+
+    // How far any pair is beyond what it may overlap (soft parts more than hard ones).
+    private static double tooDeep(NpcPose pose) {
+        return new NpcCollisions(rig, body, limits).excess(pose);
     }
 
     // A knee dragged up pushes a held arm in its way aside, smoothly, and the arm stays there; a locked arm stops the leg.
@@ -286,7 +293,7 @@ public final class NpcCollisionCheck {
         double was = deepest(before.shown(), null);
         double now = deepest(after.shown(), name);
         System.out.println(String.format(Locale.ROOT, "%s: deepest %.1f cm without the body, %.1f cm with it (%s)", what, was * 100, now * 100, name[0]));
-        expect(what + ": kept within the tolerance", true, now <= KEPT);
+        expect(what + ": kept within the tolerance", true, tooDeep(after.shown()) <= 0.001);
     }
 
     // Grabs the node where it is and drags it to target (glTF) over frames, then lets go.
@@ -342,7 +349,7 @@ public final class NpcCollisionCheck {
         System.out.println("hands on hips: " + state.replaceAll(".*\"reach\":", "").replaceAll(",\"can_undo.*", ""));
         expect("hands on hips: both reached", true, state.contains("\"left\":{\"target\":[0.115,0.56,0],\"reached\":true}")
             && state.contains("\"reached\":true}}"));
-        expect("hands on hips: no overlap beyond the tolerance", true, deepest(hips.shown(), null) <= KEPT);
+        expect("hands on hips: no overlap beyond the tolerance", true, tooDeep(hips.shown()) <= 0.001);
         NpcAnimator crossed = animator(true, false);
         // As a user would: the elbows forward first, then the hands across.
         double[] elbowL = at(crossed.shown(), "lowerarm01.L");
@@ -424,7 +431,8 @@ public final class NpcCollisionCheck {
 
     private static void locks() {
         NpcAnimator a = animator(true, false);
-        int upper = rig.node("upperarm01.L");
+        // The shoulder's lock holds its place (the girdle); the arm still turns in it.
+        int upper = rig.node("clavicle.L");
         a.run("lock upperarm01.L");
         double[] locked = a.shown().rotation(upper);
         a.run("reach left 0 0.62 0.02 fade 0");
@@ -611,6 +619,54 @@ public final class NpcCollisionCheck {
 
     // A straight arm folds again when its hand comes nearer, and a hand dragged from the front over a raised leg passes
     // in front of it, without jumping (user, 2027-01-01).
+    // A hand dragged across the picture, seen from the front, goes round the body: to the waist and the other shoulder,
+    // with the shoulder itself in its place, locked or not (user, 2027-01-01).
+    private static void armsAcross() {
+        double[][] goals = {{0.02, 0.13}, {-0.06, 0.215}, {-0.10, 0.13}};
+        String[] names = {"waist", "other shoulder", "other side"};
+        double[] most = {0.015, 0.02, 0.12};
+        for (String s : new String[] {"L", "R"}) {
+            double x = s.equals("L") ? 1 : -1;
+            NpcPose bent = new NpcPose(rig);
+            double[] hang = at(bent, "wrist." + s);
+            NpcIk.fold(bent, rig.node("upperarm01." + s), rig.node("lowerarm01." + s), rig.node("wrist." + s),
+                new double[] {at(bent, "upperarm01." + s)[0], at(bent, "upperarm01." + s)[1] - 0.18, at(bent, "upperarm01." + s)[2]}, new float[rig.nodeCount() * 16], limits);
+            expect("elbow " + s + " folds forward, not out", true, at(bent, "wrist." + s)[2] > hang[2] + 0.08 && x * at(bent, "wrist." + s)[0] < x * hang[0]);
+            for (boolean lock : new boolean[] {false, true}) {
+                for (int g = 0; g < goals.length; g++) {
+                    NpcAnimator d = animator(true, false);
+                    steps(d, 5);
+                    if (lock) {
+                        d.run("lock upperarm01." + s);
+                    }
+                    double[] shoulder = at(d.shown(), "upperarm01." + s);
+                    double[] w = at(d.shown(), "wrist." + s);
+                    double[] to = {x * goals[g][0], goals[g][1]};
+                    expect("a hand can be taken, shoulder locked " + lock, true, d.grab(0, rig.node("wrist." + s), w));
+                    d.seenFrom(0, new double[] {0, 0, 1});
+                    double[] last = w;
+                    double biggest = 0;
+                    for (int f = 1; f <= 130; f++) {
+                        double m = Math.min(1, f / 75.0);
+                        d.drag(0, new double[] {w[0] + (to[0] - w[0]) * m, w[1] + (to[1] - w[1]) * m, w[2]});
+                        d.step(1 / 30.0);
+                        double[] now = at(d.shown(), "wrist." + s);
+                        biggest = Math.max(biggest, NpcIk.length(NpcIk.minus(now, last)));
+                        last = now;
+                    }
+                    d.release(0);
+                    steps(d, 10);
+                    last = at(d.shown(), "wrist." + s);
+                    double miss = Math.hypot(last[0] - to[0], last[1] - to[1]);
+                    String name = "hand " + s + " to the " + names[g] + (lock ? ", shoulder locked" : "");
+                    System.out.println(String.format(Locale.ROOT, "%s: misses by %.1f cm, biggest step %.1f cm", name, miss * 100, biggest * 100));
+                    expect(name + ": gets there without a jump", true, miss < most[g] && biggest < 0.04);
+                    expect(name + ": the shoulder stays in its place", true, NpcIk.length(NpcIk.minus(at(d.shown(), "upperarm01." + s), shoulder)) < 0.001);
+                }
+            }
+        }
+    }
+
     private static void armsFold() {
         for (String s : new String[] {"L", "R"}) {
             double x = s.equals("L") ? 1 : -1;

@@ -35,7 +35,7 @@ public final class NpcLimitsCheck {
             return;
         }
         GlbRig rig = load(RILEY);
-        NpcLimits limits = NpcLimits.parse(rig, new String(Files.readAllBytes(TABLE), StandardCharsets.UTF_8));
+        NpcLimits limits = NpcProfile.limits(rig, null);
         rest(rig, limits);
         helpers(rig, limits);
         shin(rig, limits);
@@ -61,7 +61,7 @@ public final class NpcLimitsCheck {
     }
 
     private static NpcLimits parse(GlbRig rig) throws IOException {
-        return NpcLimits.parse(rig, new String(Files.readAllBytes(TABLE), StandardCharsets.UTF_8));
+        return NpcProfile.limits(rig, null);
     }
 
     private static GlbRig load(Path path) throws IOException {
@@ -372,7 +372,7 @@ public final class NpcLimitsCheck {
             return;
         }
         GlbRig rig = load(CLIPS);
-        NpcLimits limits = NpcLimits.parse(rig, new String(Files.readAllBytes(TABLE), StandardCharsets.UTF_8));
+        NpcLimits limits = NpcProfile.limits(rig, null);
         NpcPose pose = new NpcPose(rig);
         for (GlbClip clip : rig.clips) {
             Map<String, Double> worst = new TreeMap<>();

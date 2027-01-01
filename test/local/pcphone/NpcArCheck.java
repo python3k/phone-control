@@ -294,14 +294,7 @@ public final class NpcArCheck {
         GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb;
         long built = System.nanoTime();
         NpcActor actor = NpcActor.of(model, MeshFit.Up.Y, "riley", fresh -> {
-            String limits = "/mnt/sdcard/3d-models/riley/skeleton_test/data/joint_ranges.json";
-            if (Files.exists(Paths.get(limits))) {
-                try {
-                    fresh.limits(NpcLimits.parse(fresh.rig, new String(Files.readAllBytes(Paths.get(limits)), StandardCharsets.UTF_8)));
-                } catch (IOException e) {
-                    throw new IllegalStateException(e);
-                }
-            }
+            fresh.limits(NpcProfile.limits(fresh.rig, null));
         });
         System.out.println(String.format(Locale.ROOT, "Riley AR actor: %d ms to build (pack, animator, body fit %d ms), %.1f MB packed, playing %s",
             (System.nanoTime() - built) / 1_000_000, actor.bodyFitMs, actor.mesh.bytes() / 1048576.0, actor.animator.player.playing()));

@@ -228,6 +228,132 @@ final class NpcIk {
         }
     }
 
+    private static final int SWIVELS = 18;
+    // Further bends of the middle joint tried when the end cannot get to the target (misses by this share of the upper
+    // segment): a hand that cannot reach stays near the body instead of on a stretched arm.
+    private static final double[] MORE_BENDS = {Math.toRadians(20), Math.toRadians(40), Math.toRadians(60)};
+    private static final double NOT_THERE = 0.1;
+    private static final double MISS_WEIGHT = 10;
+    private static final double IN_BODY_WEIGHT = 20;
+    private static final double LOW_ELBOW_WEIGHT = 0.15;
+    private static final double CHANGE_WEIGHT = 0.3;
+
+    // Points a folded limb's end c at the target by its root joint a alone. Pointing leaves the limb free to turn about
+    // the line from a to the target; a real upper arm turns about its own axis too, which swings the forearm in front of
+    // the body (user, 2027-01-01). With search every such turn is tried within the limits and the one kept that gets
+    // there and stays out of the body (inBody: how deep the arm is in it, null for no body), with the elbow low (up: the
+    // torso's) and the arm close to how it was; without it the present turn stays. The
+    // twist bones (the upper arm's second bone) take what the joint's own limit leaves.
+    static void aimLimb(NpcPose pose, int a, int[] twists, int b, int c, double[] target, double[] up, float[] world, NpcLimits limits, boolean search,
+        java.util.function.ToDoubleFunction<NpcPose> inBody) {
+        int[] bones = java.util.Arrays.copyOf(twists, twists.length + 2);
+        bones[twists.length] = a;
+        bones[twists.length + 1] = b;
+        float[] start = copy(pose, bones);
+        float[] best = null;
+        double least = Double.MAX_VALUE;
+        double missed = 0;
+        int tries = search ? SWIVELS * (1 + MORE_BENDS.length) : 1;
+        for (int i = 0; i < tries; i++) {
+            if (i == SWIVELS && missed < NOT_THERE) {
+                break;
+            }
+            paste(pose, bones, start);
+            if (i >= SWIVELS) {
+                pose.rig.worldsAlong(pose, c, world);
+                double[] elbow = position(world, b);
+                double[] plane = NpcTestMotion.unit(NpcTestMotion.cross(minus(elbow, position(world, a)), minus(position(world, c), elbow)));
+                if (plane == null) {
+                    break;
+                }
+                pose.turnInWorld(b, plane, MORE_BENDS[i / SWIVELS - 1]);
+                limits.clamp(pose, b);
+            }
+            pointAt(pose, a, c, target, world, limits);
+            if (i % SWIVELS > 0) {
+                double[] line = NpcTestMotion.unit(minus(target, position(world, a)));
+                if (line != null) {
+                    pose.turnInWorld(a, line, 2 * Math.PI * (i % SWIVELS) / SWIVELS);
+                    limits.clamp(pose, a);
+                }
+            }
+            for (int round = 0; round < 2; round++) {
+                twistTowards(pose, a, twists, b, c, target, world, limits);
+                pointAt(pose, a, c, target, world, limits);
+            }
+            if (!search) {
+                return;
+            }
+            pose.rig.worldsAlong(pose, c, world);
+            double[] pa = position(world, a);
+            double[] thigh = minus(position(world, b), pa);
+            double upper = Math.max(1e-9, length(thigh));
+            double miss = length(minus(position(world, c), target)) / upper;
+            double cost = MISS_WEIGHT * miss + LOW_ELBOW_WEIGHT * dot(thigh, up) / upper;
+            for (int k = 0; k < bones.length - 1; k++) {
+                int n = bones[k] * 4;
+                double d = Math.abs(start[k * 4] * pose.r[n] + start[k * 4 + 1] * pose.r[n + 1] + start[k * 4 + 2] * pose.r[n + 2] + start[k * 4 + 3] * pose.r[n + 3]);
+                cost += CHANGE_WEIGHT * 2 * Math.acos(Math.min(1, d)) / Math.PI;
+            }
+            // The body is asked last, and only for a way that could still win: it costs the most.
+            double inside = inBody == null || cost >= least ? 0 : inBody.applyAsDouble(pose) / upper;
+            cost += IN_BODY_WEIGHT * inside;
+            if (cost < least) {
+                least = cost;
+                missed = miss + inside;
+                best = copy(pose, bones);
+            }
+        }
+        paste(pose, bones, best);
+    }
+
+    private static float[] copy(NpcPose pose, int[] bones) {
+        float[] out = new float[bones.length * 4];
+        for (int k = 0; k < bones.length; k++) {
+            System.arraycopy(pose.r, bones[k] * 4, out, k * 4, 4);
+        }
+        return out;
+    }
+
+    private static void paste(NpcPose pose, int[] bones, float[] from) {
+        for (int k = 0; k < bones.length; k++) {
+            System.arraycopy(from, k * 4, pose.r, bones[k] * 4, 4);
+        }
+    }
+
+    private static void pointAt(NpcPose pose, int a, int c, double[] target, float[] world, NpcLimits limits) {
+        pose.rig.worldsAlong(pose, c, world);
+        double[] pa = position(world, a);
+        double[] turn = fromTo(minus(position(world, c), pa), minus(target, pa));
+        if (turn != null) {
+            turnAlone(pose, a, new double[] {turn[0], turn[1], turn[2]}, turn[3], limits);
+        }
+    }
+
+    // Turns the twist bones about the upper segment's axis until the end lies on the target's side of it.
+    private static void twistTowards(NpcPose pose, int a, int[] twists, int b, int c, double[] target, float[] world, NpcLimits limits) {
+        for (int bone : twists) {
+            pose.rig.worldsAlong(pose, c, world);
+            double[] pb = position(world, b);
+            double[] axis = NpcTestMotion.unit(minus(pb, position(world, a)));
+            if (axis == null) {
+                return;
+            }
+            double[] is = flat(minus(position(world, c), pb), axis);
+            double[] want = flat(minus(target, pb), axis);
+            if (length(is) < 1e-4 || length(want) < 1e-4) {
+                return;
+            }
+            pose.turnInWorld(bone, axis, Math.atan2(dot(NpcTestMotion.cross(is, want), axis), dot(is, want)));
+            limits.clamp(pose, bone);
+        }
+    }
+
+    private static double[] flat(double[] v, double[] axis) {
+        double along = dot(v, axis);
+        return new double[] {v[0] - axis[0] * along, v[1] - axis[1] * along, v[2] - axis[2] * along};
+    }
+
     // How far the joint b is bent (0: straight), radians.
     private static double bend(double[] a, double[] b, double[] c) {
         double[] u = minus(b, a);
