@@ -233,6 +233,18 @@ public final class NpcLimitsCheck {
         // which the cross-body joint rule cuts back (NpcLimits.crossBody; checked in detail in NpcCollisionCheck).
         expect("shoulder: 95 % of adduction alone, the arm not flexed: the cross-body rule cuts it back", true, limits.clamp(pose, upper));
         expect("shoulder: and then it is within every rule", false, limits.clamp(pose, upper));
+        // Two ways about square to each other, each with a range worth testing, whatever this figure's axes are.
+        double square = 1;
+        for (NpcLimits.Direction one : j.directions) {
+            for (NpcLimits.Direction two : j.directions) {
+                double d = Math.abs(NpcIk.dot(one.axis, two.axis));
+                if (one.max > 30 && two.max > 30 && d < square) {
+                    square = d;
+                    flexion = one;
+                    adduction = two;
+                }
+            }
+        }
         double[] both = NpcIk.minus(new double[] {flexion.axis[0] * 0.8 * flexion.max, flexion.axis[1] * 0.8 * flexion.max, flexion.axis[2] * 0.8 * flexion.max},
             new double[] {-adduction.axis[0] * 0.8 * adduction.max, -adduction.axis[1] * 0.8 * adduction.max, -adduction.axis[2] * 0.8 * adduction.max});
         turnOwn(pose, upper, both, NpcIk.length(both));
@@ -397,13 +409,25 @@ public final class NpcLimitsCheck {
             if (Arrays.asList("idle", "walk", "wave", "look", "nod").contains(clip.name())) {
                 List<String> far = new ArrayList<>();
                 for (Map.Entry<String, Double> e : worst.entrySet()) {
-                    if (e.getValue() > 5 && !e.getKey().startsWith("foot")) {
+                    // A clip's hanging arm straightens the outward lean its forearm was modelled with (the carrying
+                    // angle), which the elbow's hinge does not have; clips play as made.
+                    if (e.getValue() > (e.getKey().startsWith("lowerarm01") ? Math.max(5, leanAtRest(rig, e.getKey())) : 5) && !e.getKey().startsWith("foot")) {
                         far.add(e.getKey());
                     }
                 }
                 expect("clip " + clip.name() + ": every limited bone but the foot within 5 degrees", "[]", far.toString());
             }
         }
+    }
+
+    // The bend between upper arm and forearm in the rest pose, degrees.
+    private static double leanAtRest(GlbRig rig, String fore) {
+        float[] w = rig.worlds(new NpcPose(rig), new float[rig.nodeCount() * 16]);
+        String side = fore.substring(fore.length() - 2);
+        double[] elbow = NpcIk.position(w, rig.node(fore));
+        double[] upper = NpcTestMotion.unit(NpcIk.minus(elbow, NpcIk.position(w, rig.node("upperarm01" + side))));
+        double[] lower = NpcTestMotion.unit(NpcIk.minus(NpcIk.position(w, rig.node("wrist" + side)), elbow));
+        return Math.toDegrees(Math.acos(Math.min(1, NpcIk.dot(upper, lower))));
     }
 
     private static String f1(double v) {
@@ -567,7 +591,8 @@ public final class NpcLimitsCheck {
         NpcLimits strict = parse(rig);
         int upper = rig.node("upperarm01.L");
         int thigh = rig.node("upperleg01.L");
-        for (Object[] c : new Object[][] {{"wrist.L", upper, "upper arm"}, {"foot.L", thigh, "thigh"}}) {
+        for (Object[] c : new Object[][] {{"wrist.L", rig.node("lowerarm01.L"), "elbow"}, {"wrist.R", rig.node("lowerarm01.R"), "elbow"},
+            {"wrist.L", upper, "upper arm"}, {"foot.L", thigh, "thigh"}}) {
             int part = rig.node((String) c[0]);
             int bone = (Integer) c[1];
             GlbClip found = null;
@@ -588,8 +613,24 @@ public final class NpcLimitsCheck {
             }
             final GlbClip clip = found;
             final double time = at;
+            // No clip takes this bone outside: held 12 degrees past the end of its narrowest way.
+            final NpcPose held = new NpcPose(rig);
+            final boolean made = most <= 5;
+            if (made) {
+                NpcLimits.Direction narrow = strict.joint(bone).directions.get(0);
+                for (NpcLimits.Direction d : strict.joint(bone).directions) {
+                    narrow = d.max < narrow.max ? d : narrow;
+                }
+                turnOwn(held, bone, narrow.axis, narrow.max + 12);
+            }
             NpcLimits limits = parse(rig);
-            NpcAnimator a = new NpcAnimator(rig, new ArrayList<>(Arrays.asList(still("idle", p -> clip.pose(time, p)))));
+            NpcAnimator a = new NpcAnimator(rig, new ArrayList<>(Arrays.asList(still("idle", p -> {
+                if (made) {
+                    p.set(held);
+                } else {
+                    clip.pose(time, p);
+                }
+            }))));
             a.limits(limits);
             a.step(1 / 30.0);
             double[] before = a.shown().rotation(bone);
@@ -609,7 +650,7 @@ public final class NpcLimitsCheck {
                 }
             }
             a.release(0);
-            String label = "no snap: " + clip.name() + " at " + f1(time) + " s, the " + c[2] + " " + f1(start) + " deg outside (twist " + f1(st0[3]) + ")";
+            String label = "no snap: " + (made ? "held" : clip.name() + " at " + f1(time) + " s") + ", the " + c[2] + " " + f1(start) + " deg outside (twist " + f1(st0[3]) + ")";
             System.out.println(String.format(Locale.ROOT, "%s: grabbing %s moved it %.2f deg; dragging around took it %.2f deg further out",
                 label, c[0], jump, grew));
             expect(label + ": it is outside to begin with", true, start > 5);

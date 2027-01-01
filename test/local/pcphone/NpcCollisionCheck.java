@@ -44,14 +44,7 @@ public final class NpcCollisionCheck {
             body = NpcBodyFit.fit(rig, model.mesh);
             System.out.println(String.format(Locale.ROOT, "figure body: %d capsules, %d pairs, fitted in %.0f ms", body.capsules.size(), body.pairs.size(),
                 (System.nanoTime() - started) / 1e6));
-            float[] rest = rig.worlds(new NpcPose(rig), new float[rig.nodeCount() * 16]);
-            double height = 0;
-            for (int n = 0; n < rig.nodeCount(); n++) {
-                height = Math.max(height, rest[n * 16 + 13]);
-            }
-            figureToGlb = new float[16];
-            figureToGlb[0] = figureToGlb[5] = figureToGlb[10] = (float) height;
-            figureToGlb[15] = 1;
+            figureToGlb = NpcTestFigure.frame(model);
             clips.addAll(rig.clips);
             fit();
             crossBody();
@@ -137,6 +130,11 @@ public final class NpcCollisionCheck {
     }
 
     // The deepest overlap of any body pair in the pose (metres; negative: a gap), and its pair's names.
+    // Metres of a person 1.7 m tall, as this figure's own length.
+    private static double size(double metres) {
+        return metres * figureToGlb[5] / 1.7;
+    }
+
     private static double deepest(NpcPose pose, String[] name) {
         NpcCollisions probe = new NpcCollisions(rig, body, limits);
         int[] which = new int[1];
@@ -258,7 +256,18 @@ public final class NpcCollisionCheck {
         for (NpcBody.Capsule c : body.capsules) {
             forearm = c.role == NpcBody.FOREARM ? c.radius : forearm;
             thigh = c.role == NpcBody.THIGH ? c.radius : thigh;
-            chest = c.role == NpcBody.CHEST ? c.radius : chest;
+        }
+        // The chest may be two capsules side by side: as wide as they are together.
+        float[] atRest = rig.worlds(new NpcPose(rig), new float[rig.nodeCount() * 16]);
+        double[] placed = new double[body.capsules.size() * 6];
+        body.place(atRest, placed);
+        for (int i = 0; i < body.capsules.size(); i++) {
+            for (int k = 0; k < body.capsules.size(); k++) {
+                if (body.capsules.get(i).role == NpcBody.CHEST && body.capsules.get(k).role == NpcBody.CHEST) {
+                    double apart = NpcIk.length(new double[] {placed[i * 6] - placed[k * 6], placed[i * 6 + 1] - placed[k * 6 + 1], placed[i * 6 + 2] - placed[k * 6 + 2]});
+                    chest = Math.max(chest, (apart + body.capsules.get(i).radius + body.capsules.get(k).radius) / 2);
+                }
+            }
         }
         expect("fit: forearm < thigh < chest", true, forearm < thigh && thigh < chest);
     }
@@ -342,7 +351,7 @@ public final class NpcCollisionCheck {
             }
             expect("clips as made: " + clip, true, most < 1e-6);
         }
-        // Hands on the hips and arms crossed in front of the chest: reached, nothing pushed off.
+        // Hands on the hips (beside the thigh joints, as far out as the hand is from there) and arms crossed in front of the chest: reached, nothing pushed off.
         NpcAnimator hips = animator(true, false);
         hips.run("reach left 0.115 0.56 0.0 fade 0");
         hips.run("reach right -0.115 0.56 0.0 fade 0");
@@ -356,20 +365,35 @@ public final class NpcCollisionCheck {
         // As a user would: the elbows forward first, then the hands across.
         double[] elbowL = at(crossed.shown(), "lowerarm01.L");
         double[] elbowR = at(crossed.shown(), "lowerarm01.R");
-        drag(crossed, "lowerarm01.L", new double[] {elbowL[0] - 0.10, elbowL[1] - 0.02, elbowL[2] + 0.22}, 15);
-        drag(crossed, "lowerarm01.R", new double[] {elbowR[0] + 0.10, elbowR[1] - 0.04, elbowR[2] + 0.28}, 15);
-        crossed.run("reach left -0.07 0.74 0.10 fade 0");
-        crossed.run("reach right 0.07 0.71 0.16 fade 0");
+        drag(crossed, "lowerarm01.L", new double[] {elbowL[0] - size(0.10), elbowL[1] - size(0.02), elbowL[2] + size(0.22)}, 15);
+        drag(crossed, "lowerarm01.R", new double[] {elbowR[0] + size(0.10), elbowR[1] - size(0.04), elbowR[2] + size(0.28)}, 15);
+        // The left hand lies on the chest, the right one in front of the left forearm: as deep as this figure's own are.
+        double[] placed = new double[body.capsules.size() * 6];
+        body.place(rig.worlds(crossed.shown(), new float[rig.nodeCount() * 16]), placed);
+        double chestFront = 0;
+        double fore = 0;
+        for (int i = 0; i < body.capsules.size(); i++) {
+            NpcBody.Capsule c = body.capsules.get(i);
+            if (c.role == NpcBody.CHEST) {
+                chestFront = Math.max(chestFront, Math.max(placed[i * 6 + 2], placed[i * 6 + 5]) + c.radius);
+            } else if (c.role == NpcBody.FOREARM) {
+                fore = Math.max(fore, c.radius);
+            }
+        }
+        double nearZ = (chestFront + fore) / figureToGlb[5];
+        double farZ = nearZ + 2.5 * fore / figureToGlb[5];
+        crossed.run(String.format(Locale.ROOT, "reach left -0.07 0.74 %.4f fade 0", nearZ));
+        crossed.run(String.format(Locale.ROOT, "reach right 0.07 0.71 %.4f fade 0", farZ));
         steps(crossed, 20);
         double[] l = at(crossed.shown(), "wrist.L");
         double[] r = at(crossed.shown(), "wrist.R");
-        double[] wantL = crossed.glbPoint(new double[] {-0.07, 0.74, 0.10});
-        double[] wantR = crossed.glbPoint(new double[] {0.07, 0.71, 0.16});
+        double[] wantL = crossed.glbPoint(new double[] {-0.07, 0.74, nearZ});
+        double[] wantR = crossed.glbPoint(new double[] {0.07, 0.71, farZ});
         double missL = NpcIk.length(NpcIk.minus(l, wantL));
         double missR = NpcIk.length(NpcIk.minus(r, wantR));
-        System.out.println(String.format(Locale.ROOT, "arms crossed in front: hands %.1f and %.1f cm from their targets", missL * 100, missR * 100));
-        expect("arms crossed in front: the hands get there (within 6 cm: the forearms rest on the breasts, which the chest capsule leaves out)", true, missL < 0.06 && missR < 0.06);
-        expect("arms crossed in front: no overlap beyond the tolerance", true, deepest(crossed.shown(), null) <= KEPT);
+        System.out.println(String.format(Locale.ROOT, "arms crossed in front: targets at depth %.3f and %.3f, hands %.1f and %.1f cm from them, %.1f cm too deep", nearZ, farZ, missL * 100, missR * 100, tooDeep(crossed.shown()) * 100));
+        expect("arms crossed in front: the hands get there (within 6 cm: the forearms rest on the breasts, which the chest capsule leaves out)", true, missL < size(0.06) && missR < size(0.06));
+        expect("arms crossed in front: no overlap beyond what the app lets these parts touch", true, tooDeep(crossed.shown()) <= 0.001);
     }
 
     // A clip that holds the left arm deep across the chest.
@@ -914,12 +938,12 @@ public final class NpcCollisionCheck {
         steps(curl, 5);
         double[] elbowL = at(curl.shown(), "lowerarm01.L");
         double[] elbowR = at(curl.shown(), "lowerarm01.R");
-        drag(curl, "lowerarm01.L", new double[] {elbowL[0] + 0.08, elbowL[1] - 0.05, elbowL[2] + 0.25}, 15);
-        drag(curl, "lowerarm01.R", new double[] {elbowR[0] - 0.08, elbowR[1] - 0.05, elbowR[2] + 0.25}, 15);
+        drag(curl, "lowerarm01.L", new double[] {elbowL[0] + size(0.08), elbowL[1] - size(0.05), elbowL[2] + size(0.25)}, 15);
+        drag(curl, "lowerarm01.R", new double[] {elbowR[0] - size(0.08), elbowR[1] - size(0.05), elbowR[2] + size(0.25)}, 15);
         double[] shinL = at(curl.shown(), "lowerleg02.L");
         double[] shinR = at(curl.shown(), "lowerleg02.R");
-        double[] figL = curl.figurePoint(new double[] {shinL[0], shinL[1], shinL[2] + 0.06});
-        double[] figR = curl.figurePoint(new double[] {shinR[0], shinR[1], shinR[2] + 0.06});
+        double[] figL = curl.figurePoint(new double[] {shinL[0], shinL[1], shinL[2] + size(0.06)});
+        double[] figR = curl.figurePoint(new double[] {shinR[0], shinR[1], shinR[2] + size(0.06)});
         curl.run(String.format(Locale.ROOT, "reach left %.3f %.3f %.3f fade 0", figL[0], figL[1], figL[2]));
         curl.run(String.format(Locale.ROOT, "reach right %.3f %.3f %.3f fade 0", figR[0], figR[1], figR[2]));
         steps(curl, 20);
@@ -932,14 +956,14 @@ public final class NpcCollisionCheck {
             hipCurl, limits.kneeFlexion(curl.shown(), hipL), couplings.lumbarFlexion(curl.shown()), NpcIk.length(NpcIk.minus(knee3, chest)) * 100, name[0], deep * 100,
             curl.run("state").json.replaceAll(".*\"reach\":", "").replaceAll(",\"can_undo.*", "")));
         expect("knees to chest (pose): the thighs come up", true, hipCurl > 110);
-        expect("knees to chest (pose): contact allowed, no overlap beyond the tolerance", true, deep <= KEPT);
+        expect("knees to chest (pose): contact allowed, no overlap beyond what the app lets these parts touch", true, tooDeep(curl.shown()) <= 0.001);
         expect("knees to chest (pose): the hands round the shins", true, curl.run("state").json.contains("\"reached\":true"));
         savePose("knees_to_chest_pose", curl.shown());
         // By drag: each knee pulled up to the chest.
         NpcAnimator dragged = animator(true, false);
         double[] chest0 = at(dragged.shown(), "spine02");
-        drag(dragged, "lowerleg01.L", new double[] {chest0[0] + 0.1, chest0[1] - 0.1, chest0[2] + 0.3}, 40);
-        drag(dragged, "lowerleg01.R", new double[] {chest0[0] - 0.1, chest0[1] - 0.1, chest0[2] + 0.3}, 40);
+        drag(dragged, "lowerleg01.L", new double[] {chest0[0] + size(0.1), chest0[1] - size(0.1), chest0[2] + size(0.3)}, 40);
+        drag(dragged, "lowerleg01.R", new double[] {chest0[0] - size(0.1), chest0[1] - size(0.1), chest0[2] + size(0.3)}, 40);
         steps(dragged, 5);
         double dragHip = limits.hipFlexion(dragged.shown(), hipL);
         double dragKnee = limits.kneeFlexion(dragged.shown(), hipL);
