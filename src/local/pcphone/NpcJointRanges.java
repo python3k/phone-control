@@ -32,7 +32,9 @@ final class NpcJointRanges {
     // Hip: ball (cone + twist spread over the thigh's twist bones); + internal rotation.
     // Passive ends (user, 2027-01-01): a tucked squat, the thigh pressed to the belly and the calf to the thigh.
     static final double[] HIP_FLEXION = {-20, 145};
-    static final double[] HIP_ABDUCTION = {-30, 45};
+    // Out to the side: 45 for a straight leg in daily life; 85 (a dancer's range) so the legs also go wide with the knees
+    // up, as when sitting cross-legged: the thigh level and 45 degrees out already takes about 64 here (user, 2027-01-01).
+    static final double[] HIP_ABDUCTION = {-30, 85};
     static final double[] HIP_ROTATION = {-45, 45};
     // Knee: hinge.
     static final double[] KNEE_FLEXION = {-2, 160};

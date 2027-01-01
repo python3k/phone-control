@@ -849,9 +849,10 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
     }
 
-    // A dragged knee stays at the thigh's length from its hip: a target nearer to the hip than that (the finger crossing
-    // the belly) is first taken out to that length, in its own direction. Pushed out of the body from where it was, it
-    // came out beside the hip and the leg swung sideways and stuck there.
+    // A dragged knee stays at the thigh's length from its hip, while one finger moves its target across the picture only,
+    // at the depth it was grabbed: seen from the front the target then lies nearer to the hip than the knee can be. Such
+    // a target is taken out along the pelvis's front to where the thigh reaches it, so the knee comes up in front of the
+    // body and stays under the finger (user, 2027-01-01). Left where it was, the leg swung sideways and stuck.
     private double[] reachable(NpcPose pose, float[] world, Grab grab) {
         for (int side = 0; side < 2; side++) {
             if (roles.shin[side] != grab.node || roles.thigh[side] < 0) {
@@ -861,12 +862,15 @@ final class NpcAnimator implements NpcPlayer.Driver {
             double[] hip = NpcIk.position(world, roles.thigh[side]);
             double length = NpcIk.length(NpcIk.minus(NpcIk.position(world, grab.node), hip));
             double[] way = NpcIk.minus(grab.target, hip);
-            double distance = NpcIk.length(way);
-            if (distance < 1e-6 || distance >= length) {
+            double room = length * length - NpcIk.dot(way, way);
+            if (room <= 0) {
                 return grab.target;
             }
-            double k = length / distance;
-            return new double[] {hip[0] + way[0] * k, hip[1] + way[1] * k, hip[2] + way[2] * k};
+            double[] front = NpcPose.rotate(NpcPose.multiply(pose.worldRotation(roles.hips), NpcPose.conjugate(new NpcPose(rig).worldRotation(roles.hips))),
+                new double[] {0, 0, 1});
+            double along = NpcIk.dot(way, front);
+            double t = Math.sqrt(along * along + room) - along;
+            return new double[] {grab.target[0] + front[0] * t, grab.target[1] + front[1] * t, grab.target[2] + front[2] * t};
         }
         return grab.target;
     }
