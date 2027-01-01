@@ -105,8 +105,17 @@ final class NpcBodyFit {
                 at(world, roles.foot[s]), 0.2, 0.8, false);
             free(capsules, rig, world, points, NpcBody.FOOT, s, roles.foot[s], null);
         }
+        List<NpcBody.Capsule> head = touchHead(rig, world, roles, positions, vertexPart);
+        boolean headed = false;
+        for (NpcBody.Capsule c : capsules) {
+            headed |= c.role == NpcBody.HEAD;
+        }
+        if (!headed) {
+            // The head is a mesh of its own: what is touched as the head keeps the hands out too.
+            capsules.addAll(head);
+        }
         NpcBody fitted = new NpcBody(capsules, pairs(rig, capsules, world));
-        fitted.touchHead = touchHead(rig, world, roles, positions, vertexPart);
+        fitted.touchHead = head;
         return fitted;
     }
 
@@ -257,7 +266,7 @@ final class NpcBodyFit {
                 across.add(new double[] {d[0] - u[0] * t * length, d[1] - u[1] * t * length, d[2] - u[2] * t * length});
             }
         }
-        double[] section = section(across, u);
+        double[] section = section(across, u, side < 0 ? left(rig, world) : null);
         if (section == null) {
             return;
         }
@@ -360,7 +369,7 @@ final class NpcBodyFit {
                 across.add(new double[] {d[0] - u[0] * along[i], d[1] - u[1] * along[i], d[2] - u[2] * along[i]});
             }
         }
-        double[] section = section(across, u);
+        double[] section = section(across, u, side < 0 ? left(rig, world) : null);
         if (section == null) {
             return;
         }
@@ -398,6 +407,12 @@ final class NpcBodyFit {
         return v;
     }
 
+    // From the right hip joint to the left one: the figure's left at rest.
+    private static double[] left(GlbRig rig, float[] world) {
+        NpcRoles roles = NpcRoles.of(rig);
+        return NpcIk.minus(at(world, roles.thigh[0]), at(world, roles.thigh[1]));
+    }
+
     // One capsule, or two side by side, from a to b shifted by the section's middle, carried by nodeA and nodeB.
     private static void add(List<NpcBody.Capsule> out, GlbRig rig, float[] world, int role, int side, int nodeA, double[] a, int nodeB, double[] b,
                             double[] section) {
@@ -419,10 +434,20 @@ final class NpcBodyFit {
     // The cross-section of offsets (each across the axis u): {middle x y z, wide direction x y z, half offset of two
     // capsules side by side (0: one), radius}; null with too few vertices.
     static double[] section(List<double[]> across, double[] u) {
+        return section(across, u, null);
+    }
+
+    // With left (the figure's own, null for a limb): the trunk, neck and head are the same on both sides, so they lie
+    // straight, wide from left to right or from front to back. A few more vertices on one side otherwise turned the
+    // chest's two capsules, one in front of the other, and one arm could cross it and the other not.
+    private static double[] section(List<double[]> across, double[] u, double[] left) {
         if (across.size() < MIN_VERTICES) {
             return null;
         }
-        double[] e1 = NpcTestMotion.unit(NpcTestMotion.cross(Math.abs(u[0]) < 0.9 ? new double[] {1, 0, 0} : new double[] {0, 0, 1}, u));
+        // (A part that itself runs from side to side, the pelvis, is the same on both sides whichever way.)
+        boolean straight = left != null && Math.abs(NpcIk.dot(NpcTestMotion.unit(left), u)) < 0.5;
+        double[] e1 = straight ? NpcTestMotion.unit(NpcIk.minus(left, NpcRestFrame.scale(u, NpcIk.dot(left, u))))
+            : NpcTestMotion.unit(NpcTestMotion.cross(Math.abs(u[0]) < 0.9 ? new double[] {1, 0, 0} : new double[] {0, 0, 1}, u));
         double[] e2 = NpcTestMotion.cross(u, e1);
         int n = across.size();
         double[] x = new double[n];
@@ -443,7 +468,7 @@ final class NpcBodyFit {
             syy += (y[i] - my) * (y[i] - my);
             sxy += (x[i] - mx) * (y[i] - my);
         }
-        double phi = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+        double phi = straight ? 0 : 0.5 * Math.atan2(2 * sxy, sxx - syy);
         double c = Math.cos(phi);
         double s = Math.sin(phi);
         double[] major = new double[n];
