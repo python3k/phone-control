@@ -336,6 +336,9 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     // One frame: the waiting commands, the fades, then the player (whose driver is this, for the layers).
     void step(double dt) {
+        if (collisions != null) {
+            collisions.frame(shown, dt);
+        }
         Runnable work;
         while ((work = queue.poll()) != null) {
             work.run();
@@ -839,6 +842,17 @@ final class NpcAnimator implements NpcPlayer.Driver {
         for (Grab grab : grabs.values()) {
             for (int bone : grab.chain) {
                 hold(bone, pose.rotation(bone));
+            }
+        }
+        // An arm the dragged leg pushed aside stays there (NpcCollisions.armGivesWay).
+        if (collide) {
+            for (int side = 0; side < 2; side++) {
+                for (int n = arms[side] == null ? -1 : arms[side][2]; n >= 0 && !trunk[n] && !base[n]; n = rig.parents[n]) {
+                    Layer layer = poses.get(n);
+                    if (layer != null && !layer.leaving && layer.strength >= 1 && !active[n] && !locked[n]) {
+                        hold(n, pose.rotation(n));
+                    }
+                }
             }
         }
         // What the couplings bent (the knee for its hip, the lower spine) stays with the drag too.

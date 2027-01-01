@@ -21,6 +21,11 @@ final class NpcCollisions {
     static final double SLACK = 0.003;
     // How many joints up from the contact a push may try when the nearer ones are at their limits.
     static final int JOINTS_TRIED = 3;
+    // How fast a leg pushes a held arm aside, per joint; a leg that wants to go faster waits for the arm, so the arm
+    // never jumps to another way out.
+    static final double ARM_DEG_PER_S = 150;
+    // What a pushed arm may still overlap the leg by before the leg gives way too (glTF units).
+    static final double ARM_LEFT = 0.002;
     // A joint this close to the line of the push cannot move the contact along it.
     static final double MIN_LEVER = 0.01;
 
@@ -34,6 +39,12 @@ final class NpcCollisions {
     private final boolean[] moving;
     // Per capsule: whether its pair may be pushed (scratch for the movable test).
     private final double[] st = new double[2];
+    // The last frame's pose and how far (radians) a held arm's joints may turn from it in this one; null before the first.
+    private NpcPose armsFrom;
+    private double armTurn;
+    private boolean[] trunkJoints;
+    // Per capsule: an arm part with a joint of the arm itself that may turn (not only the back below it).
+    private final boolean[] freeArm;
 
     NpcCollisions(GlbRig rig, NpcBody body, NpcLimits limits) {
         this.rig = rig;
@@ -43,6 +54,7 @@ final class NpcCollisions {
         this.ends = new double[body.capsules.size() * 6];
         this.world = new float[rig.nodeCount() * 16];
         this.moving = new boolean[body.capsules.size()];
+        this.freeArm = new boolean[body.capsules.size()];
     }
 
     void limits(NpcLimits limits) {
@@ -71,6 +83,52 @@ final class NpcCollisions {
 
     private static boolean leg(NpcBody.Capsule c) {
         return c.role == NpcBody.THIGH || c.role == NpcBody.SHIN || c.role == NpcBody.FOOT;
+    }
+
+    // A new frame of dt seconds after the one that showed from.
+    void frame(NpcPose from, double dt) {
+        if (armsFrom == null) {
+            armsFrom = new NpcPose(rig);
+        }
+        armsFrom.set(from);
+        armTurn = Math.toRadians(ARM_DEG_PER_S) * Math.min(dt, 0.1);
+    }
+
+    // The held arms' joints back to within armTurn of the last frame.
+    private void slowArms(NpcPose pose, boolean[] active, boolean[] movable) {
+        for (int c = 0; armsFrom != null && c < moving.length; c++) {
+            NpcBody.Capsule arm = body.capsules.get(c);
+            if (!arm(arm.role) || !moving[c]) {
+                continue;
+            }
+            for (int n = arm.nodeB, tried = 0; n >= 0 && tried < 2 * JOINTS_TRIED; n = rig.parents[n], tried++) {
+                if (!movable[n] || active[n] || carriesTrunk(n)) {
+                    continue;
+                }
+                double[] was = armsFrom.rotation(n);
+                double[] now = pose.rotation(n);
+                double angle = turned(was, now);
+                if (angle > armTurn + 1e-6) {
+                    double t = armTurn / angle;
+                    double sign = was[0] * now[0] + was[1] * now[1] + was[2] * now[2] + was[3] * now[3] < 0 ? -1 : 1;
+                    double full = angle / 2;
+                    double x = Math.sin((1 - t) * full) / Math.sin(full);
+                    double y = sign * Math.sin(t * full) / Math.sin(full);
+                    for (int i = 0; i < 4; i++) {
+                        pose.r[n * 4 + i] = (float) (was[i] * x + now[i] * y);
+                    }
+                }
+            }
+        }
+    }
+
+    private boolean legActive(boolean[] active) {
+        for (int c = 0; active != null && c < moving.length; c++) {
+            if (leg(body.capsules.get(c)) && moving[c] && activeAbove(body.capsules.get(c).nodeB, active)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Something takes bones over in this pose: every pair may stay as deep in contact as it is now, no deeper.
@@ -132,8 +190,10 @@ final class NpcCollisions {
         boolean anyMoving = false;
         for (int c = 0; c < moving.length; c++) {
             moving[c] = moves(body.capsules.get(c), movable, locked);
+            freeArm[c] = arm(body.capsules.get(c).role) && freeJoint(body.capsules.get(c), movable, locked);
             anyMoving |= moving[c];
         }
+        boolean slow = legActive(active);
         boolean any = false;
         for (int sweep = 0; sweep < sweeps && anyMoving; sweep++) {
             rig.worlds(pose, world);
@@ -157,6 +217,16 @@ final class NpcCollisions {
                 if (jointA < 0 && jointB < 0) {
                     continue;
                 }
+                if (active != null && jointA >= 0 && jointB >= 0 && armGivesWay(pose, pair, jointA, jointB, onA, onB, normal, excess, active, movable, locked)) {
+                    moved = true;
+                    excess = body.overlap(pair, ends, contact) - Math.max(tolerance(pair), stillArm(pair)) - allowed.allowed(p, NpcSoftBounds.SWING);
+                    if (excess <= ARM_LEFT) {
+                        continue;
+                    }
+                    onA = new double[] {contact[0], contact[1], contact[2]};
+                    onB = new double[] {contact[3], contact[4], contact[5]};
+                    normal = normal(pair, onA, onB);
+                }
                 if (active != null && jointA >= 0 && jointB >= 0) {
                     boolean activeA = activeAbove(jointA, active);
                     boolean activeB = activeAbove(jointB, active);
@@ -169,6 +239,9 @@ final class NpcCollisions {
                 }
                 if (jointB >= 0) {
                     push(pose, body.capsules.get(pair.b), jointB, onB, new double[] {-normal[0], -normal[1], -normal[2]}, excess * share, movable, locked);
+                }
+                if (slow) {
+                    slowArms(pose, active, movable);
                 }
                 rig.worlds(pose, world);
                 body.place(world, ends);
@@ -183,6 +256,59 @@ final class NpcCollisions {
             settle(pose);
         }
         return any;
+    }
+
+    // A leg being moved pushes an arm that only holds its pose out of the way (user, 2027-01-01), as far as the arm's
+    // joints go; what is left after that stops the leg as any other contact. False for every other pair: an arm being
+    // moved never pushes a leg.
+    private boolean armGivesWay(NpcPose pose, NpcBody.Pair pair, int jointA, int jointB, double[] onA, double[] onB, double[] normal, double excess,
+                                boolean[] active, boolean[] movable, boolean[] locked) {
+        NpcBody.Capsule a = body.capsules.get(pair.a);
+        NpcBody.Capsule b = body.capsules.get(pair.b);
+        boolean activeA = activeAbove(jointA, active);
+        boolean activeB = activeAbove(jointB, active);
+        // Only the arm itself: its push never bends the back (a locked arm stops the leg).
+        if (leg(a) && arm(b.role) && activeA && !activeB && !carriesTrunk(jointB)) {
+            push(pose, b, jointB, onB, new double[] {-normal[0], -normal[1], -normal[2]}, excess + SLACK, armOnly(movable), locked);
+        } else if (leg(b) && arm(a.role) && activeB && !activeA && !carriesTrunk(jointA)) {
+            push(pose, a, jointA, onA, normal, excess + SLACK, armOnly(movable), locked);
+        } else {
+            return false;
+        }
+        slowArms(pose, active, movable);
+        rig.worlds(pose, world);
+        body.place(world, ends);
+        return true;
+    }
+
+    // The trunk or head hangs from this joint (the back, the neck, the hips).
+    private boolean carriesTrunk(int joint) {
+        if (trunkJoints == null) {
+            trunkJoints = new boolean[rig.nodeCount()];
+            for (NpcBody.Capsule c : body.capsules) {
+                for (int n = limb(c.role) ? -1 : c.nodeA; n >= 0; n = rig.parents[n]) {
+                    trunkJoints[n] = true;
+                }
+            }
+        }
+        return trunkJoints[joint];
+    }
+
+    private boolean freeJoint(NpcBody.Capsule c, boolean[] movable, boolean[] locked) {
+        for (int n = c.nodeB; n >= 0 && !carriesTrunk(n); n = rig.parents[n]) {
+            if (usable(n, movable, locked)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean[] armOnly(boolean[] movable) {
+        boolean[] out = movable.clone();
+        for (int n = 0; n < out.length; n++) {
+            out[n] &= !carriesTrunk(n);
+        }
+        return out;
     }
 
     // The joint or one above it is active.
@@ -317,6 +443,10 @@ final class NpcCollisions {
             for (NpcBody.Pair pair : body.pairs) {
                 int other = pair.a == part ? pair.b : pair.b == part ? pair.a : -1;
                 if (other < 0 || sameLimb(part, other)) {
+                    continue;
+                }
+                // A held arm gives way to a leg, so the leg's target does not go round it.
+                if (leg(body.capsules.get(part)) && arm(body.capsules.get(other).role) && freeArm[other]) {
                     continue;
                 }
                 double d = NpcBody.toSegment(p, ends, other * 6, st);

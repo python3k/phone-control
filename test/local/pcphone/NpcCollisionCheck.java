@@ -61,6 +61,7 @@ public final class NpcCollisionCheck {
             knees();
             cost();
             keepsPose();
+            armGivesWay();
         }
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
@@ -137,6 +138,58 @@ public final class NpcCollisionCheck {
             name[0] = body.capsules.get(p.a).name() + " x " + body.capsules.get(p.b).name();
         }
         return d;
+    }
+
+    // A knee dragged up pushes a held arm in its way aside, smoothly, and the arm stays there; a locked arm stops the leg.
+    private static void armGivesWay() {
+        for (String side : new String[] {"L", "R"}) {
+            double clear = kneeUp(side, false, false)[0];
+            double[] free = kneeUp(side, true, false);
+            System.out.println(String.format(Locale.ROOT, "arm gives way %s: thigh %.0f deg, without the arm there %.0f", side, free[0], clear));
+            expect("arm gives way " + side + ": the thigh goes as high as without the arm there (6 degrees)", true, free[0] > clear - 6);
+            expect("arm gives way " + side + ": no jump (under 6 cm a frame)", true, free[1] < 0.06);
+            expect("arm gives way " + side + ": the knee stays up after letting go (2 cm)", true, free[2] < 0.02);
+            double[] held = kneeUp(side, true, true);
+            expect("locked arm " + side + ": the leg stops earlier", true, held[0] < free[0] - 5);
+            expect("locked arm " + side + ": and stays there after letting go (2 cm)", true, held[2] < 0.02);
+        }
+    }
+
+    // {the thigh's raise in degrees, the wrist's largest step in a frame, the knee's sag after letting go}
+    private static double[] kneeUp(String side, boolean armThere, boolean lock) {
+        NpcAnimator a = animator(true, false);
+        String wrist = "wrist." + side;
+        String knee = "lowerleg01." + side;
+        double[] hip = at(a.shown(), "upperleg01." + side);
+        double[] w = at(a.shown(), wrist);
+        double[] goal = {hip[0] + (side.equals("L") ? 0.02 : -0.02), hip[1] - 0.1, hip[2] + 0.14};
+        if (armThere) {
+            pull(a, wrist, NpcIk.minus(goal, w), 30, wrist);
+        }
+        steps(a, 20);
+        for (int n = rig.node(wrist); lock && rig.names[n].endsWith("." + side); n = rig.parents[n]) {
+            a.run("lock " + rig.names[n]);
+        }
+        double jump = pull(a, knee, new double[] {0, 0.365, 0}, 45, wrist);
+        double[] up = at(a.shown(), knee);
+        steps(a, 30);
+        double[] thigh = NpcIk.minus(at(a.shown(), knee), at(a.shown(), "upperleg01." + side));
+        return new double[] {Math.toDegrees(Math.acos(-thigh[1] / NpcIk.length(thigh))), jump, NpcIk.length(NpcIk.minus(at(a.shown(), knee), up))};
+    }
+
+    private static double pull(NpcAnimator a, String node, double[] by, int frames, String watched) {
+        double[] from = at(a.shown(), node);
+        double jump = 0;
+        a.grab(0, rig.node(node), from);
+        for (int f = 1; f <= frames; f++) {
+            double[] was = at(a.shown(), watched);
+            a.drag(0, new double[] {from[0] + by[0] * f / frames, from[1] + by[1] * f / frames, from[2] + by[2] * f / frames});
+            a.step(1 / 30.0);
+            jump = Math.max(jump, NpcIk.length(NpcIk.minus(at(a.shown(), watched), was)));
+        }
+        steps(a, 5);
+        a.release(0);
+        return jump;
     }
 
     // A page closed under the viewer: the pose moves to the same model's next animator, and one Undo takes it back.
