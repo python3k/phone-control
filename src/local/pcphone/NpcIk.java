@@ -307,6 +307,122 @@ final class NpcIk {
         paste(pose, bones, best);
     }
 
+    // Turns to start from about the upper segment's axis, degrees.
+    private static final double[] SPINS = {0, 45, -45, 90, -90, 135, -135};
+    // Shares of the way across the picture tried when the body is in the way: the end then stays in front of it.
+    private static final double THERE = 0.03;
+    // An end this near the upper segment's line (share of the lower segment) has no side to turn to.
+    private static final double IN_LINE = 0.08;
+    private static final double[] SHARES = {1, 0.85, 0.7, 0.55, 0.4, 0.2, 0};
+
+    // With the middle joint b held in its place: swings the lower segment so its end c goes to the target. Only b bends
+    // and the upper segment (a and its twist bones) turns about its own axis, both within the limits. The target is where
+    // the finger is on screen; seen from toward (null: the target as given) the end is put at the lower segment's length
+    // from b, on the nearer or the farther side, whichever fits with the least turning and stays out of the body.
+    static void swingBelow(NpcPose pose, int a, int[] twists, int b, int c, double[] target, double[] toward, float[] world, NpcLimits limits,
+        java.util.function.ToDoubleFunction<NpcPose> inBody) {
+        int[] bones = java.util.Arrays.copyOf(twists, twists.length + 2);
+        bones[twists.length] = a;
+        bones[twists.length + 1] = b;
+        float[] start = copy(pose, bones);
+        pose.rig.worldsAlong(pose, c, world);
+        double[] held = position(world, b);
+        double reach = length(minus(position(world, c), held));
+        double upper = length(minus(held, position(world, a)));
+        double[] way = minus(target, held);
+        double depth = toward == null ? 0 : dot(way, toward);
+        double[] flat = toward == null ? way : new double[] {way[0] - toward[0] * depth, way[1] - toward[1] * depth, way[2] - toward[2] * depth};
+        double across = length(flat);
+        if (reach < 1e-9 || upper < 1e-9 || across < 1e-9 && toward == null) {
+            return;
+        }
+        double scale = toward == null || across > reach ? reach / across : 1;
+        float[] best = start;
+        double least = Double.MAX_VALUE;
+        double stuck = 1;
+        for (int place = 0; place < (toward == null ? 1 : SHARES.length + 1); place++) {
+            // First the two places under the finger, nearer and farther; then, if neither is free, nearer ones less far across.
+            if (place == 2 && stuck < NOT_THERE) {
+                break;
+            }
+            double share = place < 2 ? 1 : SHARES[place - 1];
+            double rest = toward == null ? 0 : Math.sqrt(Math.max(0, reach * reach - across * across * scale * scale * share * share)) * (place == 1 ? -1 : 1);
+            double[] goal = new double[3];
+            double[] seen = new double[3];
+            for (int i = 0; i < 3; i++) {
+                seen[i] = held[i] + flat[i] * scale;
+                goal[i] = held[i] + flat[i] * scale * share + (toward == null ? 0 : toward[i] * rest);
+            }
+            for (double spin : SPINS) {
+                // Another start only when the present one does not lead there.
+                if (spin != 0 && stuck < THERE) {
+                    break;
+                }
+                paste(pose, bones, start);
+                if (spin != 0) {
+                    spin(pose, a, b, Math.toRadians(spin), held, upper, world, limits);
+                }
+                for (int round = 0; round < 3; round++) {
+                    pointAt(pose, b, c, goal, world, limits);
+                    spin(pose, a, b, offSide(pose, a, b, c, goal, world), held, upper, world, limits);
+                    twistTowards(pose, a, twists, b, c, goal, world, limits);
+                }
+                pointAt(pose, b, c, goal, world, limits);
+                pose.rig.worldsAlong(pose, c, world);
+                double[] off = minus(position(world, c), toward == null ? goal : seen);
+                double along = toward == null ? 0 : dot(off, toward);
+                double miss = Math.sqrt(Math.max(0, dot(off, off) - along * along)) / reach;
+                double cost = MISS_WEIGHT * miss;
+                for (int k = 0; k < bones.length; k++) {
+                    int n = bones[k] * 4;
+                    double d = Math.abs(start[k * 4] * pose.r[n] + start[k * 4 + 1] * pose.r[n + 1] + start[k * 4 + 2] * pose.r[n + 2] + start[k * 4 + 3] * pose.r[n + 3]);
+                    cost += CHANGE_WEIGHT * 2 * Math.acos(Math.min(1, d)) / Math.PI;
+                }
+                double inside = inBody == null || cost >= least ? 0 : inBody.applyAsDouble(pose) / upper;
+                cost += IN_BODY_WEIGHT * inside;
+                if (cost < least) {
+                    least = cost;
+                    stuck = miss + inside;
+                    best = copy(pose, bones);
+                }
+            }
+        }
+        paste(pose, bones, best);
+    }
+
+    // Turns the joint a about its segment's own axis; less far, or not at all, where its limits would move b with it.
+    private static void spin(NpcPose pose, int a, int b, double angle, double[] held, double upper, float[] world, NpcLimits limits) {
+        float[] before = copy(pose, new int[] {a});
+        for (double part = 1; part > 0.1; part /= 2) {
+            pose.rig.worldsAlong(pose, b, world);
+            double[] axis = NpcTestMotion.unit(minus(position(world, b), position(world, a)));
+            if (axis == null) {
+                return;
+            }
+            pose.turnInWorld(a, axis, angle * part);
+            limits.clamp(pose, a);
+            pose.rig.worldsAlong(pose, b, world);
+            if (length(minus(position(world, b), held)) < 1e-3 * upper) {
+                return;
+            }
+            paste(pose, new int[] {a}, before);
+        }
+    }
+
+    // How far about the upper segment's axis the target lies from the end c.
+    private static double offSide(NpcPose pose, int a, int b, int c, double[] target, float[] world) {
+        pose.rig.worldsAlong(pose, c, world);
+        double[] pb = position(world, b);
+        double[] axis = NpcTestMotion.unit(minus(pb, position(world, a)));
+        if (axis == null) {
+            return 0;
+        }
+        double[] is = flat(minus(position(world, c), pb), axis);
+        double[] want = flat(minus(target, pb), axis);
+        double least = IN_LINE * length(minus(position(world, c), pb));
+        return length(is) < least || length(want) < least ? 0 : Math.atan2(dot(NpcTestMotion.cross(is, want), axis), dot(is, want));
+    }
+
     private static float[] copy(NpcPose pose, int[] bones) {
         float[] out = new float[bones.length * 4];
         for (int k = 0; k < bones.length; k++) {

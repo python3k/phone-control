@@ -91,6 +91,11 @@ public final class NpcControlsCheck {
         double twistSpread;
 
         @Override
+        public void grabHolding(int finger, int node, int pin, double[] target) {
+            calls.add("hold " + finger + " " + node + " at " + pin);
+        }
+
+        @Override
         public void twist(int node, int other, double degrees, double spread, double[] toward) {
             calls.add("twist " + node + " " + other);
             twistDegrees = degrees;
@@ -176,6 +181,34 @@ public final class NpcControlsCheck {
         g.move(0, wrist[0] + 50, wrist[1], 2105);
         g.up(0, 2110);
         expect("same limb: lifting a finger ends it; the other does not drag", "[twist 4 3, twist 4 3, twist end]", log.calls.toString());
+
+        // One finger still on the lower arm's joint, the other moves the wrist: the joint is held, the wrist dragged.
+        for (boolean heldFirst : new boolean[] {true, false}) {
+            log.calls.clear();
+            g.down(heldFirst ? 1 : 0, heldFirst ? lower[0] : wrist[0], heldFirst ? lower[1] : wrist[1], 2120);
+            g.tick(2700);
+            g.down(heldFirst ? 0 : 1, heldFirst ? wrist[0] : lower[0], heldFirst ? wrist[1] : lower[1], 2710);
+            g.move(0, wrist[0] + 10, wrist[1], 2720);
+            g.move(0, wrist[0] + 60, wrist[1] + 10, 2730);
+            g.move(0, wrist[0] + 90, wrist[1] + 20, 2740);
+            g.move(1, lower[0] + 3, lower[1] + 2, 2750);
+            g.up(1, 2760);
+            g.move(0, wrist[0] + 120, wrist[1] + 20, 2770);
+            g.up(0, 2780);
+            expect("one still on the lower arm, one moves the wrist: held and dragged, no twist, no lock", "true false false",
+                (log.calls.contains("hold 0 4 at 3") && log.calls.contains("drag 0")) + " " + log.calls.toString().contains("twist") + " " + log.calls.toString().contains("lock"));
+            expect("lifting either finger lets go once", 1, java.util.Collections.frequency(log.calls, "release 0"));
+        }
+        log.calls.clear();
+        g.down(0, wrist[0], wrist[1], 2800);
+        g.down(1, lower[0], lower[1], 2810);
+        for (int i = 1; i <= 8; i++) {
+            g.move(0, wrist[0] + 8 * i, wrist[1], 2810 + i);
+            g.move(1, lower[0] - 8 * i, lower[1], 2810 + i);
+        }
+        g.up(0, 2900);
+        g.up(1, 2901);
+        expect("both move: a twist, nothing held", "true false", log.calls.contains("twist 4 3") + " " + log.calls.toString().contains("hold"));
 
         log.calls.clear();
         g.down(0, wrist[0], wrist[1], 2200);

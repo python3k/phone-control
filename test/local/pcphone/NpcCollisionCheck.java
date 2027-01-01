@@ -68,6 +68,7 @@ public final class NpcCollisionCheck {
             airTouches();
             armsFold();
             armsAcross();
+            heldJoint();
         }
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
@@ -619,6 +620,65 @@ public final class NpcCollisionCheck {
 
     // A straight arm folds again when its hand comes nearer, and a hand dragged from the front over a raised leg passes
     // in front of it, without jumping (user, 2027-01-01).
+    // One finger on the elbow or knee, the other drags the hand or foot: only what is below the joint moves (user, 2027-01-01).
+    private static void heldJoint() {
+        for (String s : new String[] {"L", "R"}) {
+            double x = s.equals("L") ? 1 : -1;
+            // {across to the body's middle, up} from the elbow, in forearm lengths; how near the hand must get.
+            double[][] arm = {{-0.85, 0}, {-0.6, 0.6}, {0, 0.9}, {0.3, -0.9}};
+            String[] to = {"across the body", "to the chest", "up", "back down"};
+            NpcAnimator a = animator(true, false);
+            steps(a, 5);
+            below(a, "elbow " + s, "upperarm01." + s, "lowerarm01." + s, "wrist." + s, x, arm, to, new double[] {0, 0, 1}, 0.3);
+            // From her side: the shin back and up.
+            double[][] leg = {{-0.7, -0.7}, {-0.95, 0}, {0, -1}};
+            String[] where = {"half bent", "bent", "down again"};
+            NpcAnimator k = animator(true, false);
+            steps(k, 5);
+            below(k, "knee " + s, "upperleg01." + s, "lowerleg01." + s, "foot." + s, 1, leg, where, new double[] {x, 0, 0}, 0.25);
+        }
+    }
+
+    private static void below(NpcAnimator a, String name, String root, String middle, String end, double x, double[][] goals, String[] to, double[] toward, double near) {
+        double[] rootAt = at(a.shown(), root);
+        double[] held = at(a.shown(), middle);
+        double[] from = at(a.shown(), end);
+        double length = NpcIk.length(NpcIk.minus(from, held));
+        expect(name + " held: the part below it can be taken", true, a.grab(1, rig.node(end), from, rig.node(middle)));
+        a.seenFrom(1, toward);
+        double[] finger = from;
+        for (int g = 0; g < goals.length; g++) {
+            // Across the picture: x seen from the front, z seen from the side.
+            double[] goal = toward[2] != 0 ? new double[] {held[0] + x * goals[g][0] * length, held[1] + goals[g][1] * length, from[2]}
+                : new double[] {from[0], held[1] + goals[g][1] * length, held[2] + goals[g][0] * length};
+            double strayed = 0;
+            double biggest = 0;
+            double[] last = at(a.shown(), end);
+            for (int f = 1; f <= 70; f++) {
+                double m = Math.min(1, f / 45.0);
+                a.drag(1, new double[] {finger[0] + (goal[0] - finger[0]) * m, finger[1] + (goal[1] - finger[1]) * m, finger[2] + (goal[2] - finger[2]) * m});
+                a.step(1 / 30.0);
+                strayed = Math.max(strayed, Math.max(NpcIk.length(NpcIk.minus(at(a.shown(), middle), held)), NpcIk.length(NpcIk.minus(at(a.shown(), root), rootAt))));
+                double[] now = at(a.shown(), end);
+                biggest = Math.max(biggest, NpcIk.length(NpcIk.minus(now, last)));
+                last = now;
+            }
+            finger = goal;
+            double[] miss = NpcIk.minus(last, goal);
+            double off = toward[2] != 0 ? Math.hypot(miss[0], miss[1]) : Math.hypot(miss[1], miss[2]);
+            System.out.println(String.format(Locale.ROOT, "%s held, end %s: misses by %.1f cm, held joints strayed %.2f cm, biggest step %.1f cm, %.1f cm too deep", name, to[g],
+                off * 100, strayed * 100, biggest * 100, tooDeep(a.shown()) * 100));
+            expect(name + " held, end " + to[g] + ": it and the joint above stay in their place", true, strayed < 0.002);
+            expect(name + " held, end " + to[g] + ": the end goes there", true, off < near * length);
+            expect(name + " held, end " + to[g] + ": no jump", true, biggest < 0.05);
+        }
+        double[] last = at(a.shown(), end);
+        a.release(1);
+        steps(a, 10);
+        System.out.println(String.format(Locale.ROOT, "%s let go: the end moves %.2f cm", name, 100 * NpcIk.length(NpcIk.minus(at(a.shown(), end), last))));
+        expect(name + " let go: it stays so", true, NpcIk.length(NpcIk.minus(at(a.shown(), end), last)) < 0.005);
+    }
+
     // A hand dragged across the picture, seen from the front, goes round the body: to the waist and the other shoulder,
     // with the shoulder itself in its place, locked or not (user, 2027-01-01).
     private static void armsAcross() {

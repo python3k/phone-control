@@ -485,6 +485,11 @@ final class NpcControls extends FrameLayout {
         }
 
         @Override
+        public void grabHolding(int finger, int node, int pin, double[] target) {
+            animator.submit(() -> animator.grab(finger, node, target, pin));
+        }
+
+        @Override
         public void seenFrom(int finger, double[] toward) {
             animator.submit(() -> animator.seenFrom(finger, toward));
         }

@@ -178,6 +178,9 @@ final class NpcAnimator implements NpcPlayer.Driver {
         double depth;
         // How far the finger moved since the last frame.
         double moved;
+        // The elbow or knee another finger holds in its place, or -1, and the upper joint of that limb.
+        int pin = -1;
+        int above = -1;
         // The target this frame: moved onto the body's surface when it lies inside (NpcCollisions.outside).
         double[] aim;
 
@@ -541,6 +544,15 @@ final class NpcAnimator implements NpcPlayer.Driver {
             }
             any = true;
         }
+        // A held elbow or knee stays in its place: contacts turn only what is below it.
+        for (Grab grab : grabs.values()) {
+            for (int n = 0; n < movable.length && grab.pin >= 0; n++) {
+                if (n != grab.pin && (n == grab.above || roles.descends(grab.pin, n) && roles.descends(n, grab.above))) {
+                    movable[n] = false;
+                    active[n] = false;
+                }
+            }
+        }
         // A dragged arm goes round the other arm where that was put; it does not push it away.
         for (Grab grab : grabs.values()) {
             if (grab.arm < 0 || roles.upperArm[1 - grab.arm] < 0) {
@@ -745,6 +757,12 @@ final class NpcAnimator implements NpcPlayer.Driver {
     // the first locked one turn to follow; the part and that chain stop following the clip (they become joint poses,
     // which Reset hands back). The first finger of a gesture makes one undo step. False for a locked or fixed part.
     boolean grab(int finger, int node, double[] target) {
+        return grab(finger, node, target, -1);
+    }
+
+    // With pin (a joint above node on its limb, or -1) held in its place: only what is below it moves. Below an elbow or
+    // knee the forearm or shin folds, and the upper segment turns about its own axis for it (NpcIk.swingBelow).
+    boolean grab(int finger, int node, double[] target, int pin) {
         if (node >= 0 && node == free.hips()) {
             free.grabHips(finger, target);
             return true;
@@ -766,8 +784,15 @@ final class NpcAnimator implements NpcPlayer.Driver {
             remember();
         }
         List<Integer> chain = new ArrayList<>();
+        int above = pin < 0 || locked[pin] ? -1 : upperOf(pin);
         for (int n = rig.parents[node]; n >= 0 && !base[n] && !locked[n]; n = rig.parents[n]) {
             chain.add(n);
+            if (pin >= 0 && n == (above >= 0 ? above : pin)) {
+                break;
+            }
+        }
+        if (above >= 0 && !chain.contains(above)) {
+            above = -1;
         }
         int[] bones = new int[chain.size() + 1];
         for (int i = 0; i < chain.size(); i++) {
@@ -785,6 +810,8 @@ final class NpcAnimator implements NpcPlayer.Driver {
         Grab grab = new Grab(node, bones, plus(target, offset));
         grab.offset = offset;
         grab.shoulder = side;
+        grab.pin = above >= 0 ? pin : -1;
+        grab.above = above;
         if (side >= 0 && arms[side] != null && (poses.containsKey(arms[side][0]) || poses.containsKey(arms[side][1]))) {
             grab.hand = NpcIk.position(world, arms[side][2]);
         }
@@ -891,6 +918,19 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
     }
 
+    // The upper joint of the limb whose middle joint (elbow, knee) this is, or -1.
+    private int upperOf(int middle) {
+        for (int s = 0; s < 2; s++) {
+            if (middle == roles.forearm[s]) {
+                return roles.upperArm[s];
+            }
+            if (middle == roles.shin[s]) {
+                return roles.thigh[s];
+            }
+        }
+        return -1;
+    }
+
     // The direction to the viewer (glTF, unit) for a one-finger drag, asked once at its start: see sidePlane.
     void seenFrom(int finger, double[] toward) {
         Grab grab = grabs.get(finger);
@@ -949,6 +989,10 @@ final class NpcAnimator implements NpcPlayer.Driver {
     private void solveGrabs(NpcPose pose, float[] world) {
         boolean collide = collisions != null && markMovable();
         for (Grab grab : grabs.values()) {
+            if (grab.pin >= 0) {
+                grab.aim = grab.target;
+                continue;
+            }
             if (collide) {
                 bringForward(pose, grab);
             }
@@ -983,6 +1027,13 @@ final class NpcAnimator implements NpcPlayer.Driver {
                 int g = -1;
                 for (Grab grab : grabs.values()) {
                     g++;
+                    if (grab.pin >= 0) {
+                        if (pass % SEARCH_EVERY == 0) {
+                            NpcIk.swingBelow(pose, grab.above, roles.twistBones(grab.above, grab.pin), grab.pin, grab.node, grab.target, grab.toward, world,
+                                limits, collide && grab.arm >= 0 ? arm -> collisions.armExcess(arm, grab.arm) : null);
+                        }
+                        continue;
+                    }
                     boolean folds = grab.arm >= 0 && foldsElbow(grab);
                     if (folds && pass % SEARCH_EVERY == 0) {
                         NpcIk.fold(pose, roles.upperArm[grab.arm], roles.forearm[grab.arm], grab.node, grab.aim, world, limits);
@@ -1060,7 +1111,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
     private void calmArms(NpcPose pose, float[] began) {
         for (Grab grab : grabs.values()) {
             for (int n : grab.chain) {
-                if (grab.arm < 0) {
+                if (grab.arm < 0 && grab.pin < 0) {
                     continue;
                 }
                 double most = trunk[n] ? Math.toRadians(TRUNK_SPEED) * stepSeconds
@@ -1173,7 +1224,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
     // arm only when its target lies further from the shoulder than the arm is long: an arm that is merely blocked, or at
     // a joint's limit, leaves the back and with it the other arm alone (user, 2027-01-01). A part of the trunk itself does.
     private boolean trunkGives(NpcPose pose, float[] world, Grab grab) {
-        if (legSide(grab) >= 0 || grab.shoulder >= 0) {
+        if (grab.pin >= 0 || legSide(grab) >= 0 || grab.shoulder >= 0) {
             return false;
         }
         for (int side = 0; side < 2; side++) {

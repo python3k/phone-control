@@ -13,6 +13,9 @@ import java.util.Map;
 //  - Two fingers on the same limb twist and bend it (user, 2026-12-31; NpcTwistBend does the turning): on two of its
 //    parts, turning the pair turns the limb's upper joint about its own axis and moving them closer or apart bends or
 //    straightens its middle joint; both on one part, turning the pair turns that part about its own axis.
+//  - Of two fingers on two parts of one limb, one that stays still holds its joint in its place: the other moves the
+//    part below it, so a finger on the elbow and one on the wrist fold the forearm (user, 2027-01-01). Both moving
+//    twist and bend as above.
 //  - A finger in the air does nothing, alone or with others (user, 2027-01-01): in the air is further than EDGE_DP
 //    outside the body's outline (its capsules) and further than BONE_DP from every joint and bone.
 //  - Holding one finger still on a part for LONG_PRESS_MS and letting go toggles that part's lock; moving it after all
@@ -44,6 +47,11 @@ final class NpcPoseGestures {
 
         void hint(String text);
 
+        // As grab, with the joint pin (above node on the same limb) held in its place by another finger.
+        default void grabHolding(int finger, int node, int pin, double[] target) {
+            grab(finger, node, target);
+        }
+
         // A twist or bend of the parts under two fingers (the same part for a turn about its own axis): degrees the
         // pair's turn on screen since it began (counter-clockwise positive), spread its distance over the starting one,
         // toward the direction to the viewer (glTF).
@@ -58,6 +66,13 @@ final class NpcPoseGestures {
         final int b;
         final double angle;
         final double distance;
+        // Where the two came down as a pair, and what they turned out to do.
+        float ax;
+        float ay;
+        float bx;
+        float by;
+        boolean pair;
+        boolean holding;
 
         Twist(int a, int b, double angle, double distance) {
             this.a = a;
@@ -533,6 +548,53 @@ final class NpcPoseGestures {
         double dy = second.y - first.y;
         double distance = Math.hypot(dx, dy);
         twist = new Twist(first.id, second.id, Math.atan2(dy, dx), Math.max(distance, 1));
+        twist.ax = first.x;
+        twist.ay = first.y;
+        twist.bx = second.x;
+        twist.by = second.y;
+        twist.pair = first.node == second.node || !(below(first.node, second.node) || below(second.node, first.node));
+    }
+
+    // One finger of the pair moved: until it is clear whether the other stays still, nothing happens; then the pair twists,
+    // or the still one holds its joint and this one drags the part below it. True when it is (or became) such a drag.
+    private boolean holds(Finger mover) {
+        if (twist.pair || twist.holding) {
+            return twist.holding;
+        }
+        Finger other = fingers.get(mover.id == twist.a ? twist.b : twist.a);
+        boolean isA = mover.id == twist.a;
+        double went = Math.hypot(mover.x - (isA ? twist.ax : twist.bx), mover.y - (isA ? twist.ay : twist.by));
+        double otherWent = other == null ? 0 : Math.hypot(other.x - (isA ? twist.bx : twist.ax), other.y - (isA ? twist.by : twist.ay));
+        if (otherWent > slopPx && went > slopPx) {
+            twist.pair = true;
+        } else if (went > HOLD_SLOPS * slopPx && other != null) {
+            if (!below(mover.node, other.node)) {
+                twist.pair = true;
+                return false;
+            }
+            twist.holding = true;
+            NpcScreen s = screen;
+            mover.grabbing = true;
+            float[] at = s.node(mover.node);
+            // From here on the part goes with the finger: the way to telling the gesture apart is not made up.
+            mover.startX = at[0] - (mover.x - mover.downX);
+            mover.startY = at[1] - (mover.y - mover.downY);
+            mover.depth = at[2];
+            actions.grabHolding(mover.id, mover.node, other.node, s.glb(at[0], at[1], at[2]));
+            actions.seenFrom(mover.id, s.towardsViewer(at[0], at[1], at[2]));
+        }
+        return twist.holding;
+    }
+
+    private static final double HOLD_SLOPS = 2;
+
+    private boolean below(int node, int above) {
+        for (int n = rig.parents[node]; n >= 0; n = rig.parents[n]) {
+            if (n == above) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void moveTwist() {
@@ -571,8 +633,15 @@ final class NpcPoseGestures {
             return;
         }
         if (twist != null && (id == twist.a || id == twist.b)) {
-            moveTwist();
-            return;
+            if (!holds(finger)) {
+                if (twist.pair) {
+                    moveTwist();
+                }
+                return;
+            }
+            if (!finger.grabbing) {
+                return;
+            }
         }
         if (finger.node < 0 || !finger.moved) {
             return;
@@ -600,9 +669,14 @@ final class NpcPoseGestures {
             return;
         }
         if (twist != null && (id == twist.a || id == twist.b)) {
-            actions.twistEnd();
             NpcPoseGestures.Finger other = fingers.get(id == twist.a ? twist.b : twist.a);
+            if (twist.holding) {
+                actions.release(finger.grabbing ? id : other.id);
+            } else {
+                actions.twistEnd();
+            }
             if (other != null) {
+                other.grabbing = false;
                 other.ignored = true;
             }
             twist = null;
@@ -621,7 +695,7 @@ final class NpcPoseGestures {
                 actions.release(finger.id);
             }
         }
-        if (twist != null) {
+        if (twist != null && !twist.holding) {
             actions.twistEnd();
         }
         fingers.clear();
