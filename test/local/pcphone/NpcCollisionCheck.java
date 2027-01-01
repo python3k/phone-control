@@ -64,6 +64,7 @@ public final class NpcCollisionCheck {
             armGivesWay();
         limbAlone();
             shoulders();
+            airTouches();
         }
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
@@ -563,6 +564,48 @@ public final class NpcCollisionCheck {
         double[] w = at(up.shown(), "wrist.L");
         System.out.println(String.format(Locale.ROOT, "arm raised overhead: the hand %.0f cm above the shoulder", (w[1] - at(up.shown(), "upperarm01.L")[1]) * 100));
         expect("arm raised overhead: the shoulder girdle still helps", true, w[1] - s[1] > 0.22 && !java.util.Arrays.equals(zero.rotation(rig.node("clavicle.L")), up.shown().rotation(rig.node("clavicle.L"))));
+    }
+
+    // Pose mode: a finger on the face takes the head at any zoom, every joint on screen can be taken, and a finger in the
+    // air beside the head takes nothing (user, 2027-01-01).
+    private static void airTouches() {
+        NpcAnimator a = animator(true, false);
+        steps(a, 3);
+        float[] world = rig.worlds(a.shown(), new float[rig.nodeCount() * 16]);
+        NpcBody.Capsule face = a.body().touchHead.get(0);
+        double[] ends = new double[6];
+        NpcBody.point(world, face.nodeA, face.localA, ends, 0);
+        NpcBody.point(world, face.nodeB, face.localB, ends, 3);
+        double[] mid = {(ends[0] + ends[3]) / 2, (ends[1] + ends[4]) / 2, (ends[2] + ends[5]) / 2};
+        double wide = 0;
+        for (NpcBody.Capsule c : a.body().touchHead) {
+            double[] e = new double[6];
+            NpcBody.point(world, c.nodeA, c.localA, e, 0);
+            wide = Math.max(wide, Math.abs(e[0] - mid[0]) + c.radius);
+        }
+        System.out.println(String.format(Locale.ROOT, "head for touches: %d part(s), %.1f cm to the side", a.body().touchHead.size(), wide * 100));
+        for (double k : new double[] {1800, 4500}) {
+            float[] m = new float[16];
+            m[0] = (float) (2 * k / 1080);
+            m[5] = (float) (2 * k / 2400);
+            m[10] = -0.3f;
+            m[12] = (float) (-mid[0] * m[0]);
+            m[13] = (float) (-mid[1] * m[5]);
+            m[15] = 1;
+            NpcScreen s = new NpcScreen(m, 1080, 2400, world);
+            NpcPoseGestures g = new NpcPoseGestures(rig, a.body(), 2.8125f, null);
+            g.frame(s);
+            float[] at = s.screen(mid[0], mid[1], mid[2]);
+            expect("touch at " + k + ": the face takes the head", NpcRoles.of(rig).head, g.hit(at[0], at[1]));
+            float beside = at[0] + (float) (wide * k) + 30 * 2.8125f;
+            expect("touch at " + k + ": the air beside the head takes nothing", -1, g.hit(beside, at[1]));
+            boolean all = true;
+            for (int n = 0; n < rig.nodeCount(); n++) {
+                float[] p = s.node(n);
+                all &= !g.grabbable[n] || p[0] < 0 || p[0] > 1080 || p[1] < 0 || p[1] > 2400 || g.hidden(s, n, p[0], p[1], p[2]) || g.hit(p[0], p[1]) >= 0;
+            }
+            expect("touch at " + k + ": every joint in view can be taken", true, all);
+        }
     }
 
     private static double shoulderWidth(NpcAnimator a) {

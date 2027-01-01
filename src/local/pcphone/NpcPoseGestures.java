@@ -13,9 +13,8 @@ import java.util.Map;
 //  - Two fingers on the same limb twist and bend it (user, 2026-12-31; NpcTwistBend does the turning): on two of its
 //    parts, turning the pair turns the limb's upper joint about its own axis and moving them closer or apart bends or
 //    straightens its middle joint; both on one part, turning the pair turns that part about its own axis.
-//  - Two fingers in the air with a body part between them pinch it: spreading pulls it towards the viewer, closing
-//    pushes it away, moving the pair drags it.
-//  - One finger on a part and one in the air: only the drag; the air finger is ignored.
+//  - A finger in the air does nothing, alone or with others (user, 2027-01-01): in the air is further than EDGE_DP
+//    outside the body's outline (its capsules) and further than BONE_DP from every joint and bone.
 //  - Holding one finger still on a part for LONG_PRESS_MS and letting go toggles that part's lock; moving it after all
 //    drags, and with two fingers down nothing locks (user, 2027-01-01).
 // The results go to Actions in glTF points; the NPC's animator does the moving (NpcAnimator.grab, drag, release).
@@ -25,9 +24,10 @@ import java.util.Map;
 final class NpcPoseGestures {
 
     static final float HIT_DP = 48;
+    static final float BONE_DP = 24;
+    static final float EDGE_DP = 8;
     static final long LONG_PRESS_MS = 500;
     static final float SLOP_DP = 8;
-    static final double DEPTH_PIXELS = 200;
 
     interface Actions {
         void grab(int finger, int node, double[] target);
@@ -93,36 +93,11 @@ final class NpcPoseGestures {
         }
     }
 
-    // A pinch on a part by two air fingers.
-    private static final class Pinch {
-        final int a;
-        final int b;
-        final int node;
-        final double spread;
-        final float midX;
-        final float midY;
-        final float depth;
-        final float nodeX;
-        final float nodeY;
-
-        Pinch(int a, int b, int node, double spread, float midX, float midY, float[] at) {
-            this.a = a;
-            this.b = b;
-            this.node = node;
-            this.spread = spread;
-            this.midX = midX;
-            this.midY = midY;
-            this.nodeX = at[0];
-            this.nodeY = at[1];
-            this.depth = at[2];
-        }
-    }
-
-    static final int PINCH_FINGER = 1000;
-
     private final GlbRig rig;
     private final Actions actions;
     private final float hitPx;
+    private final float bonePx;
+    private final float edgePx;
     private final float slopPx;
     final boolean[] grabbable;
     private final int[] link;
@@ -131,8 +106,8 @@ final class NpcPoseGestures {
     private final NpcBody body;
     private final double[] bodyEnds;
     private final boolean[] trunk;
+    private final int head;
     private final Map<Integer, Finger> fingers = new LinkedHashMap<>();
-    private Pinch pinch;
     private Twist twist;
     private NpcScreen screen;
 
@@ -148,13 +123,16 @@ final class NpcPoseGestures {
         this.bodyEnds = body == null ? null : new double[body.capsules.size() * 6];
         this.actions = actions;
         this.hitPx = HIT_DP * pixelsPerDp;
+        this.bonePx = BONE_DP * pixelsPerDp;
+        this.edgePx = EDGE_DP * pixelsPerDp;
         this.slopPx = SLOP_DP * pixelsPerDp;
         this.grabbable = grabbable(rig);
         this.link = links(rig, grabbable);
         this.limb = limbs(rig);
         this.torso = torso(rig);
         this.trunk = base(rig);
-        for (int n = NpcRoles.of(rig).head; n >= 0; n = rig.parents[n]) {
+        this.head = NpcRoles.of(rig).head;
+        for (int n = head; n >= 0; n = rig.parents[n]) {
             trunk[n] = true;
         }
     }
@@ -338,7 +316,45 @@ final class NpcPoseGestures {
                 }
             }
         }
+        // Anywhere on the head is the head, however far its joint is on a zoomed-in screen.
+        boolean onHead = body != null && head >= 0 && grabbable[head] && within(s, body.touchHead, x, y);
+        if (onHead) {
+            float[] p = s.node(head);
+            found.add(new double[] {head, Math.hypot(p[0] - x, p[1] - y), p[2]});
+        }
+        double nearest = Double.MAX_VALUE;
+        for (double[] one : found) {
+            nearest = Math.min(nearest, one[1]);
+        }
+        if (nearest > bonePx && !onHead && !onBody(s, x, y)) {
+            return -1;
+        }
         return pick(s, found);
+    }
+
+    // The finger lies within the figure's outline on screen (its fitted capsules, EDGE_DP wider); without a fitted body
+    // the distance to the bones alone counts.
+    private boolean onBody(NpcScreen s, float x, float y) {
+        return body == null || body.capsules.isEmpty() || within(s, body.capsules, x, y);
+    }
+
+    private boolean within(NpcScreen s, List<NpcBody.Capsule> capsules, float x, float y) {
+        for (NpcBody.Capsule capsule : capsules) {
+            double[] ends = new double[6];
+            NpcBody.point(s.world, capsule.nodeA, capsule.localA, ends, 0);
+            NpcBody.point(s.world, capsule.nodeB, capsule.localB, ends, 3);
+            float[] a = s.screen(ends[0], ends[1], ends[2]);
+            float[] b = s.screen(ends[3], ends[4], ends[5]);
+            double vx = b[0] - a[0];
+            double vy = b[1] - a[1];
+            double l2 = vx * vx + vy * vy;
+            double t = l2 < 1e-6 ? 0 : Math.max(0, Math.min(1, ((x - a[0]) * vx + (y - a[1]) * vy) / l2));
+            double radius = capsule.radius / s.unitsPerPixel(a[2] + t * (b[2] - a[2]));
+            if (Math.hypot(a[0] + t * vx - x, a[1] + t * vy - y) <= radius + edgePx) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // How far behind the nearest candidate (in the figure's units, a share of the trunk's length) a part still counts as
@@ -494,7 +510,7 @@ final class NpcPoseGestures {
         several = !fingers.isEmpty();
         fingers.put(id, finger);
         if (finger.node >= 0) {
-            if (pinch != null || twist != null) {
+            if (twist != null) {
                 finger.ignored = true;
                 return;
             }
@@ -504,26 +520,6 @@ final class NpcPoseGestures {
                     return;
                 }
             }
-            return;
-        }
-        List<Finger> air = new ArrayList<>();
-        boolean onPart = false;
-        for (Finger other : fingers.values()) {
-            if (other.ignored) {
-                continue;
-            }
-            if (other.node >= 0) {
-                onPart = true;
-            } else {
-                air.add(other);
-            }
-        }
-        if (onPart || pinch != null) {
-            finger.ignored = true;
-            return;
-        }
-        if (air.size() == 2) {
-            startPinch(air.get(0), air.get(1));
         }
     }
 
@@ -560,42 +556,6 @@ final class NpcPoseGestures {
         actions.twist(a.node, b.node, -Math.toDegrees(turn), spread, s.towardsViewer(at[0], at[1], at[2]));
     }
 
-    private void startPinch(Finger a, Finger b) {
-        NpcScreen s = screen;
-        if (s == null) {
-            return;
-        }
-        double vx = b.x - a.x;
-        double vy = b.y - a.y;
-        double length = vx * vx + vy * vy;
-        if (length < 1) {
-            return;
-        }
-        float midX = (a.x + b.x) / 2;
-        float midY = (a.y + b.y) / 2;
-        List<double[]> found = new ArrayList<>();
-        for (int n = 0; n < rig.nodeCount(); n++) {
-            if (!grabbable[n]) {
-                continue;
-            }
-            float[] p = s.node(n);
-            double t = ((p[0] - a.x) * vx + (p[1] - a.y) * vy) / length;
-            double off = Math.hypot(a.x + t * vx - p[0], a.y + t * vy - p[1]);
-            if (t > 0.1 && t < 0.9 && off < hitPx && !hidden(s, n, p[0], p[1], p[2])) {
-                found.add(new double[] {n, Math.hypot(p[0] - midX, p[1] - midY), p[2]});
-            }
-        }
-        int best = pick(s, found);
-        if (best < 0) {
-            actions.hint("Put a body part between your two fingers to pull it nearer or push it away");
-            return;
-        }
-        float[] at = s.node(best);
-        pinch = new Pinch(a.id, b.id, best, Math.sqrt(length), midX, midY, at);
-        double[] target = s.glb(at[0], at[1], at[2]);
-        actions.grab(PINCH_FINGER, best, target);
-    }
-
     void move(int id, float x, float y, long ms) {
         Finger finger = fingers.get(id);
         if (finger == null) {
@@ -612,18 +572,6 @@ final class NpcPoseGestures {
         }
         if (twist != null && (id == twist.a || id == twist.b)) {
             moveTwist();
-            return;
-        }
-        if (pinch != null && (id == pinch.a || id == pinch.b)) {
-            Finger a = fingers.get(pinch.a);
-            Finger b = fingers.get(pinch.b);
-            double spread = Math.hypot(b.x - a.x, b.y - a.y);
-            float midX = (a.x + b.x) / 2;
-            float midY = (a.y + b.y) / 2;
-            double[] point = s.glb(pinch.nodeX + midX - pinch.midX, pinch.nodeY + midY - pinch.midY, pinch.depth);
-            double pull = (spread / pinch.spread - 1) * DEPTH_PIXELS * s.unitsPerPixel(pinch.depth);
-            double[] toward = s.towardsViewer(pinch.nodeX, pinch.nodeY, pinch.depth);
-            actions.drag(PINCH_FINGER, new double[] {point[0] + toward[0] * pull, point[1] + toward[1] * pull, point[2] + toward[2] * pull});
             return;
         }
         if (finger.node < 0 || !finger.moved) {
@@ -660,15 +608,6 @@ final class NpcPoseGestures {
             twist = null;
             return;
         }
-        if (pinch != null && (id == pinch.a || id == pinch.b)) {
-            actions.release(PINCH_FINGER);
-            Finger other = fingers.get(id == pinch.a ? pinch.b : pinch.a);
-            if (other != null) {
-                other.ignored = true;
-            }
-            pinch = null;
-            return;
-        }
         if (finger.grabbing) {
             actions.release(id);
         } else if (finger.node < 0 && !finger.ignored && !finger.moved && fingers.isEmpty()) {
@@ -682,14 +621,10 @@ final class NpcPoseGestures {
                 actions.release(finger.id);
             }
         }
-        if (pinch != null) {
-            actions.release(PINCH_FINGER);
-        }
         if (twist != null) {
             actions.twistEnd();
         }
         fingers.clear();
-        pinch = null;
         twist = null;
     }
 

@@ -72,6 +72,8 @@ final class NpcBody {
     }
 
     final List<Capsule> capsules;
+    // The head's outline for touches only (NpcPoseGestures), measured on all its skin and hair; it never collides.
+    List<Capsule> touchHead = new java.util.ArrayList<>();
     final List<Pair> pairs;
     // Scratch for overlap (one thread: the animator's).
     private final double[] st = new double[2];

@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Locale;
 
 // The user's NPC controls, their pure parts: the frame the controls see (NpcScreen), the finger rules of Pose mode
-// (NpcPoseGestures: drag on a part, two parts, same limb, one on and one off, pinch for depth, long press to lock, the
+// (NpcPoseGestures: drag on a part, two parts, same limb, one on and one off, nothing in the air, long press to lock, the
 // hit radius), the animator's drags (full-body IK with locks, the body never turning, Reset and Undo), Riley, and source
 // checks for the overlay, the prompt bar's route and the icons.
 public final class NpcControlsCheck {
@@ -196,18 +196,15 @@ public final class NpcControlsCheck {
         log.calls.clear();
         g.down(0, wrist[0] - 100, wrist[1], 4000);
         g.down(1, wrist[0] + 100, wrist[1], 4010);
-        expect("pinch: the part between the air fingers", "[grab 1000 4]", log.calls.toString());
         g.move(1, wrist[0] + 200, wrist[1], 4050);
-        expect("pinch: spreading 1.5 times pulls 0.2 towards the viewer, the middle moved 0.1 right", "-0.100 0.200",
-            String.format(Locale.ROOT, "%.3f %.3f", log.last[0], log.last[2]));
         g.up(0, 4100);
-        expect("pinch: ends when a finger lifts", "release 1000", log.calls.get(log.calls.size() - 1));
+        expect("two fingers in the air round a part: nothing moves", "[]", log.calls.toString());
         g.up(1, 4110);
 
         log.calls.clear();
         g.down(0, 50, 950, 5000);
         g.down(1, 150, 950, 5010);
-        expect("pinch: nothing between the fingers only gives a hint", "[hint]", log.calls.toString());
+        expect("two fingers in empty air: nothing", "[]", log.calls.toString());
         g.up(0, 5050);
         g.up(1, 5060);
     }
@@ -317,7 +314,8 @@ public final class NpcControlsCheck {
         log.calls.clear();
         g.down(0, nearElbow[0] - 100, nearElbow[1], 100);
         g.down(1, nearElbow[0] + 100, nearElbow[1], 110);
-        expect("side view: a pinch takes the near elbow, not the hidden far one", "[grab 1000 7]", log.calls.toString());
+        g.move(1, nearElbow[0] + 180, nearElbow[1], 130);
+        expect("side view: two fingers in the air round the elbow do nothing", "[]", log.calls.toString());
         g.up(0, 150);
         g.up(1, 160);
     }

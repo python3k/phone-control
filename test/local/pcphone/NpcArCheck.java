@@ -16,7 +16,7 @@ import java.util.Locale;
 // against MeshFit and FigureMesh), the AR maths (ArNpcMath: glTF to world, look-at camera from the eyes), the step per
 // AR frame (ArNpcMotion), the pose controls' frame under the camera's perspective (NpcScreen: round trip, a plane facing
 // the camera, the ray to the camera, scale at depth) and Pose mode's fingers on it (NpcPoseGestures), Riley as an AR
-// actor (drag, pinch towards the camera, look at the phone, the step's cost on this JVM), and source checks for the
+// actor (drag, look at the phone, the step's cost on this JVM), and source checks for the
 // shared renderer, the controls, the edit row, the prompt tag, the commands and the client.
 public final class NpcArCheck {
 
@@ -273,14 +273,9 @@ public final class NpcArCheck {
         float[] elbow = s.node(3);
         g.down(1, elbow[0] - 160, elbow[1], 100);
         g.down(2, elbow[0] + 160, elbow[1], 100);
-        expect("AR pinch: two fingers in the air around the elbow grab it", true, !log.calls.isEmpty() && log.calls.get(0).startsWith("grab " + NpcPoseGestures.PINCH_FINGER + " 3"));
         g.move(1, elbow[0] - 260, elbow[1], 130);
         g.move(2, elbow[0] + 260, elbow[1], 130);
-        double[] pulled = log.last;
-        double[] e0 = MeshLive.apply(glbToWorld, NpcIk.position(s.world, 3)[0], NpcIk.position(s.world, 3)[1], NpcIk.position(s.world, 3)[2]);
-        double[] e1 = MeshLive.apply(glbToWorld, pulled[0], pulled[1], pulled[2]);
-        expect("AR pinch: spreading pulls the part towards the camera", true, Math.sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2])
-            < Math.sqrt(e0[0] * e0[0] + e0[1] * e0[1] + e0[2] * e0[2]) - 0.05);
+        expect("AR: two fingers in the air around the elbow move nothing", true, log.calls.isEmpty());
         g.up(1, 160);
         g.up(2, 160);
         log.calls.clear();

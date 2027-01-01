@@ -105,7 +105,31 @@ final class NpcBodyFit {
                 at(world, roles.foot[s]), 0.2, 0.8, false);
             free(capsules, rig, world, points, NpcBody.FOOT, s, roles.foot[s], null);
         }
-        return new NpcBody(capsules, pairs(rig, capsules, world));
+        NpcBody fitted = new NpcBody(capsules, pairs(rig, capsules, world));
+        fitted.touchHead = touchHead(rig, world, roles, positions, vertexPart);
+        return fitted;
+    }
+
+    // The head as it is touched: all it carries above its joint, whichever mesh that is in (a head of its own, hair).
+    private static List<NpcBody.Capsule> touchHead(GlbRig rig, float[] world, NpcRoles roles, float[] positions, int[] vertexPart) {
+        int head = key(NpcBody.HEAD, -1);
+        double[] joint = at(world, roles.head);
+        double[] axis = NpcIk.minus(joint, at(world, roles.neck));
+        List<List<double[]>> points = new ArrayList<>();
+        for (int k = 0; k <= head; k++) {
+            points.add(new ArrayList<double[]>());
+        }
+        for (int v = 0; v < vertexPart.length; v++) {
+            if (vertexPart[v] == head) {
+                double[] p = {positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]};
+                if (NpcIk.dot(NpcIk.minus(p, joint), axis) > 0) {
+                    points.get(head).add(p);
+                }
+            }
+        }
+        List<NpcBody.Capsule> out = new ArrayList<>();
+        free(out, rig, world, points, NpcBody.HEAD, -1, roles.head, axis);
+        return out;
     }
 
     // The first spine node at CHEST_FROM or more of the way from the hips to the neck (the last one at most).
