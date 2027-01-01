@@ -117,6 +117,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
     private final NpcPose shown;
     private final boolean[] locked;
     private NpcLimits limits;
+    private final NpcRoles roles;
     // The body keeps out of itself for the layers (NpcCollisions; none until a body is fitted), and a hip brings the knee
     // and lower spine along (NpcCouplings). movable: the bones the layers drive this frame.
     private NpcCollisions collisions;
@@ -195,6 +196,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
         hands = new NpcHandPoses(rig);
         twistBend = new NpcTwistBend(rig);
         NpcRoles roles = NpcRoles.of(rig);
+        this.roles = roles;
         headChain = headChain(roles);
         eyes = present(roles.eye);
         arms[0] = arm(roles, NpcRoles.LEFT);
@@ -797,7 +799,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
     private void solveGrabs(NpcPose pose, float[] world) {
         boolean collide = collisions != null && markMovable();
         for (Grab grab : grabs.values()) {
-            grab.aim = collide ? collisions.outside(pose, grab.target, collisions.partOf(grab.node)) : grab.target;
+            grab.aim = collide ? collisions.outside(pose, reachable(pose, world, grab), collisions.partOf(grab.node)) : grab.target;
         }
         double before = Double.MAX_VALUE;
         for (int phase = 0; phase < 2; phase++) {
@@ -845,6 +847,28 @@ final class NpcAnimator implements NpcPlayer.Driver {
                 hold(n, pose.rotation(n));
             }
         }
+    }
+
+    // A dragged knee stays at the thigh's length from its hip: a target nearer to the hip than that (the finger crossing
+    // the belly) is first taken out to that length, in its own direction. Pushed out of the body from where it was, it
+    // came out beside the hip and the leg swung sideways and stuck there.
+    private double[] reachable(NpcPose pose, float[] world, Grab grab) {
+        for (int side = 0; side < 2; side++) {
+            if (roles.shin[side] != grab.node || roles.thigh[side] < 0) {
+                continue;
+            }
+            rig.worldsAlong(pose, grab.node, world);
+            double[] hip = NpcIk.position(world, roles.thigh[side]);
+            double length = NpcIk.length(NpcIk.minus(NpcIk.position(world, grab.node), hip));
+            double[] way = NpcIk.minus(grab.target, hip);
+            double distance = NpcIk.length(way);
+            if (distance < 1e-6 || distance >= length) {
+                return grab.target;
+            }
+            double k = length / distance;
+            return new double[] {hip[0] + way[0] * k, hip[1] + way[1] * k, hip[2] + way[2] * k};
+        }
+        return grab.target;
     }
 
     // The bone shares the turn of a lead bone (the shoulder girdle with the upper arm) that this grab turns itself.

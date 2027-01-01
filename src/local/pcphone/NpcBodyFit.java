@@ -30,7 +30,7 @@ final class NpcBodyFit {
     static final double MAX_TRIM = 0.6;
     static final int MIN_VERTICES = 8;
     // The hip flexion a thigh must clear the trunk at (the hamstring rule's cap).
-    static final double FLEX_CLEAR_DEG = 125;
+    static final double FLEX_CLEAR_DEG = NpcJointRanges.HAMSTRING_CAP;
 
     private static final int EXCLUDED = -2;
 

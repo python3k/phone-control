@@ -12,6 +12,10 @@ final class NpcCollisions {
 
     // Overlap allowed between two capsules (glTF units, ~1 cm on a human): touching stays possible, no jitter.
     static final double TOLERANCE = 0.01;
+    // A leg pressed to the trunk, to an arm that is not being moved, or folded on itself: soft parts and cloth give (a skirt makes the thigh's
+    // capsule far thicker than the thigh), by this share of the thinner part's radius (at least TOLERANCE), so the legs
+    // can fold up completely.
+    static final double SOFT_SHARE = 0.9;
     static final int SWEEPS = 3;
     // A push goes this much past the tolerance, so a few sweeps settle it (glTF units).
     static final double SLACK = 0.003;
@@ -45,6 +49,30 @@ final class NpcCollisions {
         this.limits = limits;
     }
 
+    // How deep this pair may overlap: TOLERANCE, more where a leg meets the trunk or another part of itself.
+    double tolerance(NpcBody.Pair pair) {
+        NpcBody.Capsule a = body.capsules.get(pair.a);
+        NpcBody.Capsule b = body.capsules.get(pair.b);
+        boolean soft = (leg(a) && b.trunk()) || (leg(b) && a.trunk()) || (leg(a) && leg(b) && a.side == b.side);
+        // The pelvis's capsule can be a mere line (its skin is shared with the thighs): there the leg's own radius counts.
+        double thinner = a.role == NpcBody.PELVIS ? b.radius : b.role == NpcBody.PELVIS ? a.radius : Math.min(a.radius, b.radius);
+        return soft ? Math.max(TOLERANCE, SOFT_SHARE * thinner) : TOLERANCE;
+    }
+
+    // A leg moved against an arm that hangs still (the clip holds it): the arm cannot give way, so the contact gives as
+    // for the trunk, or the hanging arm would stop the leg half way; 0 for any other pair. An arm that is moved itself
+    // stays out of the leg.
+    private double stillArm(NpcBody.Pair pair) {
+        NpcBody.Capsule a = body.capsules.get(pair.a);
+        NpcBody.Capsule b = body.capsules.get(pair.b);
+        boolean still = (leg(a) && arm(b.role) && !moving[pair.b]) || (leg(b) && arm(a.role) && !moving[pair.a]);
+        return still ? SOFT_SHARE * Math.min(a.radius, b.radius) : 0;
+    }
+
+    private static boolean leg(NpcBody.Capsule c) {
+        return c.role == NpcBody.THIGH || c.role == NpcBody.SHIN || c.role == NpcBody.FOOT;
+    }
+
     // Something takes bones over in this pose: every pair may stay as deep in contact as it is now, no deeper.
     void start(NpcPose pose) {
         if (body.empty()) {
@@ -53,7 +81,7 @@ final class NpcCollisions {
         rig.worlds(pose, world);
         body.place(world, ends);
         for (int p = 0; p < body.pairs.size(); p++) {
-            allowed.start(p, Math.max(0, body.overlap(body.pairs.get(p), ends, null) - TOLERANCE), 0, 0);
+            allowed.start(p, Math.max(0, body.overlap(body.pairs.get(p), ends, null) - tolerance(body.pairs.get(p))), 0, 0);
         }
     }
 
@@ -66,7 +94,7 @@ final class NpcCollisions {
         body.place(world, ends);
         double worst = 0;
         for (int p = 0; p < body.pairs.size(); p++) {
-            worst = Math.max(worst, body.overlap(body.pairs.get(p), ends, null) - TOLERANCE - allowed.allowed(p, NpcSoftBounds.SWING));
+            worst = Math.max(worst, body.overlap(body.pairs.get(p), ends, null) - tolerance(body.pairs.get(p)) - allowed.allowed(p, NpcSoftBounds.SWING));
         }
         return worst;
     }
@@ -117,7 +145,7 @@ final class NpcCollisions {
                 if ((!moving[pair.a] && !moving[pair.b]) || apart(pair)) {
                     continue;
                 }
-                double excess = body.overlap(pair, ends, contact) - TOLERANCE - allowed.allowed(p, NpcSoftBounds.SWING);
+                double excess = body.overlap(pair, ends, contact) - Math.max(tolerance(pair), stillArm(pair)) - allowed.allowed(p, NpcSoftBounds.SWING);
                 if (excess <= 0) {
                     continue;
                 }
@@ -200,7 +228,7 @@ final class NpcCollisions {
         rig.worlds(pose, world);
         body.place(world, ends);
         for (int p = 0; p < body.pairs.size(); p++) {
-            allowed.settle(p, NpcSoftBounds.SWING, body.overlap(body.pairs.get(p), ends, null) - TOLERANCE);
+            allowed.settle(p, NpcSoftBounds.SWING, body.overlap(body.pairs.get(p), ends, null) - tolerance(body.pairs.get(p)));
         }
     }
 
@@ -292,7 +320,7 @@ final class NpcCollisions {
                     continue;
                 }
                 double d = NpcBody.toSegment(p, ends, other * 6, st);
-                double need = body.capsules.get(other).radius + reach - TOLERANCE;
+                double need = body.capsules.get(other).radius + reach - tolerance(pair);
                 if (d >= need) {
                     continue;
                 }

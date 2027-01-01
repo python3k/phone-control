@@ -30,11 +30,12 @@ final class NpcJointRanges {
     static final double[][] THUMB_FLEXION = {{-10, 30}, {0, 55}, {-10, 80}};
     static final double[] THUMB_ABDUCTION = {-10, 45};
     // Hip: ball (cone + twist spread over the thigh's twist bones); + internal rotation.
-    static final double[] HIP_FLEXION = {-20, 125};
+    // Passive ends (user, 2027-01-01): a tucked squat, the thigh pressed to the belly and the calf to the thigh.
+    static final double[] HIP_FLEXION = {-20, 145};
     static final double[] HIP_ABDUCTION = {-30, 45};
     static final double[] HIP_ROTATION = {-45, 45};
     // Knee: hinge.
-    static final double[] KNEE_FLEXION = {-2, 142};
+    static final double[] KNEE_FLEXION = {-2, 160};
     // Ankle: ball (cone of dorsi/plantar flexion and inversion/eversion, twist about the shin: + toes out).
     static final double[] ANKLE_DORSIFLEXION = {-62, 20};
     static final double[] ANKLE_INVERSION = {-15, 35};
@@ -65,5 +66,5 @@ final class NpcJointRanges {
     // The hamstrings: hip flexion allowed = min(HAMSTRING_CAP, HAMSTRING_BASE + HAMSTRING_PER_KNEE * knee flexion).
     static final double HAMSTRING_BASE = 80;
     static final double HAMSTRING_PER_KNEE = 0.4;
-    static final double HAMSTRING_CAP = 125;
+    static final double HAMSTRING_CAP = 145;
 }
