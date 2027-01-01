@@ -248,6 +248,8 @@ final class NpcContacts {
                 if (floored && body != null) {
                     rig.worlds(pose, world);
                     heels(floor, body, ends, axes);
+                    // The limbs follow a raised heel first: only what they then still miss moves the body.
+                    limbs(pose, limits, locked, axes);
                 }
                 rig.worlds(pose, world);
                 correctRoot(pose, hips, axes);
