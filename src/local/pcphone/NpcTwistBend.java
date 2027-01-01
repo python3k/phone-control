@@ -16,6 +16,9 @@ import java.util.Map;
 // gestures' arithmetic. Plain Java.
 final class NpcTwistBend {
 
+    private static final int BEND_ROUNDS = 8;
+    private static final double CLOSE_DEG = 0.5;
+
     // Degrees of bend per halving of the fingers' distance.
     static final double BEND_GAIN_DEG = 90;
 
@@ -97,33 +100,39 @@ final class NpcTwistBend {
         if (a == null || b == null) {
             return;
         }
-        double[] axis = NpcTestMotion.unit(NpcTestMotion.cross(a, b));
-        if (axis != null && now > 2) {
-            pose.turnInWorld(middle, axis, Math.toRadians(Math.max(-now, degrees)));
-            limits.clamp(pose, middle);
-            return;
-        }
-        if (degrees <= 0) {
-            return;
-        }
-        double[] lateral = NpcTestMotion.unit(NpcTestMotion.cross(a, front));
-        if (lateral == null) {
-            return;
-        }
+        // The plane the limb bends in now, and for bending also both ways about its side: at rest a limb may be bent a
+        // little beside its joint's own hinge (the arm's carrying angle), and a turn in that plane is then taken away by
+        // the limits, wholly or in part. The way that comes nearest to the bend asked for wins, the present plane first.
+        double want = Math.max(0, now + degrees);
+        double[] plane = now > 2 ? NpcTestMotion.unit(NpcTestMotion.cross(a, b)) : null;
+        double[] lateral = degrees > 0 ? NpcTestMotion.unit(NpcTestMotion.cross(a, front)) : null;
         float[] before = {pose.r[middle * 4], pose.r[middle * 4 + 1], pose.r[middle * 4 + 2], pose.r[middle * 4 + 3]};
-        double best = -1;
         float[] chosen = before.clone();
-        for (double sign : new double[] {1, -1}) {
+        double least = Double.MAX_VALUE;
+        for (double[] axis : new double[][] {plane, lateral, lateral == null ? null : NpcRestFrame.scale(lateral, -1)}) {
+            if (axis == null || least < CLOSE_DEG) {
+                continue;
+            }
             System.arraycopy(before, 0, pose.r, middle * 4, 4);
-            pose.turnInWorld(middle, NpcRestFrame.scale(lateral, sign), Math.toRadians(degrees));
-            limits.clamp(pose, middle);
-            double got = bendOf(pose, upper, middle, end);
-            if (got > best) {
-                best = got;
+            double off = Math.abs(want - turnedTo(pose, upper, middle, end, axis, want, limits));
+            if (off < least - CLOSE_DEG) {
+                least = off;
                 System.arraycopy(pose.r, middle * 4, chosen, 0, 4);
             }
         }
         System.arraycopy(chosen, 0, pose.r, middle * 4, 4);
+    }
+
+    // Bends about the axis, then on in the plane the limits left it in, until the bend is want; the bend it came to.
+    private double turnedTo(NpcPose pose, int upper, int middle, int end, double[] axis, double want, NpcLimits limits) {
+        double now = bendOf(pose, upper, middle, end);
+        for (int round = 0; round < BEND_ROUNDS && axis != null && Math.abs(want - now) > CLOSE_DEG; round++) {
+            pose.turnInWorld(middle, axis, Math.toRadians(want - now));
+            limits.clamp(pose, middle);
+            now = bendOf(pose, upper, middle, end);
+            axis = NpcTestMotion.unit(NpcTestMotion.cross(direction(pose, upper, middle), direction(pose, middle, end)));
+        }
+        return now;
     }
 
     private double bendOf(NpcPose pose, int upper, int middle, int end) {

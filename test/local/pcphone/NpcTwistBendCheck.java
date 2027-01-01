@@ -12,7 +12,7 @@ import java.util.Locale;
 // head or the torso about its own axis; one undo step per gesture. On a skeleton made in code and, when present, a real figure.
 public final class NpcTwistBendCheck {
 
-    private static final Path FIGURE = NpcTestFigure.file("smile");
+    private static final Path FIGURE = NpcTestFigure.file("latest");
     private static final double[] VIEWER = {0, 0, 1};
 
     private static int checks;
@@ -92,6 +92,27 @@ public final class NpcTwistBendCheck {
         report(String.format(Locale.ROOT, "%s: arm fingers closer by half: the elbow from %.0f to %.0f deg; 1.5 times apart: %.0f deg", who, elbowRest, elbowBent,
             elbowStraighter));
         expect(who + ": fingers closer bend the elbow", true, elbowBent > elbowRest + 60);
+        // Each elbow and knee follows the fingers, whichever side its limb is a little bent to at rest (the right arm did
+        // not bend at all, the left one half: 2027-01-01).
+        int[][] limbs = {{roles.upperArm[0], roles.forearm[0], roles.hand[0]}, {roles.upperArm[1], roles.forearm[1], roles.hand[1]},
+            {roles.thigh[0], roles.shin[0], roles.foot[0]}, {roles.thigh[1], roles.shin[1], roles.foot[1]}};
+        for (int[] limb : limbs) {
+            NpcAnimator p = animator(rig);
+            p.limits(NpcProfile.limits(rig, null));
+            double first = bend(world(p), limb[0], limb[1], limb[2]);
+            double last = first;
+            double biggest = 0;
+            for (int i = 1; i <= 25; i++) {
+                p.twist(limb[1], limb[2], 0, 1 - 0.02 * i, VIEWER);
+                double now = bend(world(p), limb[0], limb[1], limb[2]);
+                biggest = Math.max(biggest, Math.abs(now - last));
+                last = now;
+            }
+            p.twistEnd();
+            report(String.format(Locale.ROOT, "%s: pinched to half, %s bends from %.0f to %.0f deg, %.1f deg a step at most", who, rig.names[limb[1]], first, last, biggest));
+            expect(who + ": pinched, " + rig.names[limb[1]] + " bends", true, last > first + 80);
+            expect(who + ": pinched, " + rig.names[limb[1]] + " does not jump", true, biggest < 8);
+        }
         expect(who + ": fingers apart straighten it", true, elbowStraighter < elbowRest + 1);
         expect(who + ": one undo step for the gesture", true, a.run("undo").ok);
         expect(who + ": undone", true, Math.abs(bend(world(a), upper, fore, hand) - elbowRest) < 1);
