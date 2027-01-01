@@ -65,6 +65,7 @@ public final class NpcCollisionCheck {
         limbAlone();
             shoulders();
             airTouches();
+            armsFold();
         }
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
@@ -606,6 +607,77 @@ public final class NpcCollisionCheck {
             }
             expect("touch at " + k + ": every joint in view can be taken", true, all);
         }
+    }
+
+    // A straight arm folds again when its hand comes nearer, and a hand dragged from the front over a raised leg passes
+    // in front of it, without jumping (user, 2027-01-01).
+    private static void armsFold() {
+        for (String s : new String[] {"L", "R"}) {
+            double x = s.equals("L") ? 1 : -1;
+            NpcAnimator a = animator(true, false);
+            steps(a, 3);
+            double[] shoulder = at(a.shown(), "upperarm01." + s);
+            drag(a, "wrist." + s, new double[] {shoulder[0] + x * 0.05, shoulder[1] - 0.05, shoulder[2] + 0.6}, 60);
+            double straight = elbow(a, s);
+            shoulder = at(a.shown(), "upperarm01." + s);
+            double[] near = {shoulder[0] + x * 0.03, shoulder[1] - 0.05, shoulder[2] + 0.17};
+            drag(a, "wrist." + s, near, 60);
+            double miss = NpcIk.length(NpcIk.minus(at(a.shown(), "wrist." + s), near));
+            System.out.println(String.format(Locale.ROOT, "arm %s: stretched, elbow %.0f deg; brought back, elbow %.0f deg, misses by %.1f cm", s, straight, elbow(a, s), miss * 100));
+            expect("arm " + s + ": stretched it is straight", true, straight < 15);
+            expect("arm " + s + ": brought back the elbow folds", true, elbow(a, s) > 50 && miss < 0.01);
+
+            NpcAnimator quick = animator(true, false);
+            steps(quick, 3);
+            double[] from = at(quick.shown(), "wrist." + s);
+            double lag = 0;
+            quick.grab(0, rig.node("wrist." + s), from);
+            for (int i = 1; i <= 12; i++) {
+                double[] to = {from[0] + x * 0.015 * i, from[1] + 0.02 * i, from[2] + 0.005 * i};
+                quick.drag(0, to);
+                quick.step(1 / 60.0);
+                lag = Math.max(lag, NpcIk.length(NpcIk.minus(at(quick.shown(), "wrist." + s), to)));
+            }
+            System.out.println(String.format(Locale.ROOT, "hand %s swiped 30 cm in 0.2 s: at most %.1f cm behind", s, lag * 100));
+            expect("hand " + s + " swiped quickly stays under the finger", true, lag < 0.04);
+
+            NpcAnimator k = animator(true, false);
+            steps(k, 3);
+            double[] knee = at(k.shown(), "lowerleg01." + s);
+            drag(k, "lowerleg01." + s, new double[] {knee[0], knee[1] + 0.3, knee[2] + 0.02}, 60);
+            knee = at(k.shown(), "lowerleg01." + s);
+            double[] foot = at(k.shown(), "foot." + s);
+            double[] w = at(k.shown(), "wrist." + s);
+            double[] goal = {knee[0] * 0.8 + foot[0] * 0.2, knee[1] * 0.8 + foot[1] * 0.2, w[2]};
+            double leg = knee[2] * 0.8 + foot[2] * 0.2;
+            k.grab(0, rig.node("wrist." + s), w);
+            k.seenFrom(0, new double[] {0, 0, 1});
+            double[] last = w;
+            double biggest = 0;
+            for (int i = 1; i <= 110; i++) {
+                double m = Math.min(1, i / 70.0);
+                k.drag(0, new double[] {w[0] + (goal[0] - w[0]) * m, w[1] + (goal[1] - w[1]) * m, w[2]});
+                k.step(1 / 30.0);
+                double[] now = at(k.shown(), "wrist." + s);
+                biggest = Math.max(biggest, NpcIk.length(NpcIk.minus(now, last)));
+                last = now;
+            }
+            k.release(0);
+            steps(k, 5);
+            double[] after = at(k.shown(), "wrist." + s);
+            System.out.println(String.format(Locale.ROOT, "hand %s over the shin: %.1f cm in front of the bone, biggest step %.1f cm, after letting go %.1f cm", s,
+                (last[2] - leg) * 100, biggest * 100, NpcIk.length(NpcIk.minus(after, last)) * 100));
+            expect("hand " + s + " over the shin: it lies in front", true, last[2] > leg + 0.01);
+            expect("hand " + s + " over the shin: no jump (7 cm a frame)", true, biggest < 0.07);
+            expect("hand " + s + " over the shin: it stays when let go", true, NpcIk.length(NpcIk.minus(after, last)) < 0.02);
+        }
+    }
+
+    private static double elbow(NpcAnimator a, String s) {
+        double[] e = at(a.shown(), "lowerarm01." + s);
+        double[] u = NpcIk.minus(e, at(a.shown(), "upperarm01." + s));
+        double[] v = NpcIk.minus(at(a.shown(), "wrist." + s), e);
+        return Math.toDegrees(Math.acos(Math.min(1, NpcIk.dot(u, v) / NpcIk.length(u) / NpcIk.length(v))));
     }
 
     private static double shoulderWidth(NpcAnimator a) {

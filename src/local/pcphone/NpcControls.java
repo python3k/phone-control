@@ -28,15 +28,16 @@ import android.widget.TextView;
 
 // The user's controls over an NPC, laid over whatever view draws it (Host: the full-screen view, or the selected
 // animated figure in the AR camera pane; mockup npc-controls.html, option N1_SIDE_RAIL, LAYOUT switches to N2 the bottom
-// toolbar): mode buttons Camera and Pose (the active one filled and named in the tag at the top left), Undo, Reset and
+// toolbar): the Pose button, on (filled, and named in the tag at the top left) or off, Undo, Reset and
 // Save pose, a prompt bar at the bottom that sends what the user types to the session that showed the figure as a typed turn
 // tagged "[npc] " ("[npc ar] " for the AR figure; or says no AI is connected), and the lock icons on locked body parts,
-// following them as the view turns. In Camera mode touches go to the view underneath (turn, tilt, zoom, pan; in AR the
-// pane's own placing, moving, pinching and turning); in Pose mode NpcPoseGestures reads them and the NPC's animator
-// moves the body. Every change goes through the animator and the npc commands (NpcAnimCommand.local), so the AI and the
+// following them as the view turns. With Pose off every touch goes to the view underneath (turn, tilt, zoom, pan; in AR the
+// pane's own placing, moving, pinching and turning); with Pose on the first finger decides: on the body NpcPoseGestures reads
+// the touch and the NPC's animator moves the body; in the air the full-screen view turns as ever (user, 2027-01-01; in
+// AR the phone itself is the camera, so there the air does nothing). Every change goes through the animator and the npc commands (NpcAnimCommand.local), so the AI and the
 // user steer one state and every client hears of it. Look says where the parts sit and which ones the view has itself:
 // the AR pane keeps its own Undo, Redo and Reset row, which acts on the pose in Pose mode (edit) and on the placement in
-// Camera mode, so the rail there has only Camera, Pose and Save, and a double tap in Camera mode stays the pane's taps.
+// Camera mode, so the rail there has only Pose and Save, and a double tap in Camera mode stays the pane's taps.
 final class NpcControls extends FrameLayout {
 
     enum Layout { SIDE_RAIL, BOTTOM_TOOLBAR }
@@ -66,6 +67,8 @@ final class NpcControls extends FrameLayout {
         final boolean editButtons;
         final boolean modeTag;
         final boolean doubleTapInCamera;
+        // With Pose on, a touch that begins in the air goes to the view underneath (its camera).
+        final boolean airIsCamera;
         final boolean barBackdrop;
         final float buttonDp;
         final float railEndDp;
@@ -73,11 +76,12 @@ final class NpcControls extends FrameLayout {
         final float barSideDp;
         final float toastBottomDp;
 
-        Look(boolean editButtons, boolean modeTag, boolean doubleTapInCamera, boolean barBackdrop, float buttonDp, float railEndDp,
+        Look(boolean editButtons, boolean modeTag, boolean doubleTapInCamera, boolean airIsCamera, boolean barBackdrop, float buttonDp, float railEndDp,
              float barBottomDp, float barSideDp, float toastBottomDp) {
             this.editButtons = editButtons;
             this.modeTag = modeTag;
             this.doubleTapInCamera = doubleTapInCamera;
+            this.airIsCamera = airIsCamera;
             this.barBackdrop = barBackdrop;
             this.buttonDp = buttonDp;
             this.railEndDp = railEndDp;
@@ -87,10 +91,10 @@ final class NpcControls extends FrameLayout {
         }
     }
 
-    static final Look VIEWER = new Look(true, true, true, true, BUTTON_DP, 8, 0, 0, 150);
+    static final Look VIEWER = new Look(true, true, true, true, true, BUTTON_DP, 8, 0, 0, 150);
     // The AR pane: the rail beside the pane's button column (12 + 44 + 12 dp from the edge), the prompt bar above its
     // Undo, Redo and Reset row (10 + 48 dp from the bottom) and clear of the column and the figure list on both sides.
-    static final Look AR = new Look(false, false, false, false, 44, 12 + 44 + 12, 10 + 48 + 8, 12 + 44 + 12, 130);
+    static final Look AR = new Look(false, false, false, false, false, 44, 12 + 44 + 12, 10 + 48 + 8, 12 + 44 + 12, 130);
 
     private final Host host;
     private final Look look;
@@ -101,7 +105,6 @@ final class NpcControls extends FrameLayout {
     private final EditText prompt;
     private final TextView toast;
     private final Marks marks;
-    private final Button camera;
     private final Button pose;
     private final Button resetButton;
     private final LinearLayout bar;
@@ -150,9 +153,7 @@ final class NpcControls extends FrameLayout {
         tag.setVisibility(look.modeTag ? View.VISIBLE : View.GONE);
 
         rail = new LinearLayout(context);
-        camera = new Button(context, GlyphView.Glyph.VIDEO_CAMERA, "Camera", () -> mode(false));
-        pose = new Button(context, GlyphView.Glyph.POSE, "Pose", () -> mode(true));
-        rail.addView(camera);
+        pose = new Button(context, GlyphView.Glyph.POSE, "Pose", () -> mode(!posing));
         rail.addView(pose);
         resetButton = new Button(context, GlyphView.Glyph.RESET, "Reset", this::reset);
         if (look.editButtons) {
@@ -165,7 +166,14 @@ final class NpcControls extends FrameLayout {
         doubleTaps = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onDoubleTap(MotionEvent event) {
-                reset();
+                if (posing && inAir(event)) {
+                    if (look.airIsCamera) {
+                        host.resetView();
+                        show(RESET_VIEW);
+                    }
+                } else {
+                    reset();
+                }
                 return true;
             }
         });
@@ -271,6 +279,11 @@ final class NpcControls extends FrameLayout {
         return super.dispatchTouchEvent(event);
     }
 
+    // The touch lies beside the body (NpcPoseGestures.hit); before the first drawing everything is air.
+    private boolean inAir(MotionEvent event) {
+        return gestures == null || gestures.hit(event.getX(), event.getY()) < 0;
+    }
+
     // Pose mode is on: Undo, Redo and Reset act on the pose.
     boolean posing() {
         return posing;
@@ -296,12 +309,12 @@ final class NpcControls extends FrameLayout {
             gestures.cancel();
         }
         posing = wantPose;
-        camera.on(!wantPose);
         pose.on(wantPose);
-        tag.setText(wantPose ? "Pose" : "Camera");
+        tag.setText("Pose");
+        tag.setVisibility(look.modeTag && wantPose ? View.VISIBLE : View.GONE);
         resetButton.setContentDescription(resetHint(wantPose));
-        tag.setTextColor(wantPose ? Color.BLACK : 0xFFEEEEEE);
-        tag.setBackground(round(wantPose ? POSE_ORANGE : 0xFF2A2A2A, px(12), 0));
+        tag.setTextColor(Color.BLACK);
+        tag.setBackground(round(POSE_ORANGE, px(12), 0));
         marks.invalidate();
         if (wantPose && host.animator() == null) {
             show("Still loading the 3D file");
@@ -389,6 +402,10 @@ final class NpcControls extends FrameLayout {
             gestures = new NpcPoseGestures(animator.rig, animator.body(), dp, new Moves(animator));
         }
         gestures.frame(host.screen());
+        // The first finger decides, until the last one lifts.
+        if (look.airIsCamera && event.getActionMasked() == MotionEvent.ACTION_DOWN && inAir(event)) {
+            return false;
+        }
         long now = SystemClock.uptimeMillis();
         int index = event.getActionIndex();
         switch (event.getActionMasked()) {

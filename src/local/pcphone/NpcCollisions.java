@@ -468,6 +468,57 @@ final class NpcCollisions {
         return p;
     }
 
+    // How far a part's target goes towards the viewer (unit direction) to lie on the front of the body parts it covers on
+    // screen (not the arms: two dragged hands would push each other ever further out); negative infinity when nothing of the body lies there.
+    double front(NpcPose pose, double[] target, double[] toward, int part) {
+        double far = Double.NEGATIVE_INFINITY;
+        if (body.empty() || part < 0) {
+            return far;
+        }
+        rig.worlds(pose, world);
+        body.place(world, ends);
+        double reach = body.capsules.get(part).radius;
+        for (NpcBody.Pair pair : body.pairs) {
+            int other = pair.a == part ? pair.b : pair.b == part ? pair.a : -1;
+            if (other < 0 || arm(body.capsules.get(other).role)) {
+                continue;
+            }
+            int o = other * 6;
+            double[] a = {ends[o], ends[o + 1], ends[o + 2]};
+            double[] b = {ends[o + 3], ends[o + 4], ends[o + 5]};
+            double need = body.capsules.get(other).radius + reach;
+            far = Math.max(far, Math.max(leaves(target, toward, a, need), leaves(target, toward, b, need)));
+            double[] axis = NpcIk.minus(b, a);
+            double l2 = NpcIk.dot(axis, axis);
+            if (l2 < 1e-12) {
+                continue;
+            }
+            double[] from = NpcIk.minus(target, a);
+            double s0 = NpcIk.dot(from, axis) / l2;
+            double s1 = NpcIk.dot(toward, axis) / l2;
+            double[] across = {from[0] - axis[0] * s0, from[1] - axis[1] * s0, from[2] - axis[2] * s0};
+            double[] way = {toward[0] - axis[0] * s1, toward[1] - axis[1] * s1, toward[2] - axis[2] * s1};
+            double qa = NpcIk.dot(way, way);
+            double qb = NpcIk.dot(across, way);
+            double root = qb * qb - qa * (NpcIk.dot(across, across) - need * need);
+            if (qa > 1e-9 && root > 0) {
+                double t = (-qb + Math.sqrt(root)) / qa;
+                if (s0 + t * s1 >= 0 && s0 + t * s1 <= 1) {
+                    far = Math.max(far, t);
+                }
+            }
+        }
+        return far;
+    }
+
+    // Where the line from p along the unit direction leaves the ball round c, or negative infinity when it misses it.
+    private static double leaves(double[] p, double[] along, double[] c, double radius) {
+        double[] from = NpcIk.minus(p, c);
+        double b = NpcIk.dot(from, along);
+        double root = b * b - NpcIk.dot(from, from) + radius * radius;
+        return root > 0 ? -b + Math.sqrt(root) : Double.NEGATIVE_INFINITY;
+    }
+
     // The capsule a grabbed or reaching node stands for: the part it carries the far end of (a hand, a foot) or, failing
     // that, the part it starts (the knee starts the shin); -1 for none.
     int partOf(int node) {

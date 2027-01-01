@@ -331,7 +331,8 @@ public final class NpcControlsCheck {
         a.step(0.016);
         double[] target = {0.0, 1.1, 0.25};
         expect("drag: grab the wrist", true, a.grab(0, 4, target));
-        for (int i = 0; i < 5; i++) {
+        // The finger took hold far from the wrist: the arm swings there, it does not jump (NpcAnimator.ARM_SPEED).
+        for (int i = 0; i < 60; i++) {
             a.step(0.016);
         }
         double[] hand = where(a, 4);
@@ -423,7 +424,10 @@ public final class NpcControlsCheck {
         expect("viewer: the controls lie over the live view", true, viewer.contains("new NpcControls(context, new NpcControls.Host()") && viewer.contains("live[0].frameListener = controls[0]::onFrame"));
         String controls = source("src/local/pcphone/NpcControls.java");
         expect("controls: the side rail now, one switch for the bottom toolbar", true, controls.contains("static final Layout LAYOUT = Layout.SIDE_RAIL;"));
-        expect("controls: Camera, Pose, Undo, Reset, Save", true, controls.contains("\"Camera\"") && controls.contains("\"Pose\"") && controls.contains("\"Undo\"")
+        expect("controls: one Pose button on or off, no Camera button", true, !controls.contains("\"Camera\"") && controls.contains("() -> mode(!posing)"));
+        expect("controls: with Pose on, a touch in the air goes to the view underneath", true, NpcControls.VIEWER.airIsCamera && !NpcControls.AR.airIsCamera
+            && controls.contains("if (look.airIsCamera && event.getActionMasked() == MotionEvent.ACTION_DOWN && inAir(event)) {\n            return false;"));
+        expect("controls: Pose, Undo, Reset, Save", true, controls.contains("\"Pose\"") && controls.contains("\"Undo\"")
             && controls.contains("\"Reset\"") && controls.contains("\"Save\""));
         expect("controls: through the npc commands", true, controls.contains("NpcAnimCommand.local(getContext(), host, line,"));
         expect("controls: no AI connected", true, controls.contains("\"No AI connected\""));

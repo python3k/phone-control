@@ -178,6 +178,63 @@ final class NpcIk {
         limits.clamp(pose, node);
     }
 
+    // A middle joint (elbow, knee) counts as nearly straight below this bend; its hinge is then found by trying.
+    private static final double NEARLY_STRAIGHT = Math.toRadians(25);
+    private static final double TRY_BEND = Math.toRadians(50);
+    private static final int TRY_AXES = 8;
+
+    // Bends or straightens the middle joint b until the end c is as far from the root joint a as the target: turning each
+    // joint towards the target alone never folds a straight limb again (user, 2027-01-01). A nearly straight limb folds
+    // the way its limits let it bend furthest.
+    static void fold(NpcPose pose, int a, int b, int c, double[] target, float[] world, NpcLimits limits) {
+        pose.rig.worldsAlong(pose, c, world);
+        double[] pa = position(world, a);
+        double[] pb = position(world, b);
+        double[] pc = position(world, c);
+        double upper = length(minus(pb, pa));
+        double lower = length(minus(pc, pb));
+        if (upper < 1e-9 || lower < 1e-9) {
+            return;
+        }
+        double want = Math.max(Math.abs(upper - lower) + 1e-4, Math.min(upper + lower - 1e-5, length(minus(target, pa))));
+        double wanted = Math.PI - Math.acos(clampUnit((upper * upper + lower * lower - want * want) / (2 * upper * lower)));
+        double now = bend(pa, pb, pc);
+        double[] plane = NpcTestMotion.unit(NpcTestMotion.cross(minus(pb, pa), minus(pc, pb)));
+        if (now < NEARLY_STRAIGHT) {
+            float[] before = {pose.r[b * 4], pose.r[b * 4 + 1], pose.r[b * 4 + 2], pose.r[b * 4 + 3]};
+            float[] chosen = before.clone();
+            double[] along = NpcTestMotion.unit(minus(pc, pb));
+            double[] side = NpcTestMotion.unit(NpcTestMotion.cross(along, Math.abs(along[1]) < 0.9 ? new double[] {0, 1, 0} : new double[] {1, 0, 0}));
+            double best = now;
+            for (int i = 0; i < TRY_AXES; i++) {
+                System.arraycopy(before, 0, pose.r, b * 4, 4);
+                pose.turnInWorld(b, NpcPose.rotate(NpcPose.axisAngle(along, 2 * Math.PI * i / TRY_AXES), side), TRY_BEND);
+                limits.clamp(pose, b);
+                pose.rig.worldsAlong(pose, c, world);
+                double[] end = position(world, c);
+                double got = bend(pa, pb, end);
+                if (got > best + 1e-6) {
+                    best = got;
+                    plane = NpcTestMotion.unit(NpcTestMotion.cross(minus(pb, pa), minus(end, pb)));
+                    System.arraycopy(pose.r, b * 4, chosen, 0, 4);
+                }
+            }
+            System.arraycopy(chosen, 0, pose.r, b * 4, 4);
+            now = best;
+        }
+        if (plane != null) {
+            pose.turnInWorld(b, plane, wanted - now);
+            limits.clamp(pose, b);
+        }
+    }
+
+    // How far the joint b is bent (0: straight), radians.
+    private static double bend(double[] a, double[] b, double[] c) {
+        double[] u = minus(b, a);
+        double[] v = minus(c, b);
+        return Math.acos(clampUnit(dot(u, v) / (length(u) * length(v))));
+    }
+
     private static double clampUnit(double x) {
         return Math.max(-1, Math.min(1, x));
     }

@@ -141,6 +141,15 @@ final class NpcAnimator implements NpcPlayer.Driver {
     // pass brings the part less than GRAB_STALL nearer.
     static final double GRAB_TOLERANCE = 0.005;
     static final double GRAB_STALL = 0.0005;
+    // How fast a dragged hand comes forward over the body (figure heights a second), so it slides and never jumps.
+    static final double DEPTH_SPEED = 0.8;
+    private double stepSeconds;
+    // The fastest a joint of a dragged arm turns (degrees a second): where the body leaves two ways round, the arm
+    // swings over to the other one instead of jumping there.
+    static final double ARM_SPEED = 180;
+    static final double TRUNK_SPEED = 60;
+    // A quick finger is followed as quickly: radians more for each figure height it moved.
+    static final double FINGER_LEAD = 6;
     // A figure counts as seen from the side when the line of sight runs this much (cosine) along her left-right axis.
     static final double SIDE_VIEW = 0.7;
     // The figure's height at rest (glTF units), for tolerances.
@@ -163,6 +172,10 @@ final class NpcAnimator implements NpcPlayer.Driver {
         double[] hand;
         // The direction to the viewer for a one-finger drag, or null (seenFrom).
         double[] toward;
+        // How far a dragged hand was brought towards the viewer to pass in front of the body.
+        double depth;
+        // How far the finger moved since the last frame.
+        double moved;
         // The target this frame: moved onto the body's surface when it lies inside (NpcCollisions.outside).
         double[] aim;
 
@@ -352,6 +365,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
 
     // One frame: the waiting commands, the fades, then the player (whose driver is this, for the layers).
     void step(double dt) {
+        stepSeconds = dt;
         if (collisions != null) {
             collisions.frame(shown, dt);
         }
@@ -475,6 +489,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
             // A limb that may not turn the back gets out of the way by itself, which takes it more sweeps.
             collisions.resolve(pose, movable, active, locked, grabs.isEmpty() || trunkHelps() ? NpcCollisions.SWEEPS : NpcCollisions.ALONE_SWEEPS, true);
         }
+        calmArms(pose, shown.r);
         if (correctives != null) {
             rig.worlds(pose, world);
             correctives.drive(pose, world);
@@ -523,6 +538,17 @@ final class NpcAnimator implements NpcPlayer.Driver {
                 active[n] = true;
             }
             any = true;
+        }
+        // A dragged arm goes round the other arm where that was put; it does not push it away.
+        for (Grab grab : grabs.values()) {
+            if (grab.arm < 0 || roles.upperArm[1 - grab.arm] < 0) {
+                continue;
+            }
+            for (int n = 0; n < movable.length; n++) {
+                if (!active[n] && (n == roles.upperArm[1 - grab.arm] || roles.descends(n, roles.upperArm[1 - grab.arm]))) {
+                    movable[n] = false;
+                }
+            }
         }
         // A limb dragged alone leaves the trunk alone here too: what it presses on does not turn the back (trunkGives).
         if (!grabs.isEmpty() && !trunkHelps()) {
@@ -857,7 +883,9 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
         Grab grab = grabs.get(finger);
         if (grab != null) {
-            grab.target = free.aboveFloor(plus(target, grab.offset));
+            double[] to = free.aboveFloor(plus(target, grab.offset));
+            grab.moved += NpcIk.length(NpcIk.minus(to, grab.target));
+            grab.target = to;
         }
     }
 
@@ -919,6 +947,9 @@ final class NpcAnimator implements NpcPlayer.Driver {
     private void solveGrabs(NpcPose pose, float[] world) {
         boolean collide = collisions != null && markMovable();
         for (Grab grab : grabs.values()) {
+            if (collide) {
+                bringForward(pose, grab);
+            }
             if (grab.shoulder >= 0) {
                 grab.aim = shoulderArc(pose, world, grab);
                 continue;
@@ -950,7 +981,14 @@ final class NpcAnimator implements NpcPlayer.Driver {
                 int g = -1;
                 for (Grab grab : grabs.values()) {
                     g++;
+                    boolean folds = grab.arm >= 0 && foldsElbow(grab);
+                    if (folds) {
+                        NpcIk.fold(pose, roles.upperArm[grab.arm], roles.forearm[grab.arm], grab.node, grab.aim, world, limits);
+                    }
                     for (int bone : grab.chain) {
+                        if (folds && bone != roles.upperArm[grab.arm] && roles.descends(bone, roles.upperArm[grab.arm])) {
+                            continue;
+                        }
                         if ((trunk[bone] && (phase == 0 || !gives[g])) || limits.fixed(bone) || follows(grab, bone)) {
                             continue;
                         }
@@ -1006,6 +1044,47 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
     }
 
+    // A dragged arm, and the back that helps it, turn no faster than ARM_SPEED and TRUNK_SPEED from the last frame shown;
+    // what is shown is what stays.
+    private void calmArms(NpcPose pose, float[] began) {
+        for (Grab grab : grabs.values()) {
+            for (int n : grab.chain) {
+                if (grab.arm < 0) {
+                    continue;
+                }
+                double most = trunk[n] ? Math.toRadians(TRUNK_SPEED) * stepSeconds
+                    : Math.toRadians(ARM_SPEED) * stepSeconds + FINGER_LEAD * grab.moved / height;
+                int i = n * 4;
+                double dot = Math.abs(began[i] * pose.r[i] + began[i + 1] * pose.r[i + 1] + began[i + 2] * pose.r[i + 2] + began[i + 3] * pose.r[i + 3]);
+                double turn = 2 * Math.acos(Math.min(1, dot));
+                if (turn > most) {
+                    NpcPose.slerp(began, i, pose.r, i, (float) (most / turn), pose.r, i);
+                }
+                hold(n, pose.rotation(n));
+            }
+            grab.moved = 0;
+        }
+    }
+
+    // A part below the elbow is dragged and the elbow is free: it folds by the distance (NpcIk.fold), the shoulder aims.
+    private boolean foldsElbow(Grab grab) {
+        int fore = roles.forearm[grab.arm];
+        return fore >= 0 && !locked[fore] && grab.node != fore && roles.descends(grab.node, fore) && !locked[roles.upperArm[grab.arm]];
+    }
+
+    // One finger moves a hand across the picture only. Dragged over the body it comes forward to lie on what the finger
+    // covers (a shin, the chest), and keeps that depth afterwards, so arms go round the legs from the front (user,
+    // 2027-01-01). It is never pushed back.
+    private void bringForward(NpcPose pose, Grab grab) {
+        if (grab.toward == null || grab.arm < 0 || arms[grab.arm] == null || grab.node != arms[grab.arm][2]) {
+            return;
+        }
+        double front = collisions.front(pose, grab.target, grab.toward, collisions.partOf(grab.node));
+        if (front > grab.depth) {
+            grab.depth = Math.min(front, grab.depth + DEPTH_SPEED * height * stepSeconds);
+        }
+    }
+
     // A dragged knee stays at the thigh's length from its hip, while one finger moves its target across the picture only,
     // at the depth it was grabbed: seen from the front the target then lies nearer to the hip than the knee can be. Such
     // a target is taken out along the pelvis's front to where the thigh reaches it, so the knee comes up in front of the
@@ -1042,6 +1121,10 @@ final class NpcAnimator implements NpcPlayer.Driver {
     // sight back to the plane it was grabbed in. Without this a camera a little above the figure turned an upward drag
     // into a push against the other leg, and the knee slipped under it and sank (user, 2027-01-01).
     private double[] sidePlane(NpcPose pose, Grab grab) {
+        if (grab.depth > 0) {
+            return new double[] {grab.target[0] + grab.toward[0] * grab.depth, grab.target[1] + grab.toward[1] * grab.depth,
+                grab.target[2] + grab.toward[2] * grab.depth};
+        }
         if (grab.toward == null || roles.hips < 0 || legSide(grab) < 0) {
             return grab.target;
         }

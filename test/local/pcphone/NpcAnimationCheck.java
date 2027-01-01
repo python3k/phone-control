@@ -380,7 +380,8 @@ public final class NpcAnimationCheck {
             && view.contains("turn.twistTo(angle, x, y") && !view.contains("ModelTurn.DOUBLE_TAP_ZOOM") && view.contains("turn.reset();"));
         String controls = source("src/local/pcphone/NpcControls.java");
         expect("Reset button and double tap are two triggers of one reset", true, controls.contains("\"Reset\", this::reset)")
-            && controls.contains("public boolean onDoubleTap(MotionEvent event) {\n                reset();"));
+            && controls.contains("                } else {\n                    reset();\n                }\n                return true;"));
+        expect("double tap in the air with Pose on: the view resets, not the pose", true, controls.contains("if (posing && inAir(event)) {\n                    if (look.airIsCamera) {\n                        host.resetView();"));
         expect("reset: the pose in Pose mode, the view in Camera mode", true, controls.contains("if (posing) {\n            command(\"reset\", RESET_POSE);")
             && controls.contains("host.resetView();"));
         expect("the button's description follows the mode", true, NpcControls.resetHint(true).startsWith("Reset pose")
