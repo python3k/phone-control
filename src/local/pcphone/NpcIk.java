@@ -104,7 +104,10 @@ final class NpcIk {
             double upper = length(minus(pb, pa));
             double lower = length(minus(pc, pb));
             double want = Math.max(Math.abs(upper - lower) + 1e-4, Math.min(upper + lower - 1e-4, length(minus(target, pa))));
-            if (!lockB) {
+            if (!lockB && limits.limits(b)) {
+                // The way its limits let it bend: an arm at rest leans a little sideways, off its elbow's hinge.
+                fold(pose, a, b, c, target, world, limits);
+            } else if (!lockB) {
                 double[] bend = NpcTestMotion.unit(NpcTestMotion.cross(minus(pb, pa), minus(pc, pb)));
                 if (bend == null) {
                     bend = NpcTestMotion.unit(NpcTestMotion.cross(minus(pb, pa), new double[] {0, 0, 1}));
@@ -199,6 +202,10 @@ final class NpcIk {
         double want = Math.max(Math.abs(upper - lower) + 1e-4, Math.min(upper + lower - 1e-5, length(minus(target, pa))));
         double wanted = Math.PI - Math.acos(clampUnit((upper * upper + lower * lower - want * want) / (2 * upper * lower)));
         double now = bend(pa, pb, pc);
+        // Bent as it must be already (a finger that only touches): a nearly straight limb would be given another side here.
+        if (Math.abs(wanted - now) < BENT_ENOUGH) {
+            return;
+        }
         double[] plane = NpcTestMotion.unit(NpcTestMotion.cross(minus(pb, pa), minus(pc, pb)));
         if (now < NEARLY_STRAIGHT) {
             float[] before = {pose.r[b * 4], pose.r[b * 4 + 1], pose.r[b * 4 + 2], pose.r[b * 4 + 3]};
@@ -228,6 +235,7 @@ final class NpcIk {
         }
     }
 
+    private static final double BENT_ENOUGH = Math.toRadians(0.05);
     private static final int SWIVELS = 18;
     // Further bends of the middle joint tried when the end cannot get to the target (misses by this share of the upper
     // segment): a hand that cannot reach stays near the body instead of on a stretched arm.
