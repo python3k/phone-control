@@ -63,6 +63,7 @@ public final class NpcCollisionCheck {
             keepsPose();
             armGivesWay();
         limbAlone();
+            shoulders();
         }
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
@@ -494,6 +495,55 @@ public final class NpcCollisionCheck {
             System.out.println(String.format(Locale.ROOT, "hand %s: back turns %.2f deg", far ? "beyond the arm's length" : "stopped by the body", backTurn(before, a.shown())));
             expect("arm " + (far ? "at full length: the back helps" : "blocked: the back stays"), true, far == backTurn(before, a.shown()) > 1);
         }
+    }
+
+    // Hands pulled forward leave the shoulders as wide as they were; two shoulders pulled apart widen without the back,
+    // the posed hands staying; the collarbone's inner end pulls its shoulder too (user, 2027-01-01).
+    private static void shoulders() {
+        for (String part : new String[] {"upperarm01.", "clavicle."}) {
+            NpcAnimator a = animator(true, false);
+            steps(a, 3);
+            double rest = shoulderWidth(a);
+            NpcPose before = new NpcPose(rig);
+            before.set(a.shown());
+            for (String s : new String[] {"L", "R"}) {
+                double[] shoulder = at(a.shown(), "upperarm01." + s);
+                drag(a, "wrist." + s, new double[] {shoulder[0] * 0.9, shoulder[1] - 0.14, shoulder[2] + 0.17}, 45);
+            }
+            double forward = shoulderWidth(a);
+            double[] hand = at(a.shown(), "wrist.L");
+            double[] l = at(a.shown(), part + "L");
+            double[] r = at(a.shown(), part + "R");
+            a.grab(0, rig.node(part + "L"), l);
+            a.grab(1, rig.node(part + "R"), r);
+            for (int i = 1; i <= 40; i++) {
+                double m = 0.1 * Math.min(1, i / 30.0);
+                a.drag(0, new double[] {l[0] + m, l[1], l[2]});
+                a.drag(1, new double[] {r[0] - m, r[1], r[2]});
+                a.step(1 / 30.0);
+            }
+            a.release(0);
+            a.release(1);
+            double apart = shoulderWidth(a);
+            double moved = NpcIk.length(NpcIk.minus(at(a.shown(), "wrist.L"), hand));
+            System.out.println(String.format(Locale.ROOT, "shoulders by %s: rest %.1f cm, hands forward %.1f, pulled apart %.1f; back turns %.2f deg, hand moves %.1f cm",
+                part, rest * 100, forward * 100, apart * 100, backTurn(before, a.shown()), moved * 100));
+            expect("shoulders: hands forward do not draw them together", true, forward > rest * 0.98);
+            expect("shoulders by " + part + ": pulled apart they widen", true, apart > forward + 0.005);
+            expect("shoulders by " + part + ": the back stays", true, backTurn(before, a.shown()) < 0.5);
+            expect("shoulders by " + part + ": the posed hand stays (4 cm)", true, moved < 0.04);
+        }
+        NpcAnimator up = animator(true, false);
+        double[] s = at(up.shown(), "upperarm01.L");
+        NpcPose zero = new NpcPose(rig);
+        drag(up, "wrist.L", new double[] {s[0] + 0.03, s[1] + 0.25, s[2] + 0.05}, 60);
+        double[] w = at(up.shown(), "wrist.L");
+        System.out.println(String.format(Locale.ROOT, "arm raised overhead: the hand %.0f cm above the shoulder", (w[1] - at(up.shown(), "upperarm01.L")[1]) * 100));
+        expect("arm raised overhead: the shoulder girdle still helps", true, w[1] - s[1] > 0.22 && !java.util.Arrays.equals(zero.rotation(rig.node("clavicle.L")), up.shown().rotation(rig.node("clavicle.L"))));
+    }
+
+    private static double shoulderWidth(NpcAnimator a) {
+        return NpcIk.length(NpcIk.minus(at(a.shown(), "upperarm01.L"), at(a.shown(), "upperarm01.R")));
     }
 
     private static double backTurn(NpcPose a, NpcPose b) {

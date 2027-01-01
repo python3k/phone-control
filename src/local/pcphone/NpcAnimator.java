@@ -153,6 +153,14 @@ final class NpcAnimator implements NpcPlayer.Driver {
         double[] target;
         // Whether the trunk may turn for it, as last found.
         boolean trunkGives;
+        // For a part of an arm below the shoulder: its side (else -1), and whether the shoulder girdle may turn for it.
+        int arm = -1;
+        boolean girdleGives = true;
+        // For a shoulder: its side (else -1), how far the grabbed point lies from the joint pulled, and where its hand was
+        // (null when nothing holds that arm).
+        int shoulder = -1;
+        double[] offset;
+        double[] hand;
         // The direction to the viewer for a one-finger drag, or null (seenFrom).
         double[] toward;
         // The target this frame: moved onto the body's surface when it lies inside (NpcCollisions.outside).
@@ -523,6 +531,12 @@ final class NpcAnimator implements NpcPlayer.Driver {
                 active[n] &= !trunk[n];
             }
         }
+        for (Grab grab : grabs.values()) {
+            for (int n : grab.girdleGives ? new int[0] : roles.girdle[grab.arm]) {
+                movable[n] = false;
+                active[n] = false;
+            }
+        }
         for (int side = 0; side < 2; side++) {
             if (reach[side] != null && arms[side] != null && !reach[side].leaving) {
                 for (int n : reachBones(side)) {
@@ -710,6 +724,15 @@ final class NpcAnimator implements NpcPlayer.Driver {
         if (node < 0 || node >= rig.nodeCount() || base[node] || locked[node]) {
             return false;
         }
+        // The collarbone's inner end stands for its shoulder: pulled by itself it could only turn the back.
+        int side = shoulderSide(node);
+        int held = node;
+        if (side >= 0) {
+            node = roles.upperArm[side];
+            if (locked[node]) {
+                return false;
+            }
+        }
         free.grabbed(node);
         if (grabs.isEmpty()) {
             remember();
@@ -729,9 +752,44 @@ final class NpcAnimator implements NpcPlayer.Driver {
             hold(b, shown.rotation(b));
         }
         hold(node, shown.rotation(node));
-        grabs.put(finger, new Grab(node, bones, target));
+        float[] world = rig.worlds(shown, new float[rig.nodeCount() * 16]);
+        double[] offset = NpcIk.minus(NpcIk.position(world, node), NpcIk.position(world, held));
+        Grab grab = new Grab(node, bones, plus(target, offset));
+        grab.offset = offset;
+        grab.shoulder = side;
+        if (side >= 0 && arms[side] != null && (poses.containsKey(arms[side][0]) || poses.containsKey(arms[side][1]))) {
+            grab.hand = NpcIk.position(world, arms[side][2]);
+        }
+        for (int s = 0; side < 0 && s < 2; s++) {
+            for (int b : bones) {
+                grab.arm = roles.upperArm[s] >= 0 && b == roles.upperArm[s] ? s : grab.arm;
+            }
+        }
+        grabs.put(finger, grab);
         publishGrabs();
         return true;
+    }
+
+    // The side whose shoulder this part is (the upper arm's joint or the shoulder girdle), or -1.
+    private int shoulderSide(int node) {
+        for (int s = 0; s < 2; s++) {
+            if (roles.upperArm[s] < 0) {
+                continue;
+            }
+            if (node == roles.upperArm[s]) {
+                return s;
+            }
+            for (int n : roles.girdle[s]) {
+                if (n == node) {
+                    return s;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static double[] plus(double[] a, double[] b) {
+        return new double[] {a[0] + b[0], a[1] + b[1], a[2] + b[2]};
     }
 
     // A twist or bend gesture (NpcPoseGestures): node and other the parts under the two fingers (the same for a turn of
@@ -764,7 +822,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
         Grab grab = grabs.get(finger);
         if (grab != null) {
-            grab.target = free.aboveFloor(target);
+            grab.target = free.aboveFloor(plus(target, grab.offset));
         }
     }
 
@@ -833,6 +891,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
         int at = 0;
         for (Grab grab : grabs.values()) {
             grab.trunkGives = trunkGives(pose, world, grab);
+            grab.girdleGives = grab.arm < 0 || girdleGives(pose, world, grab);
             gives[at] = grab.trunkGives;
             any |= gives[at++];
         }
@@ -862,6 +921,10 @@ final class NpcAnimator implements NpcPlayer.Driver {
                         if (turn == null) {
                             continue;
                         }
+                        if (!grab.girdleGives && bone == roles.upperArm[grab.arm]) {
+                            NpcIk.turnAlone(pose, bone, new double[] {turn[0], turn[1], turn[2]}, turn[3], limits);
+                            continue;
+                        }
                         NpcIk.turn(pose, bone, new double[] {turn[0], turn[1], turn[2]}, turn[3] * (trunk[bone] ? TRUNK_STIFFNESS : 1), limits, locked,
                             couplings);
                     }
@@ -874,6 +937,13 @@ final class NpcAnimator implements NpcPlayer.Driver {
             }
         }
         for (Grab grab : grabs.values()) {
+            // A pulled shoulder leaves a posed arm's hand where it was, as far as the arm reaches.
+            if (grab.hand != null) {
+                int[] arm = arms[grab.shoulder];
+                NpcIk.reachByArm(pose, arm[0], arm[1], arm[2], grab.hand, limits, locked);
+                hold(arm[0], pose.rotation(arm[0]));
+                hold(arm[1], pose.rotation(arm[1]));
+            }
             for (int bone : grab.chain) {
                 hold(bone, pose.rotation(bone));
             }
@@ -970,7 +1040,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
     // arm only when its target lies further from the shoulder than the arm is long: an arm that is merely blocked, or at
     // a joint's limit, leaves the back and with it the other arm alone (user, 2027-01-01). A part of the trunk itself does.
     private boolean trunkGives(NpcPose pose, float[] world, Grab grab) {
-        if (legSide(grab) >= 0) {
+        if (legSide(grab) >= 0 || grab.shoulder >= 0) {
             return false;
         }
         for (int side = 0; side < 2; side++) {
@@ -982,14 +1052,33 @@ final class NpcAnimator implements NpcPlayer.Driver {
             if (!arm) {
                 continue;
             }
-            rig.worldsAlong(pose, grab.node, world);
-            double length = 0;
-            for (int n = grab.node; n != shoulder; n = rig.parents[n]) {
-                length += NpcIk.length(NpcIk.minus(NpcIk.position(world, n), NpcIk.position(world, rig.parents[n])));
-            }
-            return NpcIk.length(NpcIk.minus(grab.aim, NpcIk.position(world, shoulder))) > length;
+            return beyondArm(pose, world, grab, shoulder);
         }
         return true;
+    }
+
+    // Whether the target lies further from the shoulder than the arm is long down to the grabbed part.
+    private boolean beyondArm(NpcPose pose, float[] world, Grab grab, int shoulder) {
+        rig.worldsAlong(pose, grab.node, world);
+        double length = 0;
+        for (int n = grab.node; n != shoulder; n = rig.parents[n]) {
+            length += NpcIk.length(NpcIk.minus(NpcIk.position(world, n), NpcIk.position(world, rig.parents[n])));
+        }
+        return NpcIk.length(NpcIk.minus(grab.aim, NpcIk.position(world, shoulder))) > length;
+    }
+
+    // Whether the shoulder girdle turns along with the upper arm: to raise the arm above the shoulder (seen from the
+    // chest), or when the arm is too short. Below that the arm moves alone, so pulling the hands forward no longer draws
+    // the shoulders together (user, 2027-01-01).
+    private boolean girdleGives(NpcPose pose, float[] world, Grab grab) {
+        int shoulder = roles.upperArm[grab.arm];
+        if (roles.girdle[grab.arm].length == 0 || beyondArm(pose, world, grab, shoulder)) {
+            return true;
+        }
+        int chest = rig.parents[roles.girdle[grab.arm][0]];
+        double[] up = NpcPose.rotate(NpcPose.multiply(pose.worldRotation(chest), NpcPose.conjugate(new NpcPose(rig).worldRotation(chest))),
+            new double[] {0, 1, 0});
+        return NpcIk.dot(NpcIk.minus(grab.aim, NpcIk.position(world, shoulder)), up) > 0;
     }
 
     // The bone shares the turn of a lead bone (the shoulder girdle with the upper arm) that this grab turns itself.

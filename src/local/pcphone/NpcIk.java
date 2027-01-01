@@ -73,10 +73,20 @@ final class NpcIk {
         return reach(pose, a, b, c, target, weight, limits, locked, REACH_PASSES, null);
     }
 
+    // The same at full weight by the arm alone: the shoulder girdle does not share the upper arm's turn.
+    static boolean reachByArm(NpcPose pose, int a, int b, int c, double[] target, NpcLimits limits, boolean[] locked) {
+        return reach(pose, a, b, c, target, 1, limits, locked, REACH_PASSES, null, true);
+    }
+
     // The same in a given number of passes, with afterPass (may be null) run after each one (the body pushed out of
     // itself, NpcCollisions: the next pass aims the hand again from there, so the elbow swings round the body).
     static boolean reach(NpcPose pose, int a, int b, int c, double[] target, double weight, NpcLimits limits, boolean[] locked, int passes,
                          Runnable afterPass) {
+        return reach(pose, a, b, c, target, weight, limits, locked, passes, afterPass, false);
+    }
+
+    private static boolean reach(NpcPose pose, int a, int b, int c, double[] target, double weight, NpcLimits limits, boolean[] locked, int passes,
+                                 Runnable afterPass, boolean alone) {
         GlbRig rig = pose.rig;
         float[] world = new float[rig.nodeCount() * 16];
         NpcPose start = new NpcPose(rig);
@@ -109,7 +119,9 @@ final class NpcIk {
             if (!lockA) {
                 rig.worlds(pose, world);
                 double[] turn = fromTo(minus(position(world, c), position(world, a)), minus(target, position(world, a)));
-                if (turn != null) {
+                if (turn != null && alone) {
+                    turnAlone(pose, a, new double[] {turn[0], turn[1], turn[2]}, turn[3], limits);
+                } else if (turn != null) {
                     turn(pose, a, new double[] {turn[0], turn[1], turn[2]}, turn[3], limits, locked);
                 }
             }
@@ -158,6 +170,12 @@ final class NpcIk {
             pose.turnInWorld(nodes[i], axis, angle * shares[i]);
             limits.clamp(pose, nodes[i]);
         }
+    }
+
+    // Turns this bone only, within its own limits: no share for the shoulder girdle.
+    static void turnAlone(NpcPose pose, int node, double[] axis, double angle, NpcLimits limits) {
+        pose.turnInWorld(node, axis, angle);
+        limits.clamp(pose, node);
     }
 
     private static double clampUnit(double x) {
