@@ -260,7 +260,7 @@ final class NpcAnimator implements NpcPlayer.Driver {
     // still (REST); the index in motions, -1 when REST is not among them.
     static int startIndex(List<NpcMotion> motions) {
         for (int i = 0; i < motions.size(); i++) {
-            if ("idle".equalsIgnoreCase(motions.get(i).name())) {
+            if (NpcPlayer.standing(motions.get(i))) {
                 return i;
             }
         }
@@ -406,6 +406,11 @@ final class NpcAnimator implements NpcPlayer.Driver {
             layer.advance(dt);
             return layer.gone();
         });
+    }
+
+    // Pose is on: the figure stands still (NpcPlayer.still). On the stepping thread.
+    void still(boolean still) {
+        player.still(still);
     }
 
     // Something changes over time: a motion, a fade going on, or a live aim (look-at the camera follows the view).

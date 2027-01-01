@@ -118,6 +118,8 @@ final class NpcControls extends FrameLayout {
     private final GestureDetector doubleTaps;
     private boolean tapsOnControls;
     private boolean posing;
+    // The figure that stands still for Pose, or null.
+    private NpcAnimator still;
     private Runnable modeListener;
     private NpcPoseGestures gestures;
     private final Runnable hideToast;
@@ -335,6 +337,7 @@ final class NpcControls extends FrameLayout {
             gestures.cancel();
         }
         posing = wantPose;
+        standStill(wantPose);
         pose.on(wantPose);
         tag.setText("Pose");
         tag.setVisibility(look.modeTag && wantPose ? View.VISIBLE : View.GONE);
@@ -355,6 +358,7 @@ final class NpcControls extends FrameLayout {
 
     // A new frame was drawn (the host calls this on the main thread).
     void onFrame() {
+        standStill(posing);
         if (gestures != null) {
             gestures.frame(host.screen());
         }
@@ -362,7 +366,25 @@ final class NpcControls extends FrameLayout {
     }
 
     void close() {
+        standStill(false);
         main.removeCallbacksAndMessages(null);
+    }
+
+    // While Pose is on, the figure's standing motion pauses, also when its file is loaded only then.
+    private void standStill(boolean on) {
+        NpcAnimator now = on ? host.animator() : null;
+        if (now == still) {
+            return;
+        }
+        NpcAnimator before = still;
+        still = now;
+        if (before != null) {
+            before.submit(() -> before.still(false));
+        }
+        if (now != null) {
+            now.submit(() -> now.still(true));
+        }
+        host.wake();
     }
 
     private void command(String line, String done) {

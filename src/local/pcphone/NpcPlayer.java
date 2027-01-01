@@ -76,6 +76,7 @@ final class NpcPlayer {
     private double fade;
     private double fadeTotal;
     private boolean paused;
+    private boolean still;
     private Driver driver;
     private Track layer;
     private double layerWeight;
@@ -154,9 +155,23 @@ final class NpcPlayer {
         return paused;
     }
 
+    // While still, the standing motion (the clip named idle) keeps its moment, and goes on from there afterwards. Its
+    // sway carried a posed leg's knee along with the hips (user, 2027-01-01). Other motions play on.
+    void still(boolean still) {
+        this.still = still;
+    }
+
+    static boolean standing(NpcMotion motion) {
+        return "idle".equalsIgnoreCase(motion.name());
+    }
+
+    private double clock(Track t, double seconds) {
+        return still && standing(t.motion) ? 0 : seconds;
+    }
+
     // Something moves: a motion with a length, or a fade going on.
     boolean moving() {
-        return !paused && (track.motion.duration() > 0 || from != null || (layer != null && layer.motion.duration() > 0));
+        return !paused && (track.motion.duration() > 0 && !(still && standing(track.motion)) || from != null || (layer != null && layer.motion.duration() > 0));
     }
 
     String playing() {
@@ -181,11 +196,11 @@ final class NpcPlayer {
         if (paused) {
             seconds = 0;
         }
-        track.advance(seconds);
+        track.advance(clock(track, seconds));
         current.rest();
         track.motion.pose(track.time, current);
         if (from != null) {
-            from.advance(seconds);
+            from.advance(clock(from, seconds));
             fade += seconds;
             previous.rest();
             from.motion.pose(from.time, previous);

@@ -69,6 +69,7 @@ public final class NpcCollisionCheck {
             armsFold();
             armsAcross();
             heldJoint();
+            standsStill();
         }
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
@@ -616,6 +617,77 @@ public final class NpcCollisionCheck {
             }
             expect("touch at " + k + ": every joint in view can be taken", true, all);
         }
+    }
+
+    // With Pose on the standing motion pauses, so a held knee does not go along with the swaying hips; it goes on without
+    // a jump afterwards, and a walk plays on meanwhile (user, 2027-01-01).
+    private static void standsStill() {
+        NpcAnimator a = animator(true, true);
+        expect("stands: it starts with the standing motion", "idle", clips.get(NpcAnimator.startIndex(clips)).name().toLowerCase(Locale.ROOT));
+        steps(a, 30);
+        double swayed = wander(a, 90);
+        a.still(true);
+        steps(a, 1);
+        double stood = wander(a, 90);
+        String s = "L";
+        double[] held = at(a.shown(), "lowerleg01." + s);
+        double[] from = at(a.shown(), "foot." + s);
+        double length = NpcIk.length(NpcIk.minus(from, held));
+        a.grab(1, rig.node("foot." + s), from, rig.node("lowerleg01." + s));
+        a.seenFrom(1, new double[] {0, 0, 1});
+        double strayed = 0;
+        for (int f = 1; f <= 70; f++) {
+            a.drag(1, new double[] {from[0], from[1] + 0.75 * length * Math.min(1, f / 45.0), from[2]});
+            a.step(1 / 30.0);
+            strayed = Math.max(strayed, NpcIk.length(NpcIk.minus(at(a.shown(), "lowerleg01." + s), held)));
+        }
+        a.release(1);
+        double raised = at(a.shown(), "foot." + s)[1] - from[1];
+        steps(a, 10);
+        double after = wander(a, 90);
+        NpcPose last = new NpcPose(rig);
+        last.set(a.shown());
+        a.still(false);
+        a.step(1 / 30.0);
+        double jump = apart(last, a.shown());
+        double again = wander(a, 90);
+        System.out.println(String.format(Locale.ROOT, "stands: sways %.2f cm, with Pose on %.3f cm; held knee strays %.3f cm while the foot rises %.1f cm; posed %.3f cm; Pose off: first step %.3f cm, sways %.2f cm",
+            swayed * 100, stood * 100, strayed * 100, raised * 100, after * 100, jump * 100, again * 100));
+        expect("stands: it sways by itself", true, swayed > 0.001);
+        expect("stands: still with Pose on", true, stood < 1e-4 && after < 1e-4);
+        expect("stands: the held knee stays", true, strayed < 0.002 && raised > 0.5 * length);
+        expect("stands: Pose off goes on without a jump, and sways again", true, jump < 0.002 && again > 0.001);
+        for (NpcMotion m : clips) {
+            if (m.name().equalsIgnoreCase("walk")) {
+                NpcPlayer p = new NpcPlayer(rig);
+                p.play(m, true, 1, 0);
+                p.still(true);
+                p.step(0.3);
+                expect("stands: a walk plays on with Pose on", "true true", (p.time() > 0.29) + " " + p.moving());
+            }
+        }
+    }
+
+    // How far any joint gets from where it is now, in so many frames.
+    private static double wander(NpcAnimator a, int frames) {
+        NpcPose first = new NpcPose(rig);
+        first.set(a.shown());
+        double most = 0;
+        for (int f = 0; f < frames; f++) {
+            a.step(1 / 30.0);
+            most = Math.max(most, apart(first, a.shown()));
+        }
+        return most;
+    }
+
+    private static double apart(NpcPose p, NpcPose q) {
+        float[] v = rig.worlds(p, new float[rig.nodeCount() * 16]);
+        float[] w = rig.worlds(q, new float[rig.nodeCount() * 16]);
+        double most = 0;
+        for (int n = 0; n < rig.nodeCount(); n++) {
+            most = Math.max(most, NpcIk.length(NpcIk.minus(NpcIk.position(v, n), NpcIk.position(w, n))));
+        }
+        return most;
     }
 
     // A straight arm folds again when its hand comes nearer, and a hand dragged from the front over a raised leg passes
