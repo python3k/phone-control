@@ -124,12 +124,21 @@ public class VoiceService extends Service {
     static final String ACTION_RENAME_CONVERSATION = "local.pcphone.RENAME_CONVERSATION";
     static final String ACTION_DELETE_CONVERSATION = "local.pcphone.DELETE_CONVERSATION";
     static final String ACTION_SEND_TYPED = "local.pcphone.SEND_TYPED";
-    // The NPC view's prompt bar: the text goes to the selected session as a typed turn, tagged NPC_PROMPT_TAG.
+    // The NPC view's prompt bar: the text goes to the session that showed the figure (EXTRA_NPC_MODEL, its hash;
+    // SessionDirectory.figurePromptTarget) as a typed turn, tagged NPC_PROMPT_TAG; npcPromptReply hears how it went.
     static final String ACTION_SEND_NPC_PROMPT = "local.pcphone.SEND_NPC_PROMPT";
     static final String NPC_PROMPT_TAG = "[npc] ";
     // The same from the AR camera pane's figure (EXTRA_NPC_VIEW "ar"), so the AI knows to steer that one (npc target ar).
     static final String NPC_AR_PROMPT_TAG = "[npc ar] ";
     static final String EXTRA_NPC_VIEW = "npc_prompt_view";
+    static final String EXTRA_NPC_MODEL = "npc_prompt_model";
+
+    // Main thread: taken is false when nobody could get the text, so the prompt bar keeps it.
+    interface NpcPromptReply {
+        void answer(boolean taken, String message);
+    }
+
+    static volatile NpcPromptReply npcPromptReply;
     static final String ACTION_PICK_OFFLINE = "local.pcphone.PICK_OFFLINE";
     static final String ACTION_NEW_CONVERSATION = "local.pcphone.NEW_CONVERSATION";
     static final String ACTION_LINK_CONVERSATION = "local.pcphone.LINK_CONVERSATION";
@@ -330,12 +339,22 @@ public class VoiceService extends Service {
         }
         if (ACTION_SEND_NPC_PROMPT.equals(action)) {
             refreshSessions();
-            String target = sessions.selected();
+            long now = System.currentTimeMillis();
+            String target = sessions.figurePromptTarget(intent.getStringExtra(EXTRA_NPC_MODEL), now);
             String text = String.valueOf(intent.getStringExtra(EXTRA_TEXT)).trim();
-            if (target == null || !claudeConnected()) {
-                AppLog.info("npc prompt not sent: no AI connected");
-            } else if (!text.isEmpty()) {
+            NpcPromptReply reply = npcPromptReply;
+            npcPromptReply = null;
+            boolean taken = target != null && !text.isEmpty();
+            String message = "Not sent: no conversation to send it to. Select one in the chat menu.";
+            if (taken) {
+                message = sessions.green(target, now) ? "Sent to " + sessions.nameOf(target)
+                    : sessions.nameOf(target) + " is offline: it gets this when it connects again";
                 sendTypedTurn(target, npcPromptTag(intent.getStringExtra(EXTRA_NPC_VIEW)) + text, SessionDirectory.MAIN_CHAT);
+            } else {
+                AppLog.info("npc prompt not sent: no session showed this figure, none selected");
+            }
+            if (reply != null) {
+                reply.answer(taken, message);
             }
         }
         if (ACTION_PICK_OFFLINE.equals(action)) {

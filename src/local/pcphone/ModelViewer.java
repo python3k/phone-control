@@ -1,12 +1,16 @@
 package local.pcphone;
 
+import android.app.Activity;
+import android.app.Application;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.GestureDetector;
@@ -63,7 +67,16 @@ final class ModelViewer {
         frame.addView(caption, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         dialog.setContentView(frame);
         Runnable[] closer = {() -> { }};
+        // The system may close the page under the viewer; without this the viewer, its model and the page stay in memory
+        // for good (two figures filled the app's 256 MB).
+        boolean[] pageGone = {false};
+        Runnable forgetPage = onPageGone(context, () -> {
+            pageGone[0] = true;
+            AppLog.info("3D viewer closed with its page");
+            dialog.dismiss();
+        });
         dialog.setOnDismissListener(closed -> {
+            forgetPage.run();
             closer[0].run();
             if (onClosed != null) {
                 onClosed.run();
@@ -158,11 +171,58 @@ final class ModelViewer {
                 caption.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
                 closer[0] = () -> {
                     controls[0].close();
-                    live[0].close();
+                    live[0].close(pageGone[0]);
                 };
                 NpcAnimCommand.closer(dialog::dismiss);
             });
         }, "npc-sniff").start();
+    }
+
+    // Runs gone once when the activity behind context is destroyed; the returned Runnable stops waiting for it.
+    private static Runnable onPageGone(Context context, Runnable gone) {
+        Context at = context;
+        while (!(at instanceof Activity) && at instanceof ContextWrapper) {
+            at = ((ContextWrapper) at).getBaseContext();
+        }
+        if (!(at instanceof Activity)) {
+            return () -> { };
+        }
+        Activity page = (Activity) at;
+        Application app = page.getApplication();
+        Application.ActivityLifecycleCallbacks watch = new Application.ActivityLifecycleCallbacks() {
+            @Override
+            public void onActivityCreated(Activity activity, Bundle state) {
+            }
+
+            @Override
+            public void onActivityStarted(Activity activity) {
+            }
+
+            @Override
+            public void onActivityResumed(Activity activity) {
+            }
+
+            @Override
+            public void onActivityPaused(Activity activity) {
+            }
+
+            @Override
+            public void onActivityStopped(Activity activity) {
+            }
+
+            @Override
+            public void onActivitySaveInstanceState(Activity activity, Bundle state) {
+            }
+
+            @Override
+            public void onActivityDestroyed(Activity activity) {
+                if (activity == page) {
+                    gone.run();
+                }
+            }
+        };
+        app.registerActivityLifecycleCallbacks(watch);
+        return () -> app.unregisterActivityLifecycleCallbacks(watch);
     }
 
     private static final class TurnView extends View {

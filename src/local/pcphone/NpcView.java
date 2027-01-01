@@ -74,6 +74,20 @@ final class NpcView extends GLSurfaceView implements NpcTarget {
     private volatile String fps = "";
     private volatile String playing = "";
     private volatile boolean failed;
+    private volatile boolean closed;
+    // The pose of the figure whose page the system closed under it, put back when that figure opens next. Main thread
+    // writes, the loading thread takes.
+    private static final java.util.concurrent.atomic.AtomicReference<KeptPose> KEPT = new java.util.concurrent.atomic.AtomicReference<>();
+
+    private static final class KeptPose {
+        final String hash;
+        final Object pose;
+
+        KeptPose(String hash, Object pose) {
+            this.hash = hash;
+            this.pose = pose;
+        }
+    }
     // For the user's controls (NpcControls): the newest frame drawn, and who to tell on the main thread.
     volatile NpcScreen screenNow;
     volatile Runnable frameListener;
@@ -184,8 +198,18 @@ final class NpcView extends GLSurfaceView implements NpcTarget {
                 model.rig.morphs.size(), model.rig.clips.size(), actor.mesh.bytes() / 1048576.0, SystemClock.elapsedRealtime() - started));
             int start = NpcAnimator.startIndex(motions);
             playing = start < 0 ? NpcMotion.REST.name() : motions.get(start).name();
-            loaded = new Loaded(actor, pictures);
-            loaded.next = Math.max(0, start);
+            KeptPose kept = KEPT.getAndSet(null);
+            if (kept != null && kept.hash.equals(hash)) {
+                animator.resumePose(kept.pose);
+                AppLog.info("npc pose put back after the page had closed");
+            }
+            Loaded ready = new Loaded(actor, pictures);
+            ready.next = Math.max(0, start);
+            loaded = ready;
+            if (closed) {
+                loaded = null;
+                return;
+            }
             NpcAnimCommand.opened(this, hash, label, animator);
             main.post(() -> {
                 keepInView();
@@ -281,7 +305,22 @@ final class NpcView extends GLSurfaceView implements NpcTarget {
         return u == null ? new double[] {0, 0, 1} : u;
     }
 
+    boolean closed() {
+        return closed;
+    }
+
+    // keepPose: the page went away under the view (not the user's close), so the pose waits for the next opening.
+    void close(boolean keepPose) {
+        Loaded last = loaded;
+        close();
+        Object pose = keepPose && last != null ? last.animator.keptPose() : null;
+        KEPT.set(pose == null ? null : new KeptPose(hash, pose));
+        // The model and its pictures go now, whoever still holds this view.
+        loaded = null;
+    }
+
     void close() {
+        closed = true;
         NpcAnimCommand.closed(this);
         worker.shutdownNow();
         queueEvent(() -> {

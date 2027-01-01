@@ -302,6 +302,40 @@ final class SessionDirectory {
         return LinkResult.LINKED;
     }
 
+    // Who gets what the user types under an animated figure: the session that last showed this 3D file (the hash) in its
+    // chat, connected or not; for a file no chat shows, the selected session, else the only connected one; else null.
+    String figurePromptTarget(String hash, long now) {
+        String shower = null;
+        long newest = -1;
+        if (hash != null && !hash.isEmpty()) {
+            for (Session session : sessions.values()) {
+                if (detached(session.id)) {
+                    continue;
+                }
+                for (Message message : session.messages) {
+                    if (FROM_CLAUDE.equals(message.from) && !message.deleted() && message.id > newest
+                        && message.text.contains(ChatModels.STORED + hash)) {
+                        newest = message.id;
+                        shower = session.id;
+                    }
+                }
+            }
+        }
+        if (shower != null || selectedId != null) {
+            return shower != null ? shower : selectedId;
+        }
+        String only = null;
+        for (Session session : sessions.values()) {
+            if (green(session.id, now)) {
+                if (only != null) {
+                    return null;
+                }
+                only = session.id;
+            }
+        }
+        return only;
+    }
+
     boolean anyGreen(long now) {
         for (Session session : sessions.values()) {
             if (green(session.id, now)) {

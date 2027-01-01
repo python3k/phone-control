@@ -166,6 +166,23 @@ public final class SessionDirectoryCheck {
         expect("a name nobody has", null, named.greenIdNamed("NOPE", 30));
         named.connectionClosed("pc1", 40);
         expect("an offline tab gets no job", null, named.greenIdNamed("PCPHONE", 40 + LEASE));
+
+        SessionDirectory figures = new SessionDirectory(LEASE);
+        expect("no session at all: nobody gets it", null, figures.figurePromptTarget("abc", 10));
+        figures.connectionOpened("pc2", "PCPHONE-2", true, 10);
+        expect("nothing selected, one connected: that one", "pc2", figures.figurePromptTarget("abc", 10));
+        figures.connectionOpened("pc3", "PCPHONE-3", true, 11);
+        expect("nothing selected, two connected: nobody", null, figures.figurePromptTarget("abc", 11));
+        figures.select("pc3");
+        expect("a figure no chat shows: the selected one", "pc3", figures.figurePromptTarget("abc", 11));
+        figures.addMessage("pc2", SessionDirectory.FROM_CLAUDE, "![Anna](chat-model:abc)", false, -1, false, true, SessionDirectory.MAIN_CHAT, 12);
+        expect("the session that showed it, not the selected one", "pc2", figures.figurePromptTarget("abc", 12));
+        figures.addMessage("pc3", SessionDirectory.FROM_USER, "chat-model:abc", true, -1, true, false, SessionDirectory.MAIN_CHAT, 13);
+        expect("a message of the user does not count", "pc2", figures.figurePromptTarget("abc", 13));
+        figures.connectionClosed("pc2", 14);
+        expect("offline, it still is that session's (queued)", "pc2", figures.figurePromptTarget("abc", 14 + LEASE));
+        figures.addMessage("pc3", SessionDirectory.FROM_CLAUDE, "![Anna](chat-model:abc)", false, -1, false, true, SessionDirectory.MAIN_CHAT, 15);
+        expect("shown by two: the newest", "pc3", figures.figurePromptTarget("abc", 15));
         System.out.println("checks " + checks + ", failures " + failures);
         System.exit(failures == 0 ? 0 : 1);
     }

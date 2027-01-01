@@ -17,7 +17,7 @@ import java.util.Random;
 // knee follows the hip and the knees come to the chest; the cost per frame. Skipped without Riley's files.
 public final class NpcCollisionCheck {
 
-    private static final Path CLIPS = Paths.get("/mnt/sdcard/3d-models/riley/clips/riley_full_smile_anim.glb");
+    private static final Path CLIPS = Paths.get("/mnt/sdcard/3d-models/riley/riley_latest.glb");
     private static final Path TABLE = Paths.get("/mnt/sdcard/3d-models/riley/skeleton_test/data/joint_ranges.json");
     // Within the tolerance, plus a millimetre for the last turn's rounding.
     private static final double KEPT = NpcCollisions.TOLERANCE + 0.001;
@@ -32,13 +32,13 @@ public final class NpcCollisionCheck {
 
     public static void main(String[] args) throws IOException {
         geometry();
-        if (!Files.exists(CLIPS) || !Files.exists(TABLE)) {
+        if (!Files.exists(CLIPS)) {
             System.out.println("skipped Riley: no model or joint table");
         } else {
             byte[] bytes = Files.readAllBytes(CLIPS);
             GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb;
             rig = model.rig;
-            limits = NpcLimits.parse(rig, new String(Files.readAllBytes(TABLE), StandardCharsets.UTF_8));
+            limits = Files.exists(TABLE) ? NpcLimits.parse(rig, new String(Files.readAllBytes(TABLE), StandardCharsets.UTF_8)) : NpcProfile.limits(rig, null);
             long started = System.nanoTime();
             body = NpcBodyFit.fit(rig, model.mesh);
             System.out.println(String.format(Locale.ROOT, "Riley body: %d capsules, %d pairs, fitted in %.0f ms", body.capsules.size(), body.pairs.size(),
@@ -60,6 +60,7 @@ public final class NpcCollisionCheck {
             locks();
             knees();
             cost();
+            keepsPose();
         }
         System.out.println("checks " + checks + ", failures " + failures);
         if (failures > 0) {
@@ -136,6 +137,29 @@ public final class NpcCollisionCheck {
             name[0] = body.capsules.get(p.a).name() + " x " + body.capsules.get(p.b).name();
         }
         return d;
+    }
+
+    // A page closed under the viewer: the pose moves to the same model's next animator, and one Undo takes it back.
+    private static void keepsPose() {
+        NpcAnimator first = animator(true, false);
+        expect("kept pose: nothing when nothing was changed", null, first.keptPose());
+        double[] rest = at(first.shown(), "lowerleg01.L");
+        first.grab(0, rig.node("lowerleg01.L"), rest);
+        for (int f = 1; f <= 30; f++) {
+            first.drag(0, new double[] {rest[0], rest[1] + 0.2 * f / 30, rest[2]});
+            first.step(1 / 30.0);
+        }
+        first.release(0);
+        steps(first, 30);
+        double[] posed = at(first.shown(), "lowerleg01.L");
+        expect("kept pose: the knee was moved", true, NpcIk.length(NpcIk.minus(posed, rest)) > 0.1);
+        NpcAnimator next = new NpcAnimator(rig, java.util.Collections.singletonList(NpcMotion.REST));
+        next.limits(limits);
+        next.body(body);
+        next.view(figureToGlb, new double[] {0, 0, 1});
+        next.resumePose(first.keptPose());
+        steps(next, 40);
+        expect("kept pose: the knee is back within 5 mm", true, NpcIk.length(NpcIk.minus(at(next.shown(), "lowerleg01.L"), posed)) < 0.005);
     }
 
     private static double[] at(NpcPose pose, String node) {

@@ -29,7 +29,7 @@ import android.widget.TextView;
 // The user's controls over an NPC, laid over whatever view draws it (Host: the full-screen view, or the selected
 // animated figure in the AR camera pane; mockup npc-controls.html, option N1_SIDE_RAIL, LAYOUT switches to N2 the bottom
 // toolbar): mode buttons Camera and Pose (the active one filled and named in the tag at the top left), Undo, Reset and
-// Save pose, a prompt bar at the bottom that sends what the user types to the connected AI session as a typed turn
+// Save pose, a prompt bar at the bottom that sends what the user types to the session that showed the figure as a typed turn
 // tagged "[npc] " ("[npc ar] " for the AR figure; or says no AI is connected), and the lock icons on locked body parts,
 // following them as the view turns. In Camera mode touches go to the view underneath (turn, tilt, zoom, pan; in AR the
 // pane's own placing, moving, pinching and turning); in Pose mode NpcPoseGestures reads them and the NPC's animator
@@ -350,20 +350,21 @@ final class NpcControls extends FrameLayout {
         if (text.isEmpty()) {
             return;
         }
-        if (!VoiceService.claudeConnectedNow) {
-            show("No AI connected: start a Claude session to steer her by words");
-            return;
-        }
         NpcAnimCommand.used(host);
+        // The text leaves the box only once the service has handed it over or queued it.
+        VoiceService.npcPromptReply = (taken, message) -> {
+            if (taken && prompt.getText().toString().trim().equals(text)) {
+                prompt.setText("");
+            }
+            show(message);
+        };
         getContext().startForegroundService(new Intent(getContext(), VoiceService.class)
             .setAction(VoiceService.ACTION_SEND_NPC_PROMPT).putExtra(VoiceService.EXTRA_TEXT, text)
-            .putExtra(VoiceService.EXTRA_NPC_VIEW, host.view()));
-        prompt.setText("");
+            .putExtra(VoiceService.EXTRA_NPC_VIEW, host.view()).putExtra(VoiceService.EXTRA_NPC_MODEL, host.model()));
         InputMethodManager keyboard = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
         if (keyboard != null) {
             keyboard.hideSoftInputFromWindow(prompt.getWindowToken(), 0);
         }
-        show("Sent to the AI: \u201c" + text + "\u201d");
     }
 
     private void show(String text) {

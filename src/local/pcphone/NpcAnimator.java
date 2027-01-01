@@ -1384,6 +1384,18 @@ final class NpcAnimator implements NpcPlayer.Driver {
         }
     }
 
+    // What the user or the AI posed, for a view that closes by itself (resumePose on the same model's next animator); null
+    // when nothing was changed. Only when no thread steps this animator any more.
+    Object keptPose() {
+        return undo.isEmpty() ? null : snapshot();
+    }
+
+    // Takes a keptPose of the same model over, as one step that Undo takes back; before the first step or on its thread.
+    void resumePose(Object kept) {
+        remember();
+        restore((Snapshot) kept);
+    }
+
     // Before a change to the layers: the state now goes on the undo stack, and the redo stack is cleared.
     private void remember() {
         undo.push(snapshot());

@@ -116,6 +116,10 @@ final class NpcAnimCommand {
 
     static void opened(NpcView opened, String modelHash, String modelLabel, NpcAnimator ready) {
         MAIN.post(() -> {
+            // Closed while it was loading: nothing would ever let go of it again.
+            if (opened.closed()) {
+                return;
+            }
             targets.viewerOpened(opened);
             AppLog.info("npc anim open model=" + modelHash + " label=" + modelLabel + " joints=" + ready.rig.jointCount);
             List<Runnable> waiting = new ArrayList<>(waitingForOpen);
