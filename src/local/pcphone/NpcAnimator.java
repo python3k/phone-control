@@ -770,6 +770,41 @@ final class NpcAnimator implements NpcPlayer.Driver {
         return true;
     }
 
+    // A shoulder turns about the collarbone's inner end like the hand of a clock, it gets no wider: the pull up or down
+    // turns it that way, and so does a pull sideways (outwards lowers it, inwards raises it); forward and back swing it
+    // (user, 2027-01-01). The point on that arc for how far the finger went from where it took hold.
+    private double[] shoulderArc(NpcPose pose, float[] world, Grab grab) {
+        int[] girdle = roles.girdle[grab.shoulder];
+        if (girdle.length == 0) {
+            return grab.target;
+        }
+        int chest = rig.parents[girdle[0]];
+        rig.worldsAlong(pose, grab.node, world);
+        double[] centre = NpcIk.position(world, girdle[0]);
+        double[] from = NpcIk.minus(grab.start, centre);
+        double radius = NpcIk.length(from);
+        if (radius < 1e-6) {
+            return grab.target;
+        }
+        double[] turned = NpcPose.multiply(pose.worldRotation(chest), NpcPose.conjugate(new NpcPose(rig).worldRotation(chest)));
+        double[] up = NpcPose.rotate(turned, new double[] {0, 1, 0});
+        double[] front = NpcPose.rotate(turned, new double[] {0, 0, 1});
+        double[] left = NpcPose.rotate(turned, new double[] {1, 0, 0});
+        double sign = NpcIk.dot(from, left) < 0 ? -1 : 1;
+        double[] pull = NpcIk.minus(grab.target, grab.start);
+        double rise = NpcIk.dot(pull, up);
+        double out = sign * NpcIk.dot(pull, left);
+        double both = Math.abs(rise) + Math.abs(out);
+        double raise = both < 1e-9 ? 0 : (rise * Math.abs(rise) - out * Math.abs(out)) / both;
+        double swing = NpcIk.dot(pull, front);
+        double[] q = NpcPose.multiply(NpcPose.axisAngle(front, sign * clampTurn(raise / radius)), NpcPose.axisAngle(up, -sign * clampTurn(swing / radius)));
+        return plus(centre, NpcPose.rotate(q, from));
+    }
+
+    private static double clampTurn(double radians) {
+        return Math.max(-1, Math.min(1, radians));
+    }
+
     // The side whose shoulder this part is (the upper arm's joint or the shoulder girdle), or -1.
     private int shoulderSide(int node) {
         for (int s = 0; s < 2; s++) {
@@ -884,6 +919,10 @@ final class NpcAnimator implements NpcPlayer.Driver {
     private void solveGrabs(NpcPose pose, float[] world) {
         boolean collide = collisions != null && markMovable();
         for (Grab grab : grabs.values()) {
+            if (grab.shoulder >= 0) {
+                grab.aim = shoulderArc(pose, world, grab);
+                continue;
+            }
             grab.aim = collide ? collisions.outside(pose, reachable(pose, world, grab), collisions.partOf(grab.node)) : sidePlane(pose, grab);
         }
         boolean[] gives = new boolean[grabs.size()];

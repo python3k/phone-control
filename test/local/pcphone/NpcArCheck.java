@@ -286,7 +286,8 @@ public final class NpcArCheck {
         log.calls.clear();
         g.down(3, hand[0], hand[1], 1000);
         g.tick(1000 + NpcPoseGestures.LONG_PRESS_MS + 10);
-        expect("AR lock: holding the hand still locks it", true, log.calls.contains("lock 4"));
+        g.up(3, 1000 + NpcPoseGestures.LONG_PRESS_MS + 20);
+        expect("AR lock: holding the hand still and letting go locks it", true, log.calls.contains("lock 4"));
     }
 
     private static void riley() throws IOException, MeshFileException {

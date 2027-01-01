@@ -129,10 +129,36 @@ public final class NpcControlsCheck {
         g.tick(1300);
         expect("long press: not yet at 300 ms", "[]", log.calls.toString());
         g.tick(1510);
-        expect("long press: locks the head at 500 ms", "[lock 1]", log.calls.toString());
-        g.move(0, head[0] + 100, head[1], 1600);
+        expect("long press: nothing locks while the finger is down", false, log.calls.contains("lock 1"));
         g.up(0, 1700);
-        expect("long press: no drag after it", "[lock 1]", log.calls.toString());
+        expect("long press: letting go locks the head", true, log.calls.contains("lock 1"));
+
+        log.calls.clear();
+        g.down(0, wrist[0], wrist[1], 1800);
+        g.tick(2400);
+        g.move(0, wrist[0] + 100, wrist[1], 2500);
+        g.up(0, 2600);
+        expect("held still, then moved: it drags", true, log.calls.contains("grab 0 4") && log.calls.contains("drag 0"));
+        expect("held still, then moved: no lock", false, log.calls.contains("lock 4"));
+
+        log.calls.clear();
+        g.down(0, wrist[0], wrist[1], 3000);
+        g.tick(3600);
+        g.down(1, head[0], head[1], 3700);
+        g.tick(4400);
+        g.move(0, wrist[0] + 100, wrist[1], 4500);
+        g.move(1, head[0] + 100, head[1], 4500);
+        expect("two fingers placed slowly: both drag", true, log.calls.contains("grab 0 4") && log.calls.contains("grab 1 1"));
+        g.up(0, 4600);
+        g.up(1, 4600);
+        log.calls.clear();
+        g.down(0, wrist[0], wrist[1], 5000);
+        g.tick(5600);
+        g.down(1, head[0], head[1], 5700);
+        g.tick(6400);
+        g.up(0, 6500);
+        g.up(1, 6600);
+        expect("two fingers held still and let go: nothing locks", false, log.calls.toString().contains("lock"));
 
         log.calls.clear();
         g.down(0, wrist[0], wrist[1], 2000);

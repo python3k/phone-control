@@ -497,7 +497,7 @@ public final class NpcCollisionCheck {
         }
     }
 
-    // Hands pulled forward leave the shoulders as wide as they were; two shoulders pulled apart widen without the back,
+    // Hands pulled forward leave the shoulders as wide as they were; two shoulders pulled apart turn down and pushed together up, like clock hands, without the back,
     // the posed hands staying; the collarbone's inner end pulls its shoulder too (user, 2027-01-01).
     private static void shoulders() {
         for (String part : new String[] {"upperarm01.", "clavicle."}) {
@@ -511,6 +511,7 @@ public final class NpcCollisionCheck {
                 drag(a, "wrist." + s, new double[] {shoulder[0] * 0.9, shoulder[1] - 0.14, shoulder[2] + 0.17}, 45);
             }
             double forward = shoulderWidth(a);
+            double shoulderY = at(a.shown(), "upperarm01.L")[1];
             double[] hand = at(a.shown(), "wrist.L");
             double[] l = at(a.shown(), part + "L");
             double[] r = at(a.shown(), part + "R");
@@ -525,11 +526,33 @@ public final class NpcCollisionCheck {
             a.release(0);
             a.release(1);
             double apart = shoulderWidth(a);
+            double lowered = at(a.shown(), "upperarm01.L")[1] - shoulderY;
             double moved = NpcIk.length(NpcIk.minus(at(a.shown(), "wrist.L"), hand));
             System.out.println(String.format(Locale.ROOT, "shoulders by %s: rest %.1f cm, hands forward %.1f, pulled apart %.1f; back turns %.2f deg, hand moves %.1f cm",
                 part, rest * 100, forward * 100, apart * 100, backTurn(before, a.shown()), moved * 100));
             expect("shoulders: hands forward do not draw them together", true, forward > rest * 0.98);
-            expect("shoulders by " + part + ": pulled apart they widen", true, apart > forward + 0.005);
+            expect("shoulders by " + part + ": pulled apart they turn down", true, lowered < -0.01);
+            expect("shoulders by " + part + ": they get no wider", true, apart < rest + 0.003);
+            NpcAnimator in = animator(true, false);
+            steps(in, 3);
+            l = at(in.shown(), part + "L");
+            r = at(in.shown(), part + "R");
+            double y = at(in.shown(), "upperarm01.L")[1];
+            double yr = at(in.shown(), "upperarm01.R")[1];
+            in.grab(0, rig.node(part + "L"), l);
+            in.grab(1, rig.node(part + "R"), r);
+            for (int i = 1; i <= 40; i++) {
+                double m = 0.06 * Math.min(1, i / 30.0);
+                in.drag(0, new double[] {l[0] - m, l[1], l[2]});
+                in.drag(1, new double[] {r[0] + m, r[1], r[2]});
+                in.step(1 / 30.0);
+            }
+            in.release(0);
+            in.release(1);
+            double rise = at(in.shown(), "upperarm01.L")[1] - y;
+            double riseR = at(in.shown(), "upperarm01.R")[1] - yr;
+            System.out.println(String.format(Locale.ROOT, "shoulders by %s: apart lowers %.1f cm, together raises L %.1f R %.1f cm", part, -lowered * 100, rise * 100, riseR * 100));
+            expect("shoulders by " + part + ": pushed together both turn up", true, rise > 0.03 && riseR > 0.03);
             expect("shoulders by " + part + ": the back stays", true, backTurn(before, a.shown()) < 0.5);
             expect("shoulders by " + part + ": the posed hand stays (4 cm)", true, moved < 0.04);
         }

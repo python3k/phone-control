@@ -16,7 +16,8 @@ import java.util.Map;
 //  - Two fingers in the air with a body part between them pinch it: spreading pulls it towards the viewer, closing
 //    pushes it away, moving the pair drags it.
 //  - One finger on a part and one in the air: only the drag; the air finger is ignored.
-//  - Holding a finger still on a part for LONG_PRESS_MS toggles that part's lock (no drag).
+//  - Holding one finger still on a part for LONG_PRESS_MS and letting go toggles that part's lock; moving it after all
+//    drags, and with two fingers down nothing locks (user, 2027-01-01).
 // The results go to Actions in glTF points; the NPC's animator does the moving (NpcAnimator.grab, drag, release).
 // Body parts are the skin's joints, without the face (below the head), fingers, toes, the skeleton's base (dragging
 // a limb never turns or moves the whole body; the hips themselves are the root's handle, NpcFreePose) and helper bones between two joints (a finger on the shin picks the knee or the
@@ -75,6 +76,7 @@ final class NpcPoseGestures {
         float y;
         int node;
         boolean moved;
+        boolean held;
         boolean ignored;
         boolean grabbing;
         float depth;
@@ -489,6 +491,7 @@ final class NpcPoseGestures {
     void down(int id, float x, float y, long ms) {
         Finger finger = new Finger(id, x, y, ms);
         finger.node = hit(x, y);
+        several = !fingers.isEmpty();
         fingers.put(id, finger);
         if (finger.node >= 0) {
             if (pinch != null || twist != null) {
@@ -643,6 +646,11 @@ final class NpcPoseGestures {
         if (finger == null) {
             return;
         }
+        // Held still and let go: the lock. Not with a second finger down in the same touch: placing two takes time.
+        if (finger.held && !finger.moved && !several) {
+            actions.toggleLock(finger.node);
+            return;
+        }
         if (twist != null && (id == twist.a || id == twist.b)) {
             actions.twistEnd();
             NpcPoseGestures.Finger other = fingers.get(id == twist.a ? twist.b : twist.a);
@@ -685,13 +693,16 @@ final class NpcPoseGestures {
         twist = null;
     }
 
+    // A second finger came down in this touch.
+    private boolean several;
+
     // Call often (every frame or ~50 ms) while fingers are down: the long press.
     void tick(long ms) {
         for (Finger finger : fingers.values()) {
             boolean twisting = twist != null && (finger.id == twist.a || finger.id == twist.b);
-            if (finger.node >= 0 && !finger.ignored && !twisting && !finger.moved && !finger.grabbing && ms - finger.downMs >= LONG_PRESS_MS) {
-                finger.ignored = true;
-                actions.toggleLock(finger.node);
+            if (finger.node >= 0 && !finger.ignored && !twisting && !finger.moved && !finger.grabbing && !finger.held && !several && ms - finger.downMs >= LONG_PRESS_MS) {
+                finger.held = true;
+                actions.hint("Let go to lock or unlock it, or move to drag it");
             }
         }
     }
