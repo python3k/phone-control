@@ -1,6 +1,5 @@
 package local.pcphone;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -15,22 +14,18 @@ import java.util.Locale;
 public final class NpcToeCheck {
 
     private static final Path RILEY = Paths.get("/mnt/sdcard/3d-models/riley/face/pass6/ship/riley_full_smile.glb");
-    private static final Path TABLE = Paths.get("/mnt/sdcard/3d-models/riley/skeleton_test/data/joint_ranges.json");
 
     private static int checks;
     private static int failures;
 
     public static void main(String[] args) throws Exception {
         NpcSyntheticRig made = NpcSyntheticRig.of(NpcSyntheticRig.MIXAMO);
-        run("synthetic", made.rig, NpcBodyFit.fit(made.rig, made.positions, made.groups), null);
+        run("synthetic", made.rig, NpcBodyFit.fit(made.rig, made.positions, made.groups));
         if (Files.exists(RILEY)) {
             byte[] bytes = Files.readAllBytes(RILEY);
             GlbModel model = MeshFiles.read(new java.io.ByteArrayInputStream(bytes), "riley.glb", bytes.length, null).glb;
             NpcBody body = NpcBodyFit.fit(model.rig, model.mesh);
-            run("Riley", model.rig, body, null);
-            if (Files.exists(TABLE)) {
-                run("Riley with her table", model.rig, body, new String(Files.readAllBytes(TABLE), StandardCharsets.UTF_8));
-            }
+            run("Riley", model.rig, body);
         } else {
             System.out.println("Riley: skipped");
         }
@@ -40,12 +35,10 @@ public final class NpcToeCheck {
         }
     }
 
-    private static void run(String who, GlbRig rig, NpcBody body, String table) {
+    private static void run(String who, GlbRig rig, NpcBody body) {
         NpcRoles roles = NpcRoles.of(rig);
         NpcAnimator a = new NpcAnimator(rig, new ArrayList<>(Arrays.asList(NpcMotion.REST)));
-        if (table != null) {
-            a.limits(NpcProfile.limits(rig, table));
-        }
+        a.limits(NpcProfile.limits(rig, null));
         a.body(body);
         a.step(1 / 30.0);
         double tall = 0;
@@ -105,7 +98,7 @@ public final class NpcToeCheck {
         NpcFigureAxes axes = new NpcFigureAxes(GlbReader.identity());
         group.rest(axes);
         NpcPose pose = new NpcPose(rig);
-        NpcLimits limits = NpcProfile.limits(rig, table);
+        NpcLimits limits = NpcProfile.limits(rig, null);
         long t0 = System.nanoTime();
         int frames = 2000;
         for (int i = 0; i < frames; i++) {

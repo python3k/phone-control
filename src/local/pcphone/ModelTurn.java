@@ -31,14 +31,98 @@ final class ModelTurn {
     private double heldTwist;
     private boolean twisting;
 
+    // A finger comes down for a drag: sideways turns go about the figure's axis that stands upright on the screen now.
+    void grip() {
+        axis = -1;
+    }
+
     // A drag of dx, dy pixels on a picture of width x height: one sweep across is a full turn, one from top to
-    // bottom half a turn over the top; both go round on and on.
+    // bottom half a turn over the top; both go round on and on. Sideways the figure turns level as it is seen, the side
+    // near the viewer with the finger (user, 2027-01-01): standing about its own vertical, seen from far above or below,
+    // or banked onto its side, about the axis of the figure that stands upright on the screen. A bank eases out with it.
     void drag(float dx, float dy, int width, int height) {
-        if (width > 0) {
-            azimuth = wrap(azimuth - 360.0 * dx / width);
+        double across = width > 0 ? 360.0 * dx / width : 0;
+        double down = height > 0 ? 180.0 * dy / height : 0;
+        if (axis < 0) {
+            axis = uprightAxis();
         }
-        if (height > 0) {
-            elevation = signed(elevation + 180.0 * dy / height);
+        if (axis == 1 && roll == 0) {
+            azimuth = wrap(azimuth + (Math.abs(elevation) > 90 ? across : -across));
+            elevation = signed(elevation + down);
+            return;
+        }
+        double[] m = seen(azimuth, elevation, roll);
+        double[] up = {m[axis], m[3 + axis], m[6 + axis]};
+        double way = up[1] >= 0 ? 1 : -1;
+        m = times(about(axis, way * across), m, true);
+        // The axis's lean from the screen's vertical, righted by as much as the finger goes across.
+        double lean = Math.toDegrees(Math.atan2(way * up[0], way * up[1]));
+        double righted = Math.max(-Math.abs(across), Math.min(Math.abs(across), lean));
+        m = times(about(2, righted), m, false);
+        m = times(about(0, down), m, false);
+        set(m);
+    }
+
+    // The figure's axis (0 its left, 1 up, 2 front) a sideways drag turns it about: its own vertical unless that points
+    // nearly at the viewer (within NEAR_POLE) or lies across the screen; then the one nearest the screen's vertical.
+    private int uprightAxis() {
+        double[] m = seen(azimuth, elevation, roll);
+        double across = Math.hypot(m[1], m[4]);
+        if (across > Math.sin(Math.toRadians(NEAR_POLE)) && Math.abs(m[4]) >= Math.abs(m[1])) {
+            return 1;
+        }
+        int best = 1;
+        for (int k = 0; k < 3; k++) {
+            best = Math.abs(m[3 + k]) > Math.abs(m[3 + best]) ? k : best;
+        }
+        return best;
+    }
+
+    static final double NEAR_POLE = 30;
+    private int axis = -1;
+
+    // The figure's axes (columns: left, up, front) as seen: rows right, up, towards the viewer.
+    static double[] seen(double azimuth, double elevation, double roll) {
+        return times(about(2, -roll), times(about(0, elevation), about(1, -azimuth), false), false);
+    }
+
+    // A turn by degrees about one axis (right-handed), by rows.
+    private static double[] about(int axis, double degrees) {
+        double c = Math.cos(Math.toRadians(degrees));
+        double s = Math.sin(Math.toRadians(degrees));
+        return axis == 0 ? new double[] {1, 0, 0, 0, c, -s, 0, s, c}
+            : axis == 1 ? new double[] {c, 0, s, 0, 1, 0, -s, 0, c} : new double[] {c, -s, 0, s, c, 0, 0, 0, 1};
+    }
+
+    // turn * m, or with own m * turn (a turn about one of the figure's own axes).
+    private static double[] times(double[] turn, double[] m, boolean own) {
+        double[] a = own ? m : turn;
+        double[] b = own ? turn : m;
+        double[] out = new double[9];
+        for (int r = 0; r < 3; r++) {
+            for (int c = 0; c < 3; c++) {
+                out[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
+            }
+        }
+        return out;
+    }
+
+    // The azimuth, elevation and roll that show this turn; of the two ways to say it, the one nearer the present.
+    private void set(double[] m) {
+        double e = Math.toDegrees(Math.asin(Math.max(-1, Math.min(1, m[7]))));
+        double a = Math.toDegrees(Math.atan2(m[6], m[8]));
+        double r = Math.toDegrees(Math.atan2(m[1], m[4]));
+        if (Math.hypot(m[6], m[8]) < 1e-6) {
+            // Straight above or below: azimuth and roll are one turn; the azimuth stays.
+            a = azimuth;
+            r = Math.toDegrees(Math.atan2(-m[3], m[0])) + (e > 0 ? -a : a);
+        }
+        boolean far = Math.abs(elevation) > 90;
+        azimuth = wrap(far ? a + 180 : a);
+        elevation = signed(far ? 180 - e : e);
+        roll = wrap(far ? r + 180 : r);
+        if (Math.abs(signed(roll)) < 1e-6) {
+            roll = 0;
         }
     }
 
@@ -82,6 +166,7 @@ final class ModelTurn {
         azimuth = 0;
         elevation = 0;
         roll = 0;
+        axis = -1;
         resetZoom();
         twisting = false;
         heldTwist = 0;

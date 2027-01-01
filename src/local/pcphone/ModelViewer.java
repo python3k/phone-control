@@ -319,6 +319,7 @@ final class ModelViewer {
             }
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    turn.grip();
                     lastX = event.getX();
                     lastY = event.getY();
                     moved = false;
